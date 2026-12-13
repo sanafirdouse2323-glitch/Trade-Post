@@ -50,6 +50,11 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 300)) &&
              data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 60)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
              data.accountType in ['PERSONAL', 'BUSINESS'] &&
              isValidPlan(data.monetizationPlan) &&
              data.promoCredits is int && data.promoCredits >= 0 && data.promoCredits <= 1000 &&
@@ -74,6 +79,11 @@ service cloud.firestore {
              (!('description' in data) || (data.description is string && data.description.size() <= 600)) &&
              isValidCategory(data.categoryFocus) &&
              data.neighborhood is string && data.neighborhood.size() >= 1 && data.neighborhood.size() <= 80 &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 60)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
              (!('hoursText' in data) || (data.hoursText is string && data.hoursText.size() <= 80)) &&
              (!('websiteOrHandle' in data) || (data.websiteOrHandle is string && data.websiteOrHandle.size() <= 120)) &&
              data.seoSlug is string && data.seoSlug.size() >= 2 && data.seoSlug.size() <= 80 &&
@@ -103,7 +113,13 @@ service cloud.firestore {
              isValidCategory(data.category) &&
              data.price is number && data.price >= 0 && data.price <= 10000000 &&
              isValidPriceType(data.priceType) &&
+             (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
              data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 80 &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 60)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
              data.attributes is map && data.attributes.size() <= 10 &&
              data.tags is list && data.tags.size() <= 8 &&
              (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40)) &&
@@ -141,9 +157,15 @@ service cloud.firestore {
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.price is number && data.price >= 0 && data.price <= 10000000 &&
              isValidPriceType(data.priceType) &&
+             (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
              isValidCategory(data.category) &&
              data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 60 &&
              data.locationName is string && data.locationName.size() >= 1 && data.locationName.size() <= 80 &&
+             (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 8)) &&
+             (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 60)) &&
+             (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
+             (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
+             (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
              data.savedAt is timestamp && data.savedAt <= request.time;
     }
 
@@ -189,7 +211,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'neighborhood', 'accountType', 'monetizationPlan', 'promoCredits', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'neighborhood', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidSellerProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -199,7 +221,7 @@ service cloud.firestore {
                        isValidSellerProfile(incoming()) &&
                        (
                          (request.auth.uid == userId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'neighborhood', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
                          (request.auth.uid != userId &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'updatedAt']))
                        );
@@ -235,7 +257,7 @@ service cloud.firestore {
                        isValidId(businessId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['ownerId', 'businessName', 'categoryFocus', 'neighborhood', 'seoSlug', 'serviceTags', 'active', 'planTier', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidBusinessPage(incoming());
 
       allow update: if isSignedIn() &&
@@ -245,7 +267,7 @@ service cloud.firestore {
                        isValidBusinessPage(incoming()) &&
                        (
                          (existing().ownerId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'active', 'planTier', 'verified', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'active', 'planTier', 'verified', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
                          (existing().ownerId != request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'updatedAt']))
                        );
@@ -265,7 +287,7 @@ service cloud.firestore {
                        incoming().sellerId == request.auth.uid &&
                        incoming().inquiriesCount == 0 &&
                        incoming().keys().hasAll(['sellerId', 'sellerName', 'sellerAccountType', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'status', 'inquiriesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
       allow update: if isSignedIn() &&
@@ -276,7 +298,7 @@ service cloud.firestore {
                        (
                          (existing().sellerId == request.auth.uid &&
                           existing().status != 'SOLD' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'sellerLastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'sellerLastSeenAt', 'updatedAt'])) ||
                          (existing().status == 'ACTIVE' &&
                           existing().sellerId != request.auth.uid &&
                           incoming().inquiriesCount == existing().inquiriesCount + 1 &&
@@ -296,7 +318,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().listingId == listingId &&
                        incoming().keys().hasAll(['userId', 'listingId', 'title', 'price', 'priceType', 'category', 'sellerName', 'locationName', 'savedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'listingId', 'title', 'price', 'priceType', 'category', 'sellerName', 'locationName', 'savedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'listingId', 'title', 'price', 'priceType', 'currencyCode', 'category', 'sellerName', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'savedAt']) &&
                        isValidSavedListing(incoming());
 
       allow update: if false;

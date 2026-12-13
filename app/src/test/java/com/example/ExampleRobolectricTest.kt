@@ -18,8 +18,12 @@ import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.PriceType
 import com.example.model.SellerProfile
+import com.example.model.formatListingPrice
+import com.example.ui.components.RegionFormSelector
+import com.example.ui.components.RegionSelection
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.ChatThreadScreen
@@ -159,8 +163,8 @@ class ExampleRobolectricTest {
                     availablePromoCredits = 3L,
                     isBusy = false,
                     onBack = {},
-                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true },
-                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -190,8 +194,8 @@ class ExampleRobolectricTest {
                     onPostListingClick = {},
                     onListingClick = {},
                     onSavedListingClick = {},
-                    onUpdateSellerProfile = { _, _, _, _, _, _ -> },
-                    onSaveBusinessPage = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateSellerProfile = { _, _, _, _, _, _, _ -> },
+                    onSaveBusinessPage = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
                     onSelectPlan = {},
                     onSeedStarterCatalog = {},
                     onSignInWithGoogleClick = {},
@@ -408,5 +412,193 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("send_chat_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_message_input").assertTextContains("")
+    }
+
+    @Test
+    fun `marketplace regions include germany uk malaysia sweden norway finland and currencies`() {
+        val requiredCodes = listOf("DE", "GB", "MY", "SE", "NO", "FI")
+        requiredCodes.forEach { code ->
+            val country = MarketplaceRegions.findCountry(code)
+            assertTrue("Expected country $code", country != null)
+            assertTrue("Expected states for $code", country!!.states.isNotEmpty())
+            val firstState = country.states.first()
+            assertTrue("Expected cities for ${firstState.name}", firstState.cities.isNotEmpty())
+            assertTrue("Expected localities for ${firstState.cities.first().name}", firstState.cities.first().localities.isNotEmpty())
+        }
+
+        assertEquals("€120", formatListingPrice(120.0, PriceType.FIXED, "EUR", "DE"))
+        assertEquals("£85 OBO", formatListingPrice(85.0, PriceType.NEGOTIABLE, "GBP", "GB"))
+        assertEquals("RM 450", formatListingPrice(450.0, PriceType.FIXED, "MYR", "MY"))
+        assertEquals("1,200 kr", formatListingPrice(1200.0, PriceType.FIXED, "SEK", "SE"))
+        assertEquals("900 kr/hr", formatListingPrice(900.0, PriceType.HOURLY, "NOK", "NO"))
+        assertEquals("€65", formatListingPrice(65.0, PriceType.FIXED, "EUR", "FI"))
+    }
+
+    @Test
+    fun `discover region filter bar displays country chips and cascades to states and cities`() {
+        var filterState by mutableStateOf(DiscoverFilterState())
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = filterState,
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    onSelectCountry = { code ->
+                        filterState = filterState.copy(
+                            selectedCountryCode = code,
+                            selectedState = null,
+                            selectedCity = null,
+                            selectedLocality = null
+                        )
+                    },
+                    onSelectState = { st ->
+                        filterState = filterState.copy(selectedState = st, selectedCity = null, selectedLocality = null)
+                    },
+                    onSelectCity = { ct ->
+                        filterState = filterState.copy(selectedCity = ct, selectedLocality = null)
+                    },
+                    onSelectLocality = { loc ->
+                        filterState = filterState.copy(selectedLocality = loc)
+                    },
+                    onClearLocation = {
+                        filterState = filterState.copy(
+                            selectedCountryCode = null,
+                            selectedState = null,
+                            selectedCity = null,
+                            selectedLocality = null
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("region_picker_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("country_chip_de").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("DE", filterState.selectedCountryCode)
+
+        composeRule.onNodeWithTag("filter_state_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_state_option_bavaria").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Bavaria", filterState.selectedState)
+
+        composeRule.onNodeWithTag("filter_city_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_city_option_munich").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Munich", filterState.selectedCity)
+
+        composeRule.onNodeWithTag("filter_locality_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_locality_option_schwabing").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Schwabing", filterState.selectedLocality)
+    }
+
+    @Test
+    fun `region form selector cascades country state city and village dropdowns smoothly`() {
+        var selection by mutableStateOf(
+            RegionSelection(
+                countryCode = "DE",
+                countryName = "Germany",
+                state = "Berlin",
+                city = "Berlin",
+                locality = "Mitte",
+                locationName = "Mitte, Berlin"
+            )
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                RegionFormSelector(
+                    selection = selection,
+                    onSelectionChange = { selection = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_country_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_country_option_my").performClick()
+        composeRule.waitForIdle()
+        assertEquals("MY", selection.countryCode)
+
+        composeRule.onNodeWithTag("form_state_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_state_option_selangor").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Selangor", selection.state)
+    }
+
+    @Test
+    fun `chat thread formats regional offers in listing currency`() {
+        val conv = Conversation(
+            id = "conv_eur",
+            listingId = "listing_eur",
+            listingTitle = "Munich Espresso Machine",
+            listingPriceLabel = "€320",
+            sellerId = "seller_de",
+            sellerName = "Lukas",
+            buyerId = "buyer_de",
+            buyerName = "Hannah",
+            participantUids = listOf("buyer_de", "seller_de"),
+            offerAmount = 290.0,
+            updatedAt = Timestamp.now()
+        )
+        val listing = Listing(
+            id = "listing_eur",
+            sellerId = "seller_de",
+            sellerName = "Lukas",
+            title = "Munich Espresso Machine",
+            price = 320.0,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            countryName = "Germany",
+            state = "Bavaria",
+            city = "Munich",
+            locality = "Schwabing",
+            locationName = "Schwabing, Munich"
+        )
+        val messages = listOf(
+            ChatMessage(
+                id = "m_eur",
+                conversationId = "conv_eur",
+                senderId = "buyer_de",
+                senderName = "Hannah",
+                text = "Would €290 work today?",
+                offerPrice = 290.0,
+                createdAt = Timestamp.now()
+            )
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ChatThreadScreen(
+                    conversation = conv,
+                    messagesState = UiState.Success(messages),
+                    currentUserId = "buyer_de",
+                    listing = listing,
+                    onBack = {},
+                    onViewListing = {},
+                    onSendMessage = { _, _ -> },
+                    isCloudSignedIn = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Offer: €290").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_offer_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Attach Offer Amount (€)").assertIsDisplayed()
     }
 }

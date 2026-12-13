@@ -72,12 +72,15 @@ import com.example.location.LocationHelper
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
 import com.example.model.PromotionTier
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
 import com.example.model.toSeoSlug
+import com.example.ui.components.RegionFormSelector
+import com.example.ui.components.RegionSelection
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.categoryIcon
 import com.example.ui.state.AiTaskState
@@ -104,7 +107,8 @@ fun PostListingScreen(
         promotionTier: PromotionTier,
         payOneTime: Boolean,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        region: RegionSelection
     ) -> Unit,
     onUpdateExisting: (
         listingId: String,
@@ -118,8 +122,10 @@ fun PostListingScreen(
         tags: List<String>,
         status: ListingStatus,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        region: RegionSelection
     ) -> Unit,
+    defaultRegion: RegionSelection = RegionSelection(),
     activePlan: MonetizationPlan = MonetizationPlan.FREE,
     aiAnalysisState: AiTaskState<AiListingAnalysis> = AiTaskState.Idle,
     onAiAnalyzeListing: (
@@ -148,8 +154,28 @@ fun PostListingScreen(
     var priceText by remember(editKey) {
         mutableStateOf(if (existingListing != null) formatEditablePrice(existingListing.price) else "")
     }
+    var regionSelection by remember(editKey) {
+        mutableStateOf(
+            if (existingListing != null) {
+                RegionSelection.fromFields(
+                    countryCode = existingListing.countryCode,
+                    countryName = existingListing.countryName,
+                    state = existingListing.state,
+                    city = existingListing.city,
+                    locality = existingListing.locality,
+                    fallbackLocationName = existingListing.locationName.ifBlank { defaultNeighborhood },
+                    fallbackCountryCode = defaultRegion.countryCode
+                )
+            } else {
+                defaultRegion
+            }
+        )
+    }
     var locationName by remember(editKey) {
-        mutableStateOf(existingListing?.locationName?.ifBlank { defaultNeighborhood } ?: defaultNeighborhood)
+        mutableStateOf(
+            existingListing?.locationName?.ifBlank { regionSelection.locationName }
+                ?: defaultNeighborhood.ifBlank { regionSelection.locationName }
+        )
     }
     var capturedLat by remember(editKey) { mutableStateOf(existingListing?.latitude) }
     var capturedLon by remember(editKey) { mutableStateOf(existingListing?.longitude) }
@@ -186,6 +212,18 @@ fun PostListingScreen(
                     capturedLon = loc.longitude
                     if (loc.neighborhoodLabel.isNotBlank()) {
                         locationName = loc.neighborhoodLabel
+                    }
+                    val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
+                    if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
+                        regionSelection = RegionSelection.fromFields(
+                            countryCode = loc.countryCode ?: regionSelection.countryCode,
+                            countryName = gpsCountry?.name ?: regionSelection.countryName,
+                            state = loc.stateName ?: regionSelection.state,
+                            city = loc.cityName ?: regionSelection.city,
+                            locality = loc.localityName ?: regionSelection.locality,
+                            fallbackLocationName = loc.neighborhoodLabel.ifBlank { locationName },
+                            fallbackCountryCode = regionSelection.countryCode
+                        )
                     }
                     gpsStatusMessage = "GPS locked (${String.format(Locale.US, "%.3f", loc.latitude)}, ${String.format(Locale.US, "%.3f", loc.longitude)})"
                 }.onFailure { err ->
@@ -296,7 +334,8 @@ fun PostListingScreen(
                                 parsedTags,
                                 status,
                                 capturedLat,
-                                capturedLon
+                                capturedLon,
+                                regionSelection
                             )
                         } else if (effectivePayOneTime) {
                             showOneTimeCheckoutDialog = true
@@ -313,7 +352,8 @@ fun PostListingScreen(
                                 selectedTier,
                                 false,
                                 capturedLat,
-                                capturedLon
+                                capturedLon,
+                                regionSelection
                             )
                         }
                     },
@@ -484,38 +524,7 @@ fun PostListingScreen(
                 }
             }
 
-            // Category Selector
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("1. Choose Category", style = MaterialTheme.typography.titleMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ListingCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = {
-                                if (category != cat) {
-                                    category = cat
-                                    attributesMap.clear()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(cat.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("post_category_${cat.name.lowercase()}")
-                        )
-                    }
-                }
-            }
-
-            // Core Details
+            // 1. Location & Currency (Country -> State -> City/Town -> Village/Locality Dropdowns)
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(18.dp),
@@ -527,81 +536,40 @@ fun PostListingScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("2. Listing Details", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "1. Location & Region",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Choose country, state, city/town, and village or locality before entering ad details.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    RegionFormSelector(
+                        selection = regionSelection,
+                        onSelectionChange = { next ->
+                            regionSelection = next
+                            if (next.locationName.isNotBlank()) {
+                                locationName = next.locationName
+                            }
+                        }
+                    )
 
                     OutlinedTextField(
-                        value = title,
-                        onValueChange = { if (it.length <= 100) title = it },
-                        label = { Text("Headline (min 3 chars)") },
-                        placeholder = { Text("e.g. Vintage Walnut Desk or Weekend Handyman") },
-                        isError = showValidationErrors && titleInvalid,
-                        supportingText = if (showValidationErrors && titleInvalid) {
-                            { Text("Enter at least 3 characters") }
+                        value = locationName,
+                        onValueChange = { if (it.length <= 80) locationName = it },
+                        label = { Text("Village / Locality / Neighborhood Label") },
+                        placeholder = { Text("Type custom village or street if not listed above") },
+                        isError = showValidationErrors && locInvalid,
+                        supportingText = if (showValidationErrors && locInvalid) {
+                            { Text("Required") }
                         } else null,
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("post_title_input")
+                            .testTag("post_location_input")
                     )
-
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { if (it.length <= 1000) description = it },
-                        label = { Text("Description (min 5 chars)") },
-                        placeholder = { Text("Describe condition, scope, pickup or schedule details...") },
-                        isError = showValidationErrors && descInvalid,
-                        supportingText = if (showValidationErrors && descInvalid) {
-                            { Text("Enter at least 5 characters") }
-                        } else null,
-                        minLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("post_description_input")
-                    )
-
-                    Text("Price Format", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PriceType.entries.forEach { pt ->
-                            FilterChip(
-                                selected = priceType == pt,
-                                onClick = { priceType = pt },
-                                label = { Text(pt.label) }
-                            )
-                        }
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        if (priceType != PriceType.FREE) {
-                            OutlinedTextField(
-                                value = priceText,
-                                onValueChange = { priceText = sanitizeDecimalInput(it) },
-                                label = { Text("Price ($)") },
-                                placeholder = { Text("e.g. 45") },
-                                isError = showValidationErrors && priceInvalid,
-                                supportingText = if (showValidationErrors && priceInvalid) {
-                                    { Text("Enter price > $0") }
-                                } else null,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("post_price_input")
-                            )
-                        }
-                        OutlinedTextField(
-                            value = locationName,
-                            onValueChange = { if (it.length <= 80) locationName = it },
-                            label = { Text("Neighborhood") },
-                            isError = showValidationErrors && locInvalid,
-                            supportingText = if (showValidationErrors && locInvalid) {
-                                { Text("Required") }
-                            } else null,
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .testTag("post_location_input")
-                        )
-                    }
 
                     // GPS Pin Row
                     Row(
@@ -623,7 +591,7 @@ fun PostListingScreen(
                                 Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isLocatingGps) "Getting GPS..." else "Use GPS")
+                            Text(if (isLocatingGps) "Getting GPS..." else "Auto-Fill with GPS")
                         }
 
                         if (capturedLat != null && capturedLon != null) {
@@ -668,6 +636,121 @@ fun PostListingScreen(
                 }
             }
 
+            // 2. Category Selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("2. Choose Category", style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ListingCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = {
+                                if (category != cat) {
+                                    category = cat
+                                    attributesMap.clear()
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text(cat.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("post_category_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // 3. Core Details & Local Currency Price
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("3. Listing Details & Price", style = MaterialTheme.typography.titleMedium)
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { if (it.length <= 100) title = it },
+                        label = { Text("Headline (min 3 chars)") },
+                        placeholder = { Text("e.g. Vintage Walnut Desk or Weekend Handyman") },
+                        isError = showValidationErrors && titleInvalid,
+                        supportingText = if (showValidationErrors && titleInvalid) {
+                            { Text("Enter at least 3 characters") }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { if (it.length <= 1000) description = it },
+                        label = { Text("Description (min 5 chars)") },
+                        placeholder = { Text("Describe condition, scope, pickup or schedule details...") },
+                        isError = showValidationErrors && descInvalid,
+                        supportingText = if (showValidationErrors && descInvalid) {
+                            { Text("Enter at least 5 characters") }
+                        } else null,
+                        minLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_description_input")
+                    )
+
+                    Text("Price Format", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PriceType.entries.forEach { pt ->
+                            FilterChip(
+                                selected = priceType == pt,
+                                onClick = { priceType = pt },
+                                label = { Text(pt.label) }
+                            )
+                        }
+                    }
+
+                    val activeCurrencySymbol = MarketplaceRegions.currencySymbolFor(
+                        currencyCode = if (existingListing != null && existingListing.countryCode.equals(regionSelection.countryCode, ignoreCase = true)) {
+                            existingListing.effectiveCurrencyCode
+                        } else {
+                            MarketplaceRegions.currencyCodeForCountry(regionSelection.countryCode)
+                        },
+                        countryCode = regionSelection.countryCode
+                    )
+
+                    if (priceType != PriceType.FREE) {
+                        OutlinedTextField(
+                            value = priceText,
+                            onValueChange = { priceText = sanitizeDecimalInput(it) },
+                            label = { Text("Price ($activeCurrencySymbol)") },
+                            placeholder = { Text("e.g. 45") },
+                            isError = showValidationErrors && priceInvalid,
+                            supportingText = if (showValidationErrors && priceInvalid) {
+                                { Text("Enter price > ${activeCurrencySymbol}0") }
+                            } else null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("post_price_input")
+                        )
+                    }
+                }
+            }
+
             // Category-Specific Custom Fields
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -681,7 +764,7 @@ fun PostListingScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "3. ${category.shortLabel} Custom Fields",
+                        text = "4. ${category.shortLabel} Custom Fields",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
@@ -746,7 +829,7 @@ fun PostListingScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("4. Search Tags & SEO Preview", style = MaterialTheme.typography.titleMedium)
+                    Text("5. Search Tags & SEO Preview", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = tagsText,
                         onValueChange = { tagsText = it },
@@ -783,7 +866,7 @@ fun PostListingScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("5. Premium Placement", style = MaterialTheme.typography.titleMedium)
+                                Text("6. Premium Placement", style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     text = "Active plan: ${activePlan.label} · Use plan credits or pay one-time extra",
                                     style = MaterialTheme.typography.bodySmall,
@@ -942,7 +1025,8 @@ fun PostListingScreen(
                             selectedTier,
                             true,
                             capturedLat,
-                            capturedLon
+                            capturedLon,
+                            regionSelection
                         )
                     },
                     modifier = Modifier.testTag("confirm_one_time_publish_button")

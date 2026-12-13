@@ -434,3 +434,138 @@ test("Conversations & Messages: buyer & seller chat works; third party is blocke
     })
   );
 });
+
+// --- 6. Multi-Country Regional & Currency Fields ---
+
+test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized countryCode fails", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Nordic & EU Trader",
+      neighborhood: "Kreuzberg, Berlin",
+      countryCode: "DE",
+      countryName: "Germany",
+      state: "Berlin",
+      city: "Berlin",
+      locality: "Kreuzberg",
+      accountType: "BUSINESS",
+      monetizationPlan: "PRO_BUSINESS",
+      promoCredits: 10,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc(ALICE_UID).set({
+      ownerId: ALICE_UID,
+      businessName: "Berliner Holzwerk",
+      categoryFocus: "PRODUCTS",
+      neighborhood: "Kreuzberg, Berlin",
+      countryCode: "DE",
+      countryName: "Germany",
+      state: "Berlin",
+      city: "Berlin",
+      locality: "Kreuzberg",
+      seoSlug: "berliner-holzwerk",
+      serviceTags: ["oak", "berlin"],
+      active: true,
+      planTier: "PRO_BUSINESS",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_se_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Berliner Holzwerk",
+      sellerAccountType: "BUSINESS",
+      businessId: ALICE_UID,
+      title: "Nordic Birch Desk",
+      description: "Scandinavian birch sit-stand desk in Stockholm.",
+      category: "PRODUCTS",
+      price: 3400.0,
+      priceType: "NEGOTIABLE",
+      currencyCode: "SEK",
+      locationName: "Södermalm, Stockholm",
+      countryCode: "SE",
+      countryName: "Sweden",
+      state: "Stockholm County",
+      city: "Stockholm",
+      locality: "Södermalm",
+      attributes: { condition: "Like New" },
+      tags: ["stockholm", "desk"],
+      seoSlug: "nordic-birch-desk",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_se_1").update({
+      currencyCode: "MYR",
+      countryCode: "MY",
+      countryName: "Malaysia",
+      state: "Selangor",
+      city: "Petaling Jaya",
+      locality: "SS2",
+      locationName: "SS2, Petaling Jaya",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("saved").doc("listing_se_1").set({
+      userId: BOB_UID,
+      listingId: "listing_se_1",
+      title: "Nordic Birch Desk",
+      price: 3400.0,
+      priceType: "NEGOTIABLE",
+      currencyCode: "MYR",
+      category: "PRODUCTS",
+      sellerName: "Berliner Holzwerk",
+      locationName: "SS2, Petaling Jaya",
+      countryCode: "MY",
+      countryName: "Malaysia",
+      state: "Selangor",
+      city: "Petaling Jaya",
+      locality: "SS2",
+      savedAt: pastDate(500),
+    })
+  );
+
+  // Oversized countryCode (> 8 chars) rejected
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_bad_cc").set({
+      sellerId: ALICE_UID,
+      sellerName: "Berliner Holzwerk",
+      sellerAccountType: "PERSONAL",
+      title: "Invalid Country Code",
+      description: "Testing countryCode length cap.",
+      category: "PRODUCTS",
+      price: 50.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      countryCode: "GERMANY_EU_TOO_LONG",
+      attributes: {},
+      tags: [],
+      seoSlug: "invalid-cc",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});

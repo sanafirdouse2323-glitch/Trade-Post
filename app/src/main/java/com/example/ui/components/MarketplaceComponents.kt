@@ -571,7 +571,7 @@ fun ListingCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = listing.locationName,
+                            text = listing.shortLocation,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -665,7 +665,7 @@ fun PromotedSpotlightCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "${listing.sellerName} · ${listing.locationName}",
+                            text = "${listing.sellerName} · ${listing.shortLocation}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

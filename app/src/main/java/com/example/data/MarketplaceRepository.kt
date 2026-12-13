@@ -9,6 +9,7 @@ import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
@@ -348,7 +349,12 @@ class MarketplaceRepository(
                 "userId" to uid,
                 "displayName" to cleanName,
                 "bio" to "Active buyer & seller on TradePost.",
-                "neighborhood" to "Downtown District",
+                "neighborhood" to "Mitte, Berlin",
+                "countryCode" to "DE",
+                "countryName" to "Germany",
+                "state" to "Berlin",
+                "city" to "Berlin",
+                "locality" to "Mitte",
                 "accountType" to AccountType.PERSONAL.name,
                 "monetizationPlan" to MonetizationPlan.FREE.name,
                 "promoCredits" to 3L,
@@ -422,7 +428,12 @@ class MarketplaceRepository(
         neighborhood: String,
         responseRate: String,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "sellers/$uid"
@@ -430,7 +441,7 @@ class MarketplaceRepository(
             val cleanName = displayName.trim().take(60)
             require(cleanName.length >= 2) { "Display name must be at least 2 characters" }
             val cleanNeighborhood = neighborhood.trim().take(80)
-            require(cleanNeighborhood.isNotEmpty()) { "Neighborhood is required" }
+            require(cleanNeighborhood.isNotEmpty()) { "Locality / Neighborhood is required" }
 
             ensureSellerDocExists(uid, cleanName)
             val updates = mutableMapOf<String, Any>(
@@ -441,6 +452,14 @@ class MarketplaceRepository(
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            val cleanCountryCode = countryCode.trim().uppercase().take(8)
+            val resolvedCountryName = countryName.trim().take(60)
+                .ifBlank { MarketplaceRegions.findCountry(cleanCountryCode)?.name.orEmpty() }
+            if (cleanCountryCode.isNotEmpty()) updates["countryCode"] = cleanCountryCode
+            if (resolvedCountryName.isNotEmpty()) updates["countryName"] = resolvedCountryName
+            if (state.isNotBlank()) updates["state"] = state.trim().take(80)
+            if (city.isNotBlank()) updates["city"] = city.trim().take(80)
+            if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
             if (latitude != null && longitude != null) {
                 updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
                 updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
@@ -550,7 +569,12 @@ class MarketplaceRepository(
         active: Boolean,
         currentPlan: MonetizationPlan,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "businesses/$uid"
@@ -558,7 +582,7 @@ class MarketplaceRepository(
             val cleanName = businessName.trim().take(80)
             require(cleanName.length >= 2) { "Business name must be at least 2 characters" }
             val cleanNeighborhood = neighborhood.trim().take(80)
-            require(cleanNeighborhood.isNotEmpty()) { "Neighborhood is required" }
+            require(cleanNeighborhood.isNotEmpty()) { "Location / Locality is required" }
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
             val slug = toSeoSlug(cleanName)
 
@@ -569,6 +593,14 @@ class MarketplaceRepository(
             val sellerReviewCount = sellerSnap.getLong("reviewCount") ?: 0L
             val sellerPositive = sellerSnap.getLong("positiveCount") ?: 0L
             val sellerNegative = sellerSnap.getLong("negativeCount") ?: 0L
+
+            val cleanCountryCode = countryCode.trim().uppercase().take(8)
+                .ifBlank { sellerSnap.getString("countryCode").orEmpty() }
+            val resolvedCountryName = countryName.trim().take(60)
+                .ifBlank { MarketplaceRegions.findCountry(cleanCountryCode)?.name ?: sellerSnap.getString("countryName").orEmpty() }
+            val cleanState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("state").orEmpty() }
+            val cleanCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("city").orEmpty() }
+            val cleanLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanNeighborhood else sellerSnap.getString("locality").orEmpty() }
 
             val docRef = db.collection("businesses").document(uid)
             val existing = docRef.get().await()
@@ -589,6 +621,11 @@ class MarketplaceRepository(
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanCountryCode.isNotEmpty()) updates["countryCode"] = cleanCountryCode
+                if (resolvedCountryName.isNotEmpty()) updates["countryName"] = resolvedCountryName
+                if (cleanState.isNotEmpty()) updates["state"] = cleanState
+                if (cleanCity.isNotEmpty()) updates["city"] = cleanCity
+                if (cleanLocality.isNotEmpty()) updates["locality"] = cleanLocality
                 if (latitude != null && longitude != null) {
                     updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
                     updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
@@ -617,6 +654,11 @@ class MarketplaceRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanCountryCode.isNotEmpty()) payload["countryCode"] = cleanCountryCode
+                if (resolvedCountryName.isNotEmpty()) payload["countryName"] = resolvedCountryName
+                if (cleanState.isNotEmpty()) payload["state"] = cleanState
+                if (cleanCity.isNotEmpty()) payload["city"] = cleanCity
+                if (cleanLocality.isNotEmpty()) payload["locality"] = cleanLocality
                 if (latitude != null && longitude != null) {
                     payload["latitude"] = latitude.coerceIn(-90.0, 90.0)
                     payload["longitude"] = longitude.coerceIn(-180.0, 180.0)
@@ -680,7 +722,13 @@ class MarketplaceRepository(
         promotionTier: PromotionTier,
         payOneTime: Boolean,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String,
+        currencyCode: String
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("listings").document()
@@ -723,6 +771,14 @@ class MarketplaceRepository(
 
             val resolvedLat = latitude ?: sellerProfile.latitude
             val resolvedLon = longitude ?: sellerProfile.longitude
+            val resolvedCountryCode = countryCode.trim().uppercase().take(8).ifBlank { sellerProfile.countryCode }
+            val resolvedCountryName = countryName.trim().take(60)
+                .ifBlank { MarketplaceRegions.findCountry(resolvedCountryCode)?.name ?: sellerProfile.countryName }
+            val resolvedCurrency = currencyCode.trim().uppercase().take(8)
+                .ifBlank { MarketplaceRegions.currencyCodeForCountry(resolvedCountryCode) }
+            val resolvedState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerProfile.state }
+            val resolvedCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerProfile.city }
+            val resolvedLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) clean.locationName else sellerProfile.locality }
 
             val payload = mutableMapOf<String, Any>(
                 "sellerId" to uid,
@@ -733,6 +789,7 @@ class MarketplaceRepository(
                 "category" to category.name,
                 "price" to clean.price,
                 "priceType" to priceType.name,
+                "currencyCode" to resolvedCurrency,
                 "locationName" to clean.locationName,
                 "attributes" to clean.attributes,
                 "tags" to clean.tags,
@@ -750,6 +807,11 @@ class MarketplaceRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (resolvedCountryCode.isNotEmpty()) payload["countryCode"] = resolvedCountryCode
+            if (resolvedCountryName.isNotEmpty()) payload["countryName"] = resolvedCountryName
+            if (resolvedState.isNotEmpty()) payload["state"] = resolvedState
+            if (resolvedCity.isNotEmpty()) payload["city"] = resolvedCity
+            if (resolvedLocality.isNotEmpty()) payload["locality"] = resolvedLocality
             if (identity.businessId != null) {
                 payload["businessId"] = identity.businessId
             }
@@ -790,7 +852,13 @@ class MarketplaceRepository(
         tags: List<String>,
         status: ListingStatus,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String,
+        currencyCode: String
     ): Result<Unit> {
         val path = "listings/$listingId"
         return try {
@@ -820,6 +888,17 @@ class MarketplaceRepository(
                 "sellerLastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            val cleanCountryCode = countryCode.trim().uppercase().take(8)
+            val resolvedCountryName = countryName.trim().take(60)
+                .ifBlank { MarketplaceRegions.findCountry(cleanCountryCode)?.name.orEmpty() }
+            val resolvedCurrency = currencyCode.trim().uppercase().take(8)
+                .ifBlank { if (cleanCountryCode.isNotEmpty()) MarketplaceRegions.currencyCodeForCountry(cleanCountryCode) else "" }
+            if (resolvedCurrency.isNotEmpty()) updates["currencyCode"] = resolvedCurrency
+            if (cleanCountryCode.isNotEmpty()) updates["countryCode"] = cleanCountryCode
+            if (resolvedCountryName.isNotEmpty()) updates["countryName"] = resolvedCountryName
+            if (state.isNotBlank()) updates["state"] = state.trim().take(80)
+            if (city.isNotBlank()) updates["city"] = city.trim().take(80)
+            if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
             if (latitude != null && longitude != null) {
                 updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
                 updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
@@ -1042,17 +1121,23 @@ class MarketplaceRepository(
             if (currentlySaved) {
                 ref.delete().await()
             } else {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "listingId" to listing.id,
                     "title" to listing.title.take(100),
                     "price" to listing.price,
                     "priceType" to listing.priceType,
+                    "currencyCode" to listing.effectiveCurrencyCode,
                     "category" to listing.category,
                     "sellerName" to listing.sellerName.take(60),
                     "locationName" to listing.locationName.take(80),
                     "savedAt" to FieldValue.serverTimestamp()
                 )
+                if (listing.countryCode.isNotBlank()) payload["countryCode"] = listing.countryCode.take(8)
+                if (listing.countryName.isNotBlank()) payload["countryName"] = listing.countryName.take(60)
+                if (listing.state.isNotBlank()) payload["state"] = listing.state.take(80)
+                if (listing.city.isNotBlank()) payload["city"] = listing.city.take(80)
+                if (listing.locality.isNotBlank()) payload["locality"] = listing.locality.take(80)
                 ref.set(payload).await()
             }
             Result.success(Unit)
@@ -1227,80 +1312,106 @@ class MarketplaceRepository(
                 val promoted: Boolean,
                 val tier: PromotionTier,
                 val paymentMode: PremiumPaymentMode,
-                val oneTimePaid: Double
+                val oneTimePaid: Double,
+                val countryCode: String,
+                val state: String,
+                val city: String,
+                val locality: String,
+                val lat: Double,
+                val lon: Double
             )
 
             val specs = listOf(
                 SeedSpec(
-                    "Mid-Century Solid Oak Workbench",
-                    "Hand-finished solid white oak studio table with mortise joinery. Ideal for home workshops or studio desks.",
+                    "Solid Oak Studio Workbench · Kreuzberg",
+                    "Hand-finished solid European white oak table with mortise joinery. Ideal for home workshops or studio desks.",
                     ListingCategory.PRODUCTS,
                     420.0,
                     PriceType.NEGOTIABLE,
-                    mapOf("condition" to "Like New", "brand" to "Artisan Woodworks", "delivery" to "Both"),
-                    listOf("oak", "workbench", "furniture", "woodworking"),
+                    mapOf("condition" to "Like New", "brand" to "Berliner Holzwerk", "delivery" to "Both"),
+                    listOf("oak", "workbench", "berlin", "furniture"),
                     true,
                     PromotionTier.FEATURED_TOP,
                     PremiumPaymentMode.PLAN_CREDIT,
-                    0.0
+                    0.0,
+                    "DE", "Berlin", "Berlin", "Kreuzberg", 52.4986, 13.4034
                 ),
                 SeedSpec(
-                    "Licensed Home Electrical & Smart Lighting Install",
-                    "Same-week residential dimmer upgrades, EV charger prep, and ceiling fixture installations across the metro.",
-                    ListingCategory.SERVICES,
-                    95.0,
-                    PriceType.HOURLY,
-                    mapOf("pricingModel" to "Hourly", "availability" to "Weekdays", "experience" to "9+ yrs licensed"),
-                    listOf("electrician", "lighting", "home-repair"),
+                    "Brompton C Line Folding Bike · Shoreditch",
+                    "Serviced 6-speed folding commuter bicycle in Racing Green with Brooks saddle and dynamo lights.",
+                    ListingCategory.VEHICLES,
+                    880.0,
+                    PriceType.NEGOTIABLE,
+                    mapOf("fuelType" to "Manual Bike", "year" to "2023", "mileage" to "190 mi"),
+                    listOf("brompton", "london", "commuter"),
                     true,
                     PromotionTier.SPOTLIGHT,
                     PremiumPaymentMode.ONE_TIME_PAID,
-                    4.99
+                    4.99,
+                    "GB", "England", "London", "Shoreditch", 51.5246, -0.0780
                 ),
                 SeedSpec(
-                    "2023 Commuter Cargo E-Bike · Low Miles",
-                    "Bosch mid-drive electric cargo bike with front basket, hydraulic disc brakes, and dual battery rack.",
-                    ListingCategory.VEHICLES,
-                    1650.0,
+                    "Inverter Aircond Chemical Wash · SS2 PJ",
+                    "Full dismantle chemical wash and diagnostics for 1.0–2.5HP split units across Petaling Jaya & KL.",
+                    ListingCategory.SERVICES,
+                    120.0,
                     PriceType.FIXED,
-                    mapOf("fuelType" to "Electric", "year" to "2023", "mileage" to "310 mi"),
-                    listOf("ebike", "cargo-bike", "commuter"),
+                    mapOf("pricingModel" to "Fixed Quote", "availability" to "Flexible", "experience" to "10+ yrs Klang Valley"),
+                    listOf("aircond", "pj", "malaysia"),
                     false,
                     PromotionTier.NONE,
                     PremiumPaymentMode.NONE,
-                    0.0
-                ),
-                SeedSpec(
-                    "Sunlit Garden Studio Loft · Quiet Courtyard",
-                    "Bright detached backyard studio with kitchenette, high ceilings, skylight, and private patio entrance.",
-                    ListingCategory.HOUSING,
-                    1480.0,
-                    PriceType.FIXED,
-                    mapOf("bedrooms" to "Studio", "leaseTerm" to "1 Year", "furnished" to "Partial"),
-                    listOf("studio", "rental", "courtyard"),
-                    false,
-                    PromotionTier.NONE,
-                    PremiumPaymentMode.NONE,
-                    0.0
-                ),
-                SeedSpec(
-                    "Saturday Neighborhood Seed & Plant Swap",
-                    "Bring cuttings, pots, or garden tools to swap with neighbors at the Maple District pavilion. Free coffee!",
-                    ListingCategory.COMMUNITY,
                     0.0,
-                    PriceType.FREE,
-                    mapOf("eventType" to "Free Swap", "rsvpMode" to "Open to All", "schedule" to "Sat 9:30 AM · Maple Pavilion"),
-                    listOf("gardening", "community", "free-swap"),
+                    "MY", "Selangor", "Petaling Jaya", "SS2", 3.1173, 101.6227
+                ),
+                SeedSpec(
+                    "Nordic Birch Sit-Stand Desk · Södermalm",
+                    "Scandinavian birch desktop with quiet dual-motor Swedish frame ready for pickup in Stockholm.",
+                    ListingCategory.PRODUCTS,
+                    3400.0,
+                    PriceType.NEGOTIABLE,
+                    mapOf("condition" to "Like New", "brand" to "Nordic Craft", "delivery" to "Local Pickup"),
+                    listOf("stockholm", "birch", "desk"),
                     false,
                     PromotionTier.NONE,
                     PremiumPaymentMode.NONE,
-                    0.0
+                    0.0,
+                    "SE", "Stockholm County", "Stockholm", "Södermalm", 59.3171, 18.0686
+                ),
+                SeedSpec(
+                    "Certified EV Wallbox Install · Grünerløkka",
+                    "DSB-certified home EV charger installation and load balancing in Oslo and nearby municipalities.",
+                    ListingCategory.SERVICES,
+                    950.0,
+                    PriceType.HOURLY,
+                    mapOf("pricingModel" to "Hourly", "availability" to "Weekdays", "experience" to "12 yrs certified"),
+                    listOf("ev-charger", "oslo", "norway"),
+                    false,
+                    PromotionTier.NONE,
+                    PremiumPaymentMode.NONE,
+                    0.0,
+                    "NO", "Oslo", "Oslo", "Grünerløkka", 59.9225, 10.7586
+                ),
+                SeedSpec(
+                    "Finnish Birch Lounge Chair · Kallio",
+                    "Classic bent-birch lounge armchair with linen webbing in Helsinki.",
+                    ListingCategory.PRODUCTS,
+                    390.0,
+                    PriceType.FIXED,
+                    mapOf("condition" to "Like New", "brand" to "Finnish Birch", "delivery" to "Both"),
+                    listOf("helsinki", "finland", "chair"),
+                    false,
+                    PromotionTier.NONE,
+                    PremiumPaymentMode.NONE,
+                    0.0,
+                    "FI", "Uusimaa", "Helsinki", "Kallio", 60.1841, 24.9503
                 )
             )
 
             val batch = db.batch()
             for (spec in specs) {
                 val docRef = db.collection("listings").document()
+                val country = MarketplaceRegions.findCountry(spec.countryCode)
                 val payload = mutableMapOf<String, Any>(
                     "sellerId" to uid,
                     "sellerName" to identity.sellerName,
@@ -1310,7 +1421,13 @@ class MarketplaceRepository(
                     "category" to spec.cat.name,
                     "price" to spec.price,
                     "priceType" to spec.priceType.name,
-                    "locationName" to sellerProfile.neighborhood.ifBlank { "Downtown District" },
+                    "currencyCode" to (country?.currencyCode ?: "EUR"),
+                    "locationName" to "${spec.locality}, ${spec.city}",
+                    "countryCode" to spec.countryCode,
+                    "countryName" to (country?.name ?: spec.countryCode),
+                    "state" to spec.state,
+                    "city" to spec.city,
+                    "locality" to spec.locality,
                     "attributes" to spec.attrs,
                     "tags" to spec.tags,
                     "seoSlug" to toSeoSlug(spec.title),
@@ -1320,6 +1437,8 @@ class MarketplaceRepository(
                     "oneTimePaidAmount" to spec.oneTimePaid,
                     "status" to ListingStatus.ACTIVE.name,
                     "inquiriesCount" to 0L,
+                    "latitude" to spec.lat,
+                    "longitude" to spec.lon,
                     "sellerVerified" to sellerProfile.verified,
                     "sellerRating" to sellerProfile.ratingAverage,
                     "sellerReviewCount" to sellerProfile.reviewCount.toLong(),
@@ -1329,10 +1448,6 @@ class MarketplaceRepository(
                 )
                 if (identity.businessId != null) {
                     payload["businessId"] = identity.businessId
-                }
-                if (sellerProfile.latitude != null && sellerProfile.longitude != null) {
-                    payload["latitude"] = sellerProfile.latitude
-                    payload["longitude"] = sellerProfile.longitude
                 }
                 batch.set(docRef, payload)
             }

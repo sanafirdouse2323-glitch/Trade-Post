@@ -88,6 +88,7 @@ import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
 import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
@@ -98,7 +99,6 @@ import com.example.ui.components.categoryTint
 import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import com.google.firebase.Timestamp
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,6 +142,7 @@ fun MessagesInboxScreen(
     modifier: Modifier = Modifier,
     sellersById: Map<String, SellerProfile> = emptyMap(),
     availableListings: List<Listing> = emptyList(),
+    listingsById: Map<String, Listing> = emptyMap(),
     isCloudSignedIn: Boolean = false,
     isSigningInToCloud: Boolean = false,
     cloudAuthError: String? = null,
@@ -156,10 +157,6 @@ fun MessagesInboxScreen(
 
     val chatableListings = remember(availableListings, currentUserId) {
         availableListings.filter { it.sellerId != currentUserId && it.statusEnum == ListingStatus.ACTIVE }
-    }
-
-    val currencyFormat = remember {
-        NumberFormat.getCurrencyInstance(Locale.US).apply { maximumFractionDigits = 0 }
     }
 
     Column(
@@ -460,6 +457,12 @@ fun MessagesInboxScreen(
                                 val counterpartId = if (isBuyer) conv.sellerId else conv.buyerId
                                 val counterpartName = if (isBuyer) conv.sellerName else conv.buyerName
                                 val counterpartSeller = sellersById[counterpartId]
+                                val linkedListing = listingsById[conv.listingId]
+                                val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
+                                    listingCurrencyCode = linkedListing?.effectiveCurrencyCode,
+                                    priceLabel = conv.listingPriceLabel,
+                                    countryCode = linkedListing?.countryCode
+                                )
                                 val roleLabel = if (isBuyer) "Buying" else "Selling"
                                 val tint = categoryTint(conv.categoryEnum)
                                 val previewText = if (conv.lastSenderId == currentUserId) {
@@ -528,6 +531,20 @@ fun MessagesInboxScreen(
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
+                                                if (linkedListing?.statusEnum == ListingStatus.SOLD) {
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.errorContainer,
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "SOLD",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.error,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
                                                 Spacer(modifier = Modifier.weight(1f))
                                                 Text(
                                                     text = formatConversationTimestamp(conv.updatedAt),
@@ -542,7 +559,12 @@ fun MessagesInboxScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = "${conv.listingTitle} · ${conv.listingPriceLabel}",
+                                                    text = buildString {
+                                                        append("${conv.listingTitle} · ${conv.listingPriceLabel}")
+                                                        if (linkedListing != null && linkedListing.locationName.isNotBlank()) {
+                                                            append(" · ${linkedListing.locationName}")
+                                                        }
+                                                    },
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
@@ -550,12 +572,17 @@ fun MessagesInboxScreen(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 if (conv.offerAmount != null) {
+                                                    val formattedOffer = MarketplaceRegions.formatCurrencyAmount(
+                                                        amount = conv.offerAmount,
+                                                        currencyCode = offerCurrencyCode,
+                                                        countryCode = linkedListing?.countryCode
+                                                    )
                                                     Surface(
                                                         color = MaterialTheme.colorScheme.tertiaryContainer,
                                                         shape = RoundedCornerShape(8.dp)
                                                     ) {
                                                         Text(
-                                                            text = "Offer ${currencyFormat.format(conv.offerAmount)}",
+                                                            text = "Offer $formattedOffer",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                                                             fontWeight = FontWeight.Bold,
@@ -663,6 +690,10 @@ fun MessagesInboxScreen(
     }
 
     selectedListingForChat?.let { target ->
+        val targetSymbol = MarketplaceRegions.currencySymbolFor(
+            currencyCode = target.effectiveCurrencyCode,
+            countryCode = target.countryCode
+        )
         var msg by remember(target.id) { mutableStateOf("Hi! Is \"${target.title}\" still available?") }
         var offerText by remember(target.id) { mutableStateOf("") }
         var showError by remember { mutableStateOf(false) }
@@ -673,10 +704,24 @@ fun MessagesInboxScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "${target.title} · ${target.formattedPrice}",
+                        text = "${target.title} · ${target.formattedPrice} · ${target.formattedLocation}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Is this still available?", "Pickup today?").forEach { quick ->
+                            SuggestionChip(
+                                onClick = {
+                                    msg = quick
+                                    showError = false
+                                },
+                                label = { Text(quick, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = msg,
                         onValueChange = {
@@ -696,7 +741,7 @@ fun MessagesInboxScreen(
                     OutlinedTextField(
                         value = offerText,
                         onValueChange = { offerText = sanitizeDecimalInput(it) },
-                        label = { Text("Optional Offer ($)") },
+                        label = { Text("Optional Offer ($targetSymbol)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -742,10 +787,14 @@ fun ChatThreadScreen(
     isCloudSignedIn: Boolean = false,
     isSending: Boolean = false,
     onSendWithResult: ((text: String, offerPrice: Double?, onSuccess: () -> Unit) -> Unit)? = null,
-    onClearTranslateState: () -> Unit = {}
+    onClearTranslateState: () -> Unit = {},
+    onViewSellerProfile: (sellerId: String, businessId: String?) -> Unit = { _, _ -> },
+    isSigningInToCloud: Boolean = false,
+    onSignInWithGoogleClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isBuyer = conversation.buyerId == currentUserId
+    val counterpartId = if (isBuyer) conversation.sellerId else conversation.buyerId
     val counterpartName = if (isBuyer) conversation.sellerName else conversation.buyerName
     var messageText by remember(conversation.id) { mutableStateOf("") }
     var showOfferInput by remember(conversation.id) { mutableStateOf(false) }
@@ -760,8 +809,19 @@ fun ChatThreadScreen(
         listOf("Yes, it's available!", "Pickup works today", "I can accept that offer", "Safe public meetup works")
     }
 
-    val currencyFormat = remember {
-        NumberFormat.getCurrencyInstance(Locale.US).apply { maximumFractionDigits = 0 }
+    val resolvedCurrencyCode = remember(
+        listing?.effectiveCurrencyCode,
+        conversation.listingPriceLabel,
+        listing?.countryCode
+    ) {
+        MarketplaceRegions.inferCurrencyCode(
+            listingCurrencyCode = listing?.effectiveCurrencyCode,
+            priceLabel = conversation.listingPriceLabel,
+            countryCode = listing?.countryCode
+        )
+    }
+    val offerCurrencySymbol = remember(resolvedCurrencyCode, listing?.countryCode) {
+        MarketplaceRegions.currencySymbolFor(resolvedCurrencyCode, listing?.countryCode)
     }
 
     val messageList = (messagesState as? UiState.Success)?.data.orEmpty()
@@ -777,7 +837,15 @@ fun ChatThreadScreen(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val bizId = if (counterpartId == listing?.sellerId) listing.businessId else null
+                                onViewSellerProfile(counterpartId, bizId)
+                            }
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                            .testTag("chat_counterpart_profile_button")
                     ) {
                         Box(
                             modifier = Modifier
@@ -825,7 +893,7 @@ fun ChatThreadScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = if (isBuyer) "Seller" else "Buyer",
+                                        text = if (isBuyer) "Seller · Tap for profile" else "Buyer · Tap for profile",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -851,6 +919,23 @@ fun ChatThreadScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (!isCloudSignedIn) {
+                        TextButton(
+                            onClick = onSignInWithGoogleClick,
+                            enabled = !isSigningInToCloud,
+                            modifier = Modifier.testTag("chat_go_live_button")
+                        ) {
+                            if (isSigningInToCloud) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.CloudQueue, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Go Live", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -892,7 +977,7 @@ fun ChatThreadScreen(
                         OutlinedTextField(
                             value = offerText,
                             onValueChange = { offerText = sanitizeDecimalInput(it) },
-                            label = { Text("Attach Offer Amount ($)") },
+                            label = { Text("Attach Offer Amount ($offerCurrencySymbol)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier
@@ -1037,14 +1122,19 @@ fun ChatThreadScreen(
                             )
                             if (listing != null && listing.locationName.isNotBlank()) {
                                 Text(
-                                    text = "· ${listing.locationName}",
+                                    text = "· ${listing.formattedLocation}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             if (conversation.offerAmount != null) {
+                                val convOfferText = MarketplaceRegions.formatCurrencyAmount(
+                                    amount = conversation.offerAmount,
+                                    currencyCode = resolvedCurrencyCode,
+                                    countryCode = listing?.countryCode
+                                )
                                 Text(
-                                    text = "· Offer ${currencyFormat.format(conversation.offerAmount)}",
+                                    text = "· Offer $convOfferText",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.tertiary,
                                     fontWeight = FontWeight.Bold
@@ -1152,13 +1242,18 @@ fun ChatThreadScreen(
                                             )
                                         }
                                         if (offerVal != null) {
+                                            val formattedOfferVal = MarketplaceRegions.formatCurrencyAmount(
+                                                amount = offerVal,
+                                                currencyCode = resolvedCurrencyCode,
+                                                countryCode = listing?.countryCode
+                                            )
                                             Surface(
                                                 color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.2f)
                                                 else MaterialTheme.colorScheme.tertiaryContainer,
                                                 shape = RoundedCornerShape(8.dp)
                                             ) {
                                                 Text(
-                                                    text = "Offer: ${currencyFormat.format(offerVal)}",
+                                                    text = "Offer: $formattedOfferVal",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
                                                     fontWeight = FontWeight.Bold,
@@ -1175,8 +1270,12 @@ fun ChatThreadScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
+                                            val timeLabel = formatBubbleTimestamp(msg.createdAt)
+                                            val statusSuffix = if (isMine && msg.createdAt != null && isCloudSignedIn) {
+                                                " · Firestore"
+                                            } else ""
                                             Text(
-                                                text = formatBubbleTimestamp(msg.createdAt),
+                                                text = "$timeLabel$statusSuffix",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1201,10 +1300,15 @@ fun ChatThreadScreen(
 
                                 // One-tap Seller negotiation reply for incoming buyer offers
                                 if (!isBuyer && !isMine && offerVal != null && listing?.statusEnum != ListingStatus.SOLD) {
+                                    val formattedOfferAction = MarketplaceRegions.formatCurrencyAmount(
+                                        amount = offerVal,
+                                        currencyCode = resolvedCurrencyCode,
+                                        countryCode = listing?.countryCode
+                                    )
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         SuggestionChip(
                                             onClick = {
-                                                val acceptMsg = "I accept your offer of ${currencyFormat.format(offerVal)}! Let's arrange pickup."
+                                                val acceptMsg = "I accept your offer of $formattedOfferAction! Let's arrange pickup."
                                                 if (onSendWithResult != null) {
                                                     onSendWithResult(acceptMsg, offerVal, {})
                                                 } else {
@@ -1213,7 +1317,7 @@ fun ChatThreadScreen(
                                             },
                                             enabled = !isSending,
                                             icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                                            label = { Text("Accept ${currencyFormat.format(offerVal)}", style = MaterialTheme.typography.labelSmall) }
+                                            label = { Text("Accept $formattedOfferAction", style = MaterialTheme.typography.labelSmall) }
                                         )
                                         SuggestionChip(
                                             onClick = {

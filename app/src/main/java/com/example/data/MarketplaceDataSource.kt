@@ -40,7 +40,12 @@ interface MarketplaceDataSource {
         neighborhood: String,
         responseRate: String,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = ""
     ): Result<Unit>
 
     suspend fun setSellerVerification(
@@ -60,7 +65,12 @@ interface MarketplaceDataSource {
         active: Boolean,
         currentPlan: MonetizationPlan,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = ""
     ): Result<Unit>
 
     suspend fun createListing(
@@ -77,7 +87,13 @@ interface MarketplaceDataSource {
         promotionTier: PromotionTier,
         payOneTime: Boolean = false,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
+        currencyCode: String = ""
     ): Result<String>
 
     suspend fun updateListing(
@@ -92,7 +108,13 @@ interface MarketplaceDataSource {
         tags: List<String>,
         status: ListingStatus,
         latitude: Double? = null,
-        longitude: Double? = null
+        longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
+        currencyCode: String = ""
     ): Result<Unit>
 
     suspend fun promoteListing(

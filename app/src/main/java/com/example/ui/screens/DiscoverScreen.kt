@@ -78,11 +78,13 @@ import com.example.R
 import com.example.location.LocationHelper
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
-import com.example.model.formatDistanceMiles
+import com.example.model.formatDistance
 import com.example.model.haversineDistanceKm
 import com.example.ui.components.ListingCard
 import com.example.ui.components.PromotedSpotlightCard
+import com.example.ui.components.RegionFilterBar
 import com.example.ui.components.categoryIcon
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.SortOption
@@ -112,7 +114,12 @@ fun DiscoverScreen(
     onGpsResolved: (Double, Double, String) -> Unit = { _, _, _ -> },
     onClearGps: () -> Unit = {},
     onGpsError: (String) -> Unit = {},
-    onOpenAiStudio: (AiStudioTab, String) -> Unit = { _, _ -> }
+    onOpenAiStudio: (AiStudioTab, String) -> Unit = { _, _ -> },
+    onSelectCountry: (String?) -> Unit = {},
+    onSelectState: (String?) -> Unit = {},
+    onSelectCity: (String?) -> Unit = {},
+    onSelectLocality: (String?) -> Unit = {},
+    onClearLocation: () -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -168,7 +175,10 @@ fun DiscoverScreen(
         val uLon = filterState.userLongitude ?: return null
         val iLat = item.latitude ?: return null
         val iLon = item.longitude ?: return null
-        return formatDistanceMiles(haversineDistanceKm(uLat, uLon, iLat, iLon))
+        val usesKm = MarketplaceRegions.usesKilometers(
+            item.countryCode.ifBlank { filterState.selectedCountryCode }
+        )
+        return formatDistance(haversineDistanceKm(uLat, uLon, iLat, iLon), usesKm)
     }
 
     Column(
@@ -364,6 +374,21 @@ fun DiscoverScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
+            // Prominent Country / State / City / Locality Picker
+            RegionFilterBar(
+                selectedCountryCode = filterState.selectedCountryCode,
+                selectedState = filterState.selectedState,
+                selectedCity = filterState.selectedCity,
+                selectedLocality = filterState.selectedLocality,
+                onSelectCountry = onSelectCountry,
+                onSelectState = onSelectState,
+                onSelectCity = onSelectCity,
+                onSelectLocality = onSelectLocality,
+                onClearLocation = onClearLocation
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             // Category Pills
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -470,6 +495,7 @@ fun DiscoverScreen(
                     EmptyDiscoverState(
                         hasActiveFilters = filterState.query.isNotBlank() ||
                             filterState.selectedCategory != null ||
+                            filterState.hasLocationFilter ||
                             activeFilterCount > 0,
                         isBusy = isBusy,
                         onClearFilters = onClearFilters,
@@ -550,7 +576,7 @@ fun DiscoverScreen(
                                             Text("AI Match")
                                         }
                                     }
-                                    if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.query.isNotEmpty()) {
+                                    if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.query.isNotEmpty() || filterState.hasLocationFilter) {
                                         TextButton(onClick = onClearFilters) {
                                             Text("Reset filters")
                                         }
@@ -588,9 +614,14 @@ fun DiscoverScreen(
         var enableDistanceRadius by remember(showFilterSheet) {
             mutableStateOf(filterState.maxDistanceKm != null)
         }
-        var maxDistanceMilesInput by remember(showFilterSheet) {
+        val usesKm = MarketplaceRegions.usesKilometers(filterState.selectedCountryCode)
+        val distanceUnit = if (usesKm) "km" else "mi"
+        val currencySymbol = MarketplaceRegions.currencySymbolFor(null, filterState.selectedCountryCode)
+        var maxDistanceUnitInput by remember(showFilterSheet, usesKm) {
             mutableFloatStateOf(
-                filterState.maxDistanceKm?.let { (it * 0.621371).toFloat().coerceIn(1f, 50f) } ?: 10f
+                filterState.maxDistanceKm?.let { km ->
+                    (if (usesKm) km else km * 0.621371).toFloat().coerceIn(1f, 80f)
+                } ?: 15f
             )
         }
         var bizOnly by remember(showFilterSheet) { mutableStateOf(filterState.onlyBusinessSellers) }
@@ -649,7 +680,7 @@ fun DiscoverScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (enableDistanceRadius) {
-                                    "Within ${maxDistanceMilesInput.roundToInt()} mi (GPS)"
+                                    "Within ${maxDistanceUnitInput.roundToInt()} $distanceUnit (GPS)"
                                 } else {
                                     "GPS Distance Filter"
                                 },
@@ -684,9 +715,9 @@ fun DiscoverScreen(
                     }
                     if (hasGps && enableDistanceRadius) {
                         Slider(
-                            value = maxDistanceMilesInput,
-                            onValueChange = { maxDistanceMilesInput = it },
-                            valueRange = 1f..50f
+                            value = maxDistanceUnitInput,
+                            onValueChange = { maxDistanceUnitInput = it },
+                            valueRange = 1f..80f
                         )
                     }
                 }
@@ -722,7 +753,7 @@ fun DiscoverScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = if (enableMaxPrice) "Max price: $${maxPriceInput.roundToInt()}" else "Any price",
+                            text = if (enableMaxPrice) "Max price: $currencySymbol${maxPriceInput.roundToInt()}" else "Any price",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Switch(checked = enableMaxPrice, onCheckedChange = { enableMaxPrice = it })
@@ -753,12 +784,16 @@ fun DiscoverScreen(
                     }
                     Button(
                         onClick = {
+                            val distKm = if (hasGps && enableDistanceRadius) {
+                                if (usesKm) maxDistanceUnitInput.toDouble()
+                                else maxDistanceUnitInput.toDouble() * 1.60934
+                            } else null
                             onApplyFilterOptions(
                                 if (enableMaxPrice) maxPriceInput.toDouble() else null,
                                 bizOnly,
                                 savedOnly,
                                 sortOpt,
-                                if (hasGps && enableDistanceRadius) maxDistanceMilesInput.toDouble() * 1.60934 else null
+                                distKm
                             )
                             showFilterSheet = false
                         },

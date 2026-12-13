@@ -167,14 +167,19 @@ fun formatEditablePrice(price: Double): String {
     }
 }
 
-fun formatListingPrice(price: Double, priceType: PriceType): String {
+fun formatListingPrice(
+    price: Double,
+    priceType: PriceType,
+    currencyCode: String = "USD",
+    countryCode: String = ""
+): String {
     if (priceType == PriceType.FREE || price <= 0.0) {
         return "Free"
     }
-    val formatter = NumberFormat.getCurrencyInstance(Locale.US).apply {
-        maximumFractionDigits = if (price % 1.0 == 0.0) 0 else 2
+    val resolvedCurrency = currencyCode.ifBlank {
+        MarketplaceRegions.currencyCodeForCountry(countryCode)
     }
-    val formatted = formatter.format(price)
+    val formatted = MarketplaceRegions.formatCurrencyAmount(price, resolvedCurrency, countryCode)
     return when (priceType) {
         PriceType.HOURLY -> "$formatted/hr"
         PriceType.NEGOTIABLE -> "$formatted OBO"
@@ -214,6 +219,18 @@ fun haversineDistanceKm(
     return earthRadiusKm * c
 }
 
+fun formatDistance(km: Double, usesKilometers: Boolean = true): String {
+    return if (usesKilometers) {
+        when {
+            km < 0.3 -> "Nearby (<0.3 km)"
+            km < 10.0 -> "${String.format(Locale.US, "%.1f", km)} km away"
+            else -> "${km.toInt()} km away"
+        }
+    } else {
+        formatDistanceMiles(km)
+    }
+}
+
 fun formatDistanceMiles(km: Double): String {
     val miles = km * 0.621371
     return when {
@@ -230,7 +247,12 @@ data class SellerProfile(
     val userId: String = "",
     val displayName: String = "",
     val bio: String = "",
-    val neighborhood: String = "Downtown District",
+    val neighborhood: String = "Mitte, Berlin",
+    val countryCode: String = "",
+    val countryName: String = "",
+    val state: String = "",
+    val city: String = "",
+    val locality: String = "",
     val accountType: String = AccountType.PERSONAL.name,
     val monetizationPlan: String = MonetizationPlan.FREE.name,
     val promoCredits: Long = 3L,
@@ -250,6 +272,15 @@ data class SellerProfile(
     val accountTypeEnum: AccountType get() = safeEnum(accountType, AccountType.PERSONAL)
     val planEnum: MonetizationPlan get() = safeEnum(monetizationPlan, MonetizationPlan.FREE)
     val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+    val formattedLocation: String
+        get() = MarketplaceRegions.formatLocationLine(
+            countryCode = countryCode,
+            countryName = countryName,
+            state = state,
+            city = city,
+            locality = locality,
+            fallbackLocation = neighborhood
+        )
 }
 
 @Keep
@@ -261,7 +292,12 @@ data class BusinessPage(
     val tagline: String = "",
     val description: String = "",
     val categoryFocus: String = ListingCategory.SERVICES.name,
-    val neighborhood: String = "Downtown District",
+    val neighborhood: String = "Mitte, Berlin",
+    val countryCode: String = "",
+    val countryName: String = "",
+    val state: String = "",
+    val city: String = "",
+    val locality: String = "",
     val hoursText: String = "Mon–Sat · 9am – 6pm",
     val websiteOrHandle: String = "",
     val seoSlug: String = "",
@@ -282,6 +318,23 @@ data class BusinessPage(
     val categoryEnum: ListingCategory get() = safeEnum(categoryFocus, ListingCategory.SERVICES)
     val planEnum: MonetizationPlan get() = safeEnum(planTier, MonetizationPlan.PRO_BUSINESS)
     val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+    val formattedLocation: String
+        get() = MarketplaceRegions.formatLocationLine(
+            countryCode = countryCode,
+            countryName = countryName,
+            state = state,
+            city = city,
+            locality = locality,
+            fallbackLocation = neighborhood
+        )
+    val shortLocation: String
+        get() = MarketplaceRegions.formatShortLocation(
+            countryCode = countryCode,
+            countryName = countryName,
+            city = city,
+            locality = locality,
+            fallbackLocation = neighborhood
+        )
 }
 
 @Keep
@@ -297,7 +350,13 @@ data class Listing(
     val category: String = ListingCategory.PRODUCTS.name,
     val price: Double = 0.0,
     val priceType: String = PriceType.FIXED.name,
+    val currencyCode: String = "USD",
     val locationName: String = "",
+    val countryCode: String = "",
+    val countryName: String = "",
+    val state: String = "",
+    val city: String = "",
+    val locality: String = "",
     val attributes: Map<String, String> = emptyMap(),
     val tags: List<String> = emptyList(),
     val seoSlug: String = "",
@@ -322,7 +381,30 @@ data class Listing(
     val premiumPaymentModeEnum: PremiumPaymentMode get() = safeEnum(premiumPaymentMode, PremiumPaymentMode.NONE)
     val statusEnum: ListingStatus get() = safeEnum(status, ListingStatus.ACTIVE)
     val sellerAccountTypeEnum: AccountType get() = safeEnum(sellerAccountType, AccountType.PERSONAL)
-    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum)
+    val effectiveCurrencyCode: String
+        get() = if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
+            MarketplaceRegions.currencyCodeForCountry(countryCode)
+        } else {
+            currencyCode.ifBlank { "USD" }
+        }
+    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
+    val formattedLocation: String
+        get() = MarketplaceRegions.formatLocationLine(
+            countryCode = countryCode,
+            countryName = countryName,
+            state = state,
+            city = city,
+            locality = locality,
+            fallbackLocation = locationName
+        )
+    val shortLocation: String
+        get() = MarketplaceRegions.formatShortLocation(
+            countryCode = countryCode,
+            countryName = countryName,
+            city = city,
+            locality = locality,
+            fallbackLocation = locationName
+        )
 }
 
 @Keep
@@ -350,14 +432,34 @@ data class SavedListing(
     val title: String = "",
     val price: Double = 0.0,
     val priceType: String = PriceType.FIXED.name,
+    val currencyCode: String = "USD",
     val category: String = ListingCategory.PRODUCTS.name,
     val sellerName: String = "",
     val locationName: String = "",
+    val countryCode: String = "",
+    val countryName: String = "",
+    val state: String = "",
+    val city: String = "",
+    val locality: String = "",
     @ServerTimestamp val savedAt: Timestamp? = null
 ) {
     val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
     val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
-    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum)
+    val effectiveCurrencyCode: String
+        get() = if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
+            MarketplaceRegions.currencyCodeForCountry(countryCode)
+        } else {
+            currencyCode.ifBlank { "USD" }
+        }
+    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
+    val shortLocation: String
+        get() = MarketplaceRegions.formatShortLocation(
+            countryCode = countryCode,
+            countryName = countryName,
+            city = city,
+            locality = locality,
+            fallbackLocation = locationName
+        )
 }
 
 @Keep

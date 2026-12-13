@@ -9,6 +9,7 @@ import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
@@ -385,6 +386,110 @@ class ExampleUnitTest {
         vm.sendMessage(conv, "Hello again", 95.0) { callbackCalls++ }
         assertEquals(1, callbackCalls)
     }
+
+    @Test
+    fun viewModel_regionalFiltering_filtersByCountryStateCityAndLocality() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val collector = backgroundScope.launch { vm.filteredListingsState.collect {} }
+
+        var deId = ""
+        vm.createListing(
+            title = "Berlin Espresso Bar",
+            description = "Pro coffee grinder in Mitte",
+            category = ListingCategory.PRODUCTS,
+            price = 220.0,
+            priceType = PriceType.FIXED,
+            locationName = "Mitte, Berlin",
+            attributes = emptyMap(),
+            tags = listOf("coffee"),
+            promotionTier = PromotionTier.NONE,
+            countryCode = "DE",
+            countryName = "Germany",
+            state = "Berlin",
+            city = "Berlin",
+            locality = "Mitte",
+            currencyCode = "EUR"
+        ) { deId = it }
+
+        var myId = ""
+        vm.createListing(
+            title = "KL Ceramic Desk",
+            description = "Handcrafted desk in Bangsar",
+            category = ListingCategory.PRODUCTS,
+            price = 680.0,
+            priceType = PriceType.FIXED,
+            locationName = "Bangsar, Kuala Lumpur",
+            attributes = emptyMap(),
+            tags = listOf("desk"),
+            promotionTier = PromotionTier.NONE,
+            countryCode = "MY",
+            countryName = "Malaysia",
+            state = "Kuala Lumpur",
+            city = "Kuala Lumpur",
+            locality = "Bangsar",
+            currencyCode = "MYR"
+        ) { myId = it }
+
+        vm.selectCountry("DE")
+        val deFeed = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(deId), deFeed.map { it.id })
+
+        vm.selectCountry("MY")
+        vm.selectState("Kuala Lumpur")
+        vm.selectCity("Kuala Lumpur")
+        vm.selectLocality("Bangsar")
+        val myFeed = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(myId), myFeed.map { it.id })
+
+        vm.clearLocationFilter()
+        val allFeed = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(5, allFeed.size)
+        collector.cancel()
+    }
+
+    @Test
+    fun marketplaceRegions_coverAllStatesCitiesVillagesAndCurrencyInference() {
+        assertEquals(16, MarketplaceRegions.statesFor("DE").size)
+        assertEquals(4, MarketplaceRegions.statesFor("GB").size)
+        assertEquals(16, MarketplaceRegions.statesFor("MY").size)
+        assertEquals(21, MarketplaceRegions.statesFor("SE").size)
+        assertEquals(15, MarketplaceRegions.statesFor("NO").size)
+        assertEquals(12, MarketplaceRegions.statesFor("FI").size)
+
+        // Spot-check village/locality coverage across featured countries
+        assertTrue(
+            MarketplaceRegions.localitiesFor("DE", "Bavaria", "Garmisch-Partenkirchen")
+                .any { it.contains("Mittenwald") }
+        )
+        assertTrue(
+            MarketplaceRegions.localitiesFor("MY", "Selangor", "Kuala Selangor & Sekinchan")
+                .any { it.contains("Sekinchan") }
+        )
+        assertTrue(
+            MarketplaceRegions.localitiesFor("NO", "Vestland", "Voss & Sognefjord Villages")
+                .any { it.contains("Flåm") }
+        )
+        assertTrue(
+            MarketplaceRegions.localitiesFor("SE", "Norrbotten", "Luleå & Lapland Villages")
+                .any { it.contains("Abisko") }
+        )
+        assertTrue(
+            MarketplaceRegions.localitiesFor("FI", "Uusimaa", "Porvoo & Fiskars Villages")
+                .any { it.contains("Fiskars") }
+        )
+        assertTrue(
+            MarketplaceRegions.localitiesFor("GB", "Scotland", "Inverness & Highlands")
+                .any { it.contains("Portree") }
+        )
+
+        // Currency inference for chat offers
+        assertEquals("EUR", MarketplaceRegions.inferCurrencyCode(null, "€420", null))
+        assertEquals("GBP", MarketplaceRegions.inferCurrencyCode(null, "£190 OBO", null))
+        assertEquals("MYR", MarketplaceRegions.inferCurrencyCode(null, "RM 650", null))
+        assertEquals("NOK", MarketplaceRegions.inferCurrencyCode(null, "950 kr", "NO"))
+        assertEquals("MYR", MarketplaceRegions.inferCurrencyCode("myr", "$10", "US"))
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -519,11 +624,26 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         neighborhood: String,
         responseRate: String,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String
     ): Result<Unit> {
         sellers.update { list ->
             list.map {
-                if (it.userId == uid) it.copy(displayName = displayName, bio = bio, neighborhood = neighborhood, responseRate = responseRate)
+                if (it.userId == uid) it.copy(
+                    displayName = displayName,
+                    bio = bio,
+                    neighborhood = neighborhood,
+                    responseRate = responseRate,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality
+                )
                 else it
             }
         }
@@ -549,7 +669,12 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         active: Boolean,
         currentPlan: MonetizationPlan,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String
     ): Result<Unit> {
         val page = BusinessPage(
             id = uid,
@@ -559,6 +684,11 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
             description = description,
             categoryFocus = categoryFocus.name,
             neighborhood = neighborhood,
+            countryCode = countryCode,
+            countryName = countryName,
+            state = state,
+            city = city,
+            locality = locality,
             hoursText = hoursText,
             websiteOrHandle = websiteOrHandle,
             seoSlug = toSeoSlug(businessName),
@@ -592,7 +722,13 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         promotionTier: PromotionTier,
         payOneTime: Boolean,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String,
+        currencyCode: String
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -611,7 +747,13 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 category = category.name,
                 price = price,
                 priceType = priceType.name,
+                currencyCode = currencyCode.ifBlank { "USD" },
                 locationName = locationName,
+                countryCode = countryCode,
+                countryName = countryName,
+                state = state,
+                city = city,
+                locality = locality,
                 attributes = attributes,
                 tags = tags,
                 promotionTier = promotionTier.name,
@@ -645,7 +787,13 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         tags: List<String>,
         status: ListingStatus,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String,
+        currencyCode: String
     ): Result<Unit> = Result.success(Unit)
 
     override suspend fun promoteListing(

@@ -79,6 +79,7 @@ import com.example.model.BusinessPage
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ProfileReview
 import com.example.model.ReviewSentiment
@@ -89,6 +90,8 @@ import com.example.ui.components.BusinessBadge
 import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.ListingCard
 import com.example.ui.components.RatingBadge
+import com.example.ui.components.RegionFormSelector
+import com.example.ui.components.RegionSelection
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
@@ -112,8 +115,8 @@ fun SellerStudioScreen(
     onPostListingClick: () -> Unit,
     onListingClick: (Listing) -> Unit,
     onSavedListingClick: (String) -> Unit,
-    onUpdateSellerProfile: (String, String, String, String, Double?, Double?) -> Unit,
-    onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?) -> Unit,
+    onUpdateSellerProfile: (String, String, String, String, Double?, Double?, RegionSelection) -> Unit,
+    onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection) -> Unit,
     onSelectPlan: (MonetizationPlan) -> Unit,
     onSeedStarterCatalog: () -> Unit,
     onSignInWithGoogleClick: () -> Unit,
@@ -198,7 +201,7 @@ fun SellerStudioScreen(
                                 }
                             }
                             Text(
-                                text = "${profile.neighborhood} · ${profile.planEnum.label}",
+                                text = "${profile.formattedLocation} · ${profile.planEnum.label}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -387,7 +390,7 @@ fun SellerStudioScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(saved.title, style = MaterialTheme.typography.titleMedium)
                                         Text(
-                                            text = "${saved.sellerName} · ${saved.locationName}",
+                                            text = "${saved.sellerName} · ${saved.shortLocation}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -916,6 +919,18 @@ fun SellerStudioScreen(
 
         var displayName by remember(showEditProfileDialog) { mutableStateOf(profile.displayName) }
         var bio by remember(showEditProfileDialog) { mutableStateOf(profile.bio) }
+        var profRegion by remember(showEditProfileDialog) {
+            mutableStateOf(
+                RegionSelection.fromFields(
+                    countryCode = profile.countryCode,
+                    countryName = profile.countryName,
+                    state = profile.state,
+                    city = profile.city,
+                    locality = profile.locality,
+                    fallbackLocationName = profile.neighborhood
+                )
+            )
+        }
         var neighborhood by remember(showEditProfileDialog) { mutableStateOf(profile.neighborhood) }
         var responseRate by remember(showEditProfileDialog) { mutableStateOf(profile.responseRate) }
         var profLat by remember(showEditProfileDialog) { mutableStateOf(profile.latitude) }
@@ -935,6 +950,18 @@ fun SellerStudioScreen(
                         profLat = loc.latitude
                         profLon = loc.longitude
                         neighborhood = loc.neighborhoodLabel
+                        val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
+                        if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
+                            profRegion = RegionSelection.fromFields(
+                                countryCode = loc.countryCode ?: profRegion.countryCode,
+                                countryName = gpsCountry?.name ?: profRegion.countryName,
+                                state = loc.stateName ?: profRegion.state,
+                                city = loc.cityName ?: profRegion.city,
+                                locality = loc.localityName ?: profRegion.locality,
+                                fallbackLocationName = loc.neighborhoodLabel.ifBlank { neighborhood },
+                                fallbackCountryCode = profRegion.countryCode
+                            )
+                        }
                         gpsProfileHint = "GPS locked: ${loc.neighborhoodLabel}"
                     }.onFailure { err ->
                         gpsProfileHint = err.localizedMessage ?: "Unable to read GPS"
@@ -979,6 +1006,15 @@ fun SellerStudioScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    RegionFormSelector(
+                        selection = profRegion,
+                        onSelectionChange = { next ->
+                            profRegion = next
+                            if (next.locationName.isNotBlank()) {
+                                neighborhood = next.locationName
+                            }
+                        }
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -987,7 +1023,7 @@ fun SellerStudioScreen(
                         OutlinedTextField(
                             value = neighborhood,
                             onValueChange = { if (it.length <= 80) neighborhood = it },
-                            label = { Text("Neighborhood") },
+                            label = { Text("Locality / Neighborhood") },
                             isError = showProfileErrors && hoodInvalid,
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -1047,7 +1083,7 @@ fun SellerStudioScreen(
                             showProfileErrors = true
                         } else {
                             showEditProfileDialog = false
-                            onUpdateSellerProfile(displayName, bio, neighborhood, responseRate, profLat, profLon)
+                            onUpdateSellerProfile(displayName, bio, neighborhood, responseRate, profLat, profLon, profRegion)
                         }
                     }
                 ) {
@@ -1069,6 +1105,18 @@ fun SellerStudioScreen(
         var desc by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.description ?: "") }
         var catFocus by remember(showBusinessEditorDialog) {
             mutableStateOf(businessPage?.categoryEnum ?: ListingCategory.SERVICES)
+        }
+        var bizRegion by remember(showBusinessEditorDialog) {
+            mutableStateOf(
+                RegionSelection.fromFields(
+                    countryCode = businessPage?.countryCode?.ifBlank { profile.countryCode } ?: profile.countryCode,
+                    countryName = businessPage?.countryName?.ifBlank { profile.countryName } ?: profile.countryName,
+                    state = businessPage?.state?.ifBlank { profile.state } ?: profile.state,
+                    city = businessPage?.city?.ifBlank { profile.city } ?: profile.city,
+                    locality = businessPage?.locality?.ifBlank { profile.locality } ?: profile.locality,
+                    fallbackLocationName = businessPage?.neighborhood ?: profile.neighborhood
+                )
+            )
         }
         var bizNeighborhood by remember(showBusinessEditorDialog) {
             mutableStateOf(businessPage?.neighborhood ?: profile.neighborhood)
@@ -1093,6 +1141,18 @@ fun SellerStudioScreen(
                         bizLat = loc.latitude
                         bizLon = loc.longitude
                         bizNeighborhood = loc.neighborhoodLabel
+                        val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
+                        if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
+                            bizRegion = RegionSelection.fromFields(
+                                countryCode = loc.countryCode ?: bizRegion.countryCode,
+                                countryName = gpsCountry?.name ?: bizRegion.countryName,
+                                state = loc.stateName ?: bizRegion.state,
+                                city = loc.cityName ?: bizRegion.city,
+                                locality = loc.localityName ?: bizRegion.locality,
+                                fallbackLocationName = loc.neighborhoodLabel.ifBlank { bizNeighborhood },
+                                fallbackCountryCode = bizRegion.countryCode
+                            )
+                        }
                         bizGpsHint = "GPS locked: ${loc.neighborhoodLabel}"
                     }.onFailure { err ->
                         bizGpsHint = err.localizedMessage ?: "Unable to read GPS"
@@ -1181,6 +1241,17 @@ fun SellerStudioScreen(
                         }
                     }
                     item {
+                        RegionFormSelector(
+                            selection = bizRegion,
+                            onSelectionChange = { next ->
+                                bizRegion = next
+                                if (next.locationName.isNotBlank()) {
+                                    bizNeighborhood = next.locationName
+                                }
+                            }
+                        )
+                    }
+                    item {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1189,7 +1260,7 @@ fun SellerStudioScreen(
                             OutlinedTextField(
                                 value = bizNeighborhood,
                                 onValueChange = { bizNeighborhood = it },
-                                label = { Text("Service Area / District") },
+                                label = { Text("Service Area / Locality") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1282,7 +1353,8 @@ fun SellerStudioScreen(
                                 tags,
                                 isActive,
                                 bizLat,
-                                bizLon
+                                bizLon,
+                                bizRegion
                             )
                         }
                     },

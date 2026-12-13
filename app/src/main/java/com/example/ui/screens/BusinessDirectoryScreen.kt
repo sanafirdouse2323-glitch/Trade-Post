@@ -80,10 +80,11 @@ import com.example.model.AccountType
 import com.example.ui.state.AiTaskState
 import com.example.model.BusinessPage
 import com.example.model.Listing
+import com.example.model.MarketplaceRegions
 import com.example.model.ProfileReview
 import com.example.model.ReviewSentiment
 import com.example.model.SellerProfile
-import com.example.model.formatDistanceMiles
+import com.example.model.formatDistance
 import com.example.model.formatLastSeen
 import com.example.model.haversineDistanceKm
 import com.example.ui.components.BusinessBadge
@@ -91,9 +92,11 @@ import com.example.ui.components.DistancePill
 import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.ListingCard
 import com.example.ui.components.RatingBadge
+import com.example.ui.components.RegionFilterBar
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.components.categoryIcon
+import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -109,7 +112,13 @@ fun BusinessDirectoryScreen(
     modifier: Modifier = Modifier,
     sellersById: Map<String, SellerProfile> = emptyMap(),
     userLatitude: Double? = null,
-    userLongitude: Double? = null
+    userLongitude: Double? = null,
+    filterState: DiscoverFilterState = DiscoverFilterState(),
+    onSelectCountry: (String?) -> Unit = {},
+    onSelectState: (String?) -> Unit = {},
+    onSelectCity: (String?) -> Unit = {},
+    onSelectLocality: (String?) -> Unit = {},
+    onClearLocation: () -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
 
@@ -185,6 +194,18 @@ fun BusinessDirectoryScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            RegionFilterBar(
+                selectedCountryCode = filterState.selectedCountryCode,
+                selectedState = filterState.selectedState,
+                selectedCity = filterState.selectedCity,
+                selectedLocality = filterState.selectedLocality,
+                onSelectCountry = onSelectCountry,
+                onSelectState = onSelectState,
+                onSelectCity = onSelectCity,
+                onSelectLocality = onSelectLocality,
+                onClearLocation = onClearLocation
+            )
         }
 
         when (businessesState) {
@@ -195,13 +216,41 @@ fun BusinessDirectoryScreen(
                 Text(businessesState.message, color = MaterialTheme.colorScheme.error)
             }
             is UiState.Success -> {
+                val selCountry = filterState.selectedCountryCode?.trim()?.takeIf { it.isNotEmpty() }
+                val selCountryObj = MarketplaceRegions.findCountry(selCountry)
+                val selState = filterState.selectedState?.trim()?.takeIf { it.isNotEmpty() }
+                val selCity = filterState.selectedCity?.trim()?.takeIf { it.isNotEmpty() }
+                val selLocality = filterState.selectedLocality?.trim()?.takeIf { it.isNotEmpty() }
+
                 val filtered = businessesState.data.filter { biz ->
+                    val matchesCountry = selCountry == null ||
+                        biz.countryCode.equals(selCountry, ignoreCase = true) ||
+                        (selCountryObj != null && (
+                            biz.countryName.equals(selCountryObj.name, ignoreCase = true) ||
+                                biz.neighborhood.contains(selCountryObj.name, ignoreCase = true)
+                            ))
+                    val matchesState = selState == null ||
+                        biz.state.equals(selState, ignoreCase = true) ||
+                        biz.neighborhood.contains(selState, ignoreCase = true)
+                    val matchesCity = selCity == null ||
+                        biz.city.equals(selCity, ignoreCase = true) ||
+                        biz.neighborhood.contains(selCity, ignoreCase = true)
+                    val matchesLocality = selLocality == null ||
+                        biz.locality.equals(selLocality, ignoreCase = true) ||
+                        biz.neighborhood.contains(selLocality, ignoreCase = true)
+
                     val q = search.trim().lowercase()
-                    q.isEmpty() ||
+                    val matchesSearch = q.isEmpty() ||
                         biz.businessName.lowercase().contains(q) ||
                         biz.tagline.lowercase().contains(q) ||
                         biz.neighborhood.lowercase().contains(q) ||
+                        biz.countryName.lowercase().contains(q) ||
+                        biz.state.lowercase().contains(q) ||
+                        biz.city.lowercase().contains(q) ||
+                        biz.locality.lowercase().contains(q) ||
                         biz.serviceTags.any { it.lowercase().contains(q) }
+
+                    matchesCountry && matchesState && matchesCity && matchesLocality && matchesSearch
                 }
 
                 if (filtered.isEmpty()) {
@@ -290,7 +339,10 @@ fun BusinessDirectoryScreen(
                             val bizLat = seller?.latitude ?: biz.latitude
                             val bizLon = seller?.longitude ?: biz.longitude
                             val distanceLabel = if (userLatitude != null && userLongitude != null && bizLat != null && bizLon != null) {
-                                formatDistanceMiles(haversineDistanceKm(userLatitude, userLongitude, bizLat, bizLon))
+                                formatDistance(
+                                    haversineDistanceKm(userLatitude, userLongitude, bizLat, bizLon),
+                                    MarketplaceRegions.usesKilometers(biz.countryCode.ifBlank { filterState.selectedCountryCode })
+                                )
                             } else null
 
                             val activeCount = allActiveListings.count { it.sellerId == biz.ownerId }
@@ -401,9 +453,11 @@ fun BusinessDirectoryScreen(
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                                 Text(
-                                                    biz.neighborhood,
+                                                    biz.shortLocation,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                             }
                                             Text(
@@ -469,7 +523,7 @@ fun BusinessStorefrontScreen(
     val effectivePositive = sellerProfile?.positiveCount ?: businessPage?.positiveCount ?: 0
     val effectiveNegative = sellerProfile?.negativeCount ?: businessPage?.negativeCount ?: 0
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: businessPage?.effectiveLastSeen ?: sellerListings.firstOrNull()?.sellerLastSeenAt
-    val effectiveNeighborhood = businessPage?.neighborhood ?: sellerProfile?.neighborhood ?: sellerNeighborhoodFallback
+    val effectiveNeighborhood = businessPage?.formattedLocation ?: sellerProfile?.formattedLocation ?: sellerNeighborhoodFallback
     val effectiveDisplayTitle = businessPage?.businessName ?: sellerProfile?.displayName ?: sellerNameFallback
     val canReview = targetSellerId.isNotBlank() && targetSellerId != currentUserId
 

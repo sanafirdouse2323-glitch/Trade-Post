@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-tradepos-b3aea3b7-3a47-43da-9360-b2974020f0ef",
+      "database": "ai-studio-android-tradepos-601b0041-2bf5-4837-915e-96242ffeb95d",
       "rules": "firestore.rules"
     }
   ],

@@ -71,9 +71,11 @@ import com.example.data.MarketplaceDataSource
 import com.example.data.MarketplaceRepository
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
-import com.example.model.formatDistanceMiles
+import com.example.model.formatDistance
 import com.example.model.haversineDistanceKm
+import com.example.ui.components.RegionSelection
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessDirectoryScreen
@@ -218,11 +220,14 @@ fun TradePostApp(
         )
     }
 
-    fun computeDistanceLabel(lat: Double?, lon: Double?): String? {
+    fun computeDistanceLabel(lat: Double?, lon: Double?, countryCode: String? = null): String? {
         val uLat = filterState.userLatitude ?: return null
         val uLon = filterState.userLongitude ?: return null
         if (lat == null || lon == null) return null
-        return formatDistanceMiles(haversineDistanceKm(uLat, uLon, lat, lon))
+        return formatDistance(
+            haversineDistanceKm(uLat, uLon, lat, lon),
+            MarketplaceRegions.usesKilometers(countryCode ?: filterState.selectedCountryCode)
+        )
     }
 
     fun navigateSingleTop(route: String) {
@@ -361,7 +366,12 @@ fun TradePostApp(
                             onGpsError = viewModel::showStatusMessage,
                             onOpenAiStudio = { tab, q ->
                                 navigateSingleTop(Routes.aiStudio(tab, q))
-                            }
+                            },
+                            onSelectCountry = viewModel::selectCountry,
+                            onSelectState = viewModel::selectState,
+                            onSelectCity = viewModel::selectCity,
+                            onSelectLocality = viewModel::selectLocality,
+                            onClearLocation = viewModel::clearLocationFilter
                         )
                     }
 
@@ -384,12 +394,22 @@ fun TradePostApp(
                             },
                             sellersById = allSellersMap,
                             userLatitude = filterState.userLatitude,
-                            userLongitude = filterState.userLongitude
+                            userLongitude = filterState.userLongitude,
+                            filterState = filterState,
+                            onSelectCountry = viewModel::selectCountry,
+                            onSelectState = viewModel::selectState,
+                            onSelectCity = viewModel::selectCity,
+                            onSelectLocality = viewModel::selectLocality,
+                            onClearLocation = viewModel::clearLocationFilter
                         )
                     }
 
                     composable(Routes.MESSAGES) {
                         val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
+                        val listingsById = remember(allActive, myList) {
+                            (allActive + myList).associateBy { it.id }
+                        }
                         MessagesInboxScreen(
                             conversationsState = conversationsState,
                             currentUserId = currentUserId,
@@ -398,6 +418,7 @@ fun TradePostApp(
                             },
                             sellersById = allSellersMap,
                             availableListings = allActive,
+                            listingsById = listingsById,
                             isCloudSignedIn = isCloudSignedIn,
                             isSigningInToCloud = isSigningInToCloud,
                             cloudAuthError = cloudAuthError,
@@ -437,11 +458,40 @@ fun TradePostApp(
                             onSavedListingClick = { listingId ->
                                 navigateSingleTop(Routes.listingDetail(listingId))
                             },
-                            onUpdateSellerProfile = { name, bio, hood, speed, lat, lon ->
-                                viewModel.updateSellerProfile(name, bio, hood, speed, lat, lon)
+                            onUpdateSellerProfile = { name, bio, hood, speed, lat, lon, region ->
+                                viewModel.updateSellerProfile(
+                                    displayName = name,
+                                    bio = bio,
+                                    neighborhood = hood,
+                                    responseRate = speed,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    countryCode = region.countryCode,
+                                    countryName = region.countryName,
+                                    state = region.state,
+                                    city = region.city,
+                                    locality = region.locality
+                                )
                             },
-                            onSaveBusinessPage = { bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon ->
-                                viewModel.saveBusinessPage(bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon)
+                            onSaveBusinessPage = { bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon, region ->
+                                viewModel.saveBusinessPage(
+                                    businessName = bizName,
+                                    tagline = tag,
+                                    description = desc,
+                                    categoryFocus = cat,
+                                    neighborhood = hood,
+                                    hoursText = hrs,
+                                    websiteOrHandle = handle,
+                                    serviceTags = tags,
+                                    active = active,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    countryCode = region.countryCode,
+                                    countryName = region.countryName,
+                                    state = region.state,
+                                    city = region.city,
+                                    locality = region.locality
+                                )
                             },
                             onSelectPlan = viewModel::selectMonetizationPlan,
                             onSeedStarterCatalog = viewModel::seedStarterCatalog,
@@ -511,7 +561,7 @@ fun TradePostApp(
                                 },
                                 sellerProfile = sellerProf,
                                 activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
-                                distanceLabel = computeDistanceLabel(listing.latitude, listing.longitude),
+                                distanceLabel = computeDistanceLabel(listing.latitude, listing.longitude, listing.countryCode),
                                 existingConversationId = existingConvId,
                                 onOpenExistingChat = { convId ->
                                     if (navController.previousBackStackEntry?.destination?.route == Routes.CHAT) {
@@ -519,7 +569,10 @@ fun TradePostApp(
                                     } else {
                                         navigateSingleTop(Routes.chat(convId))
                                     }
-                                }
+                                },
+                                isCloudSignedIn = isCloudSignedIn,
+                                isSigningInToCloud = isSigningInToCloud,
+                                onSignInWithGoogleClick = ::triggerGoogleSignIn
                             )
                         }
                     }
@@ -545,14 +598,43 @@ fun TradePostApp(
                         }
                         val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                         val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
+                        val defaultRegion = remember(
+                            existing,
+                            mySellerProfile,
+                            filterState.selectedCountryCode,
+                            filterState.selectedState,
+                            filterState.selectedCity,
+                            filterState.selectedLocality
+                        ) {
+                            if (existing != null) {
+                                RegionSelection.fromFields(
+                                    countryCode = existing.countryCode,
+                                    countryName = existing.countryName,
+                                    state = existing.state,
+                                    city = existing.city,
+                                    locality = existing.locality,
+                                    fallbackLocationName = existing.locationName
+                                )
+                            } else {
+                                RegionSelection.fromFields(
+                                    countryCode = filterState.selectedCountryCode ?: mySellerProfile?.countryCode,
+                                    countryName = mySellerProfile?.countryName,
+                                    state = filterState.selectedState ?: mySellerProfile?.state,
+                                    city = filterState.selectedCity ?: mySellerProfile?.city,
+                                    locality = filterState.selectedLocality ?: mySellerProfile?.locality,
+                                    fallbackLocationName = mySellerProfile?.neighborhood,
+                                    fallbackCountryCode = filterState.selectedCountryCode ?: "DE"
+                                )
+                            }
+                        }
 
                         PostListingScreen(
                             existingListing = existing,
-                            defaultNeighborhood = mySellerProfile?.neighborhood ?: "Downtown District",
+                            defaultNeighborhood = mySellerProfile?.neighborhood ?: defaultRegion.locationName,
                             availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
                             isBusy = isBusy,
                             onBack = { navController.popBackStack() },
-                            onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon ->
+                            onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region ->
                                 viewModel.createListing(
                                     title = title,
                                     description = desc,
@@ -565,12 +647,18 @@ fun TradePostApp(
                                     promotionTier = tier,
                                     payOneTime = payOneTime,
                                     latitude = lat,
-                                    longitude = lon
+                                    longitude = lon,
+                                    countryCode = region.countryCode,
+                                    countryName = region.countryName,
+                                    state = region.state,
+                                    city = region.city,
+                                    locality = region.locality,
+                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode)
                                 ) {
                                     navController.popBackStack()
                                 }
                             },
-                            onUpdateExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon ->
+                            onUpdateExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region ->
                                 viewModel.updateListing(
                                     listingId = id,
                                     title = title,
@@ -583,11 +671,18 @@ fun TradePostApp(
                                     tags = tags,
                                     status = st,
                                     latitude = lat,
-                                    longitude = lon
+                                    longitude = lon,
+                                    countryCode = region.countryCode,
+                                    countryName = region.countryName,
+                                    state = region.state,
+                                    city = region.city,
+                                    locality = region.locality,
+                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode)
                                 ) {
                                     navController.popBackStack()
                                 }
                             },
+                            defaultRegion = defaultRegion,
                             activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
                             aiAnalysisState = aiListingAnalysisState,
                             onAiAnalyzeListing = { t, d, c, p, bmp, doc ->
@@ -639,8 +734,8 @@ fun TradePostApp(
                             sellerNameFallback = matchedSeller?.displayName
                                 ?: sellerListings.firstOrNull()?.sellerName
                                 ?: "Local Seller",
-                            sellerNeighborhoodFallback = matchedSeller?.neighborhood
-                                ?: sellerListings.firstOrNull()?.locationName
+                            sellerNeighborhoodFallback = matchedSeller?.formattedLocation
+                                ?: sellerListings.firstOrNull()?.formattedLocation
                                 ?: "Neighborhood",
                             sellerBioFallback = matchedSeller?.bio ?: "Active local marketplace member.",
                             sellerListings = sellerListings,
@@ -654,7 +749,11 @@ fun TradePostApp(
                             sellerProfile = matchedSeller,
                             reviewsState = viewedProfileReviewsState,
                             isBusy = isBusy,
-                            distanceLabel = computeDistanceLabel(targetLat, targetLon),
+                            distanceLabel = computeDistanceLabel(
+                                targetLat,
+                                targetLon,
+                                matchedSeller?.countryCode ?: matchedBiz?.countryCode
+                            ),
                             onSubmitReview = { rating, sentiment, comment ->
                                 viewModel.submitProfileReview(
                                     targetUserId = sellerId,
@@ -747,7 +846,12 @@ fun TradePostApp(
                                 onSendWithResult = { text, offer, onSent ->
                                     viewModel.sendMessage(conversation, text, offer, onSuccess = onSent)
                                 },
-                                onClearTranslateState = aiViewModel::clearTranslateState
+                                onClearTranslateState = aiViewModel::clearTranslateState,
+                                onViewSellerProfile = { sellerId, bizId ->
+                                    navigateSingleTop(Routes.storefront(sellerId, bizId))
+                                },
+                                isSigningInToCloud = isSigningInToCloud,
+                                onSignInWithGoogleClick = ::triggerGoogleSignIn
                             )
                         }
                     }

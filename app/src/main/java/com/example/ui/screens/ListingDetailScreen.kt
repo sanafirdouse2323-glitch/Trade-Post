@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocalOffer
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,6 +71,7 @@ import com.example.location.MapsLauncher
 import com.example.model.AccountType
 import com.example.model.Listing
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
@@ -101,7 +106,10 @@ fun ListingDetailScreen(
     activePlan: MonetizationPlan = MonetizationPlan.FREE,
     distanceLabel: String? = null,
     existingConversationId: String? = null,
-    onOpenExistingChat: (String) -> Unit = {}
+    onOpenExistingChat: (String) -> Unit = {},
+    isCloudSignedIn: Boolean = false,
+    isSigningInToCloud: Boolean = false,
+    onSignInWithGoogleClick: () -> Unit = {}
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -304,7 +312,11 @@ fun ListingDetailScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            Text(listing.locationName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = listing.formattedLocation,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -320,7 +332,7 @@ fun ListingDetailScreen(
                                 context = context,
                                 latitude = listing.latitude,
                                 longitude = listing.longitude,
-                                label = listing.locationName
+                                label = listing.formattedLocation
                             )
                         },
                         modifier = Modifier.testTag("open_in_maps_button")
@@ -485,6 +497,15 @@ fun ListingDetailScreen(
     }
 
     if (showInquiryDialog) {
+        val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
+            listingCurrencyCode = listing.effectiveCurrencyCode,
+            priceLabel = listing.formattedPrice,
+            countryCode = listing.countryCode
+        )
+        val offerCurrencySymbol = MarketplaceRegions.currencySymbolFor(
+            currencyCode = offerCurrencyCode,
+            countryCode = listing.countryCode
+        )
         var msg by remember(includeOfferInitially) {
             mutableStateOf(
                 if (includeOfferInitially) "Hi! Would you consider an offer on \"${listing.title}\"?"
@@ -502,7 +523,92 @@ fun ListingDetailScreen(
             onDismissRequest = { showInquiryDialog = false },
             title = { Text(if (includeOfferInitially) "Send an Offer" else "Message ${listing.sellerName}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "${listing.title} · ${listing.formattedPrice}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = listing.formattedLocation,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = if (isCloudSignedIn) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isCloudSignedIn) Icons.Filled.CloudDone else Icons.Filled.CloudQueue,
+                                contentDescription = null,
+                                tint = if (isCloudSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isCloudSignedIn) {
+                                    "Live Firebase Firestore chat active"
+                                } else {
+                                    "Local preview · Sign in for live chat"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!isCloudSignedIn) {
+                                TextButton(
+                                    onClick = onSignInWithGoogleClick,
+                                    enabled = !isSigningInToCloud
+                                ) {
+                                    if (isSigningInToCloud) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Text("Sign in", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "Is this still available?",
+                            "Can we meet today?",
+                            "Best price for pickup?"
+                        ).forEach { template ->
+                            SuggestionChip(
+                                onClick = {
+                                    msg = template
+                                    showInquiryError = false
+                                },
+                                label = { Text(template, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = msg,
                         onValueChange = {
@@ -521,10 +627,31 @@ fun ListingDetailScreen(
                             .fillMaxWidth()
                             .testTag("inquiry_message_input")
                     )
+
+                    if (listing.price > 0) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(0.90 to "-10%", 0.85 to "-15%").forEach { (factor, pctLabel) ->
+                                val suggested = listing.price * factor
+                                val formatted = MarketplaceRegions.formatCurrencyAmount(
+                                    amount = suggested,
+                                    currencyCode = offerCurrencyCode,
+                                    countryCode = listing.countryCode
+                                )
+                                SuggestionChip(
+                                    onClick = { offerText = formatEditablePrice(suggested) },
+                                    label = { Text("Offer $formatted ($pctLabel)", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = offerText,
                         onValueChange = { offerText = sanitizeDecimalInput(it) },
-                        label = { Text("Optional Offer ($)") },
+                        label = { Text("Optional Offer ($offerCurrencySymbol)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -539,7 +666,7 @@ fun ListingDetailScreen(
                         } else {
                             val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 }
                             showInquiryDialog = false
-                            onSendInquiry(msg, offer)
+                            onSendInquiry(msg.trim(), offer)
                         }
                     },
                     modifier = Modifier.testTag("confirm_send_inquiry_button")

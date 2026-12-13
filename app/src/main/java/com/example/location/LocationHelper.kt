@@ -22,7 +22,11 @@ import kotlin.coroutines.resume
 data class GpsLocationResult(
     val latitude: Double,
     val longitude: Double,
-    val neighborhoodLabel: String
+    val neighborhoodLabel: String,
+    val countryCode: String? = null,
+    val stateName: String? = null,
+    val cityName: String? = null,
+    val localityName: String? = null
 )
 
 object LocationHelper {
@@ -88,17 +92,11 @@ object LocationHelper {
 
         val resolvedLocation = location ?: bestLastKnown
             ?: return@withContext Result.failure(
-                IllegalStateException("GPS signal unavailable. Enable device Location or enter neighborhood manually.")
+                IllegalStateException("GPS signal unavailable. Enable device Location or enter locality manually.")
             )
 
-        val label = reverseGeocodeLabel(context, resolvedLocation.latitude, resolvedLocation.longitude)
-        Result.success(
-            GpsLocationResult(
-                latitude = resolvedLocation.latitude,
-                longitude = resolvedLocation.longitude,
-                neighborhoodLabel = label
-            )
-        )
+        val geocoded = reverseGeocodeDetails(context, resolvedLocation.latitude, resolvedLocation.longitude)
+        Result.success(geocoded)
     }
 
     @SuppressLint("MissingPermission")
@@ -140,13 +138,15 @@ object LocationHelper {
         }
     }
 
-    private suspend fun reverseGeocodeLabel(
+    private suspend fun reverseGeocodeDetails(
         context: Context,
         latitude: Double,
         longitude: Double
-    ): String {
+    ): GpsLocationResult {
         val fallback = "GPS (${String.format(Locale.US, "%.3f", latitude)}, ${String.format(Locale.US, "%.3f", longitude)})"
-        if (!Geocoder.isPresent()) return fallback
+        if (!Geocoder.isPresent()) {
+            return GpsLocationResult(latitude, longitude, fallback)
+        }
         return try {
             val geocoder = Geocoder(context, Locale.getDefault())
             val addresses: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -168,15 +168,28 @@ object LocationHelper {
                 }.orEmpty()
             }
 
-            val first = addresses.firstOrNull() ?: return fallback
+            val first = addresses.firstOrNull() ?: return GpsLocationResult(latitude, longitude, fallback)
+            val subLoc = first.subLocality?.takeIf { it.isNotBlank() }
+            val city = first.locality?.takeIf { it.isNotBlank() }
+            val state = first.adminArea?.takeIf { it.isNotBlank() }
+            val countryCode = first.countryCode?.takeIf { it.isNotBlank() }?.uppercase(Locale.US)
             val parts = listOfNotNull(
-                first.subLocality?.takeIf { it.isNotBlank() },
-                first.locality?.takeIf { it.isNotBlank() },
-                first.adminArea?.takeIf { it.isNotBlank() && first.subLocality.isNullOrBlank() }
+                subLoc,
+                city,
+                state?.takeIf { subLoc.isNullOrBlank() }
             ).distinct()
-            if (parts.isNotEmpty()) parts.joinToString(", ").take(60) else fallback
+            val label = if (parts.isNotEmpty()) parts.joinToString(", ").take(60) else fallback
+            GpsLocationResult(
+                latitude = latitude,
+                longitude = longitude,
+                neighborhoodLabel = label,
+                countryCode = countryCode,
+                stateName = state,
+                cityName = city,
+                localityName = subLoc ?: city
+            )
         } catch (_: Exception) {
-            fallback
+            GpsLocationResult(latitude, longitude, fallback)
         }
     }
 }

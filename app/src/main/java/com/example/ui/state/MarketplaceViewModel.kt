@@ -11,6 +11,7 @@ import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
 import com.example.model.ProfileReview
@@ -64,8 +65,18 @@ data class DiscoverFilterState(
     val userLatitude: Double? = null,
     val userLongitude: Double? = null,
     val gpsLocationLabel: String? = null,
-    val maxDistanceKm: Double? = null
-)
+    val maxDistanceKm: Double? = null,
+    val selectedCountryCode: String? = null,
+    val selectedState: String? = null,
+    val selectedCity: String? = null,
+    val selectedLocality: String? = null
+) {
+    val hasLocationFilter: Boolean
+        get() = !selectedCountryCode.isNullOrBlank() ||
+            !selectedState.isNullOrBlank() ||
+            !selectedCity.isNullOrBlank() ||
+            !selectedLocality.isNullOrBlank()
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MarketplaceViewModel(
@@ -224,13 +235,40 @@ class MarketplaceViewModel(
                         return haversineDistanceKm(uLat, uLon, iLat, iLon)
                     }
 
+                    val selCountry = filter.selectedCountryCode?.trim()?.takeIf { it.isNotEmpty() }
+                    val selCountryObj = MarketplaceRegions.findCountry(selCountry)
+                    val selState = filter.selectedState?.trim()?.takeIf { it.isNotEmpty() }
+                    val selCity = filter.selectedCity?.trim()?.takeIf { it.isNotEmpty() }
+                    val selLocality = filter.selectedLocality?.trim()?.takeIf { it.isNotEmpty() }
+
                     val filtered = listingsUi.data.filter { item ->
                         val matchesCategory = filter.selectedCategory == null ||
                             item.categoryEnum == filter.selectedCategory
+                        val matchesCountry = selCountry == null ||
+                            item.countryCode.equals(selCountry, ignoreCase = true) ||
+                            (selCountryObj != null && (
+                                item.countryName.equals(selCountryObj.name, ignoreCase = true) ||
+                                    item.locationName.contains(selCountryObj.name, ignoreCase = true)
+                                ))
+                        val matchesState = selState == null ||
+                            item.state.equals(selState, ignoreCase = true) ||
+                            item.locationName.contains(selState, ignoreCase = true)
+                        val matchesCity = selCity == null ||
+                            item.city.equals(selCity, ignoreCase = true) ||
+                            item.locationName.contains(selCity, ignoreCase = true)
+                        val matchesLocality = selLocality == null ||
+                            item.locality.equals(selLocality, ignoreCase = true) ||
+                            item.locationName.contains(selLocality, ignoreCase = true)
+
                         val matchesQuery = q.isEmpty() ||
                             item.title.lowercase().contains(q) ||
                             item.description.lowercase().contains(q) ||
                             item.locationName.lowercase().contains(q) ||
+                            item.countryName.lowercase().contains(q) ||
+                            item.countryCode.lowercase().contains(q) ||
+                            item.state.lowercase().contains(q) ||
+                            item.city.lowercase().contains(q) ||
+                            item.locality.lowercase().contains(q) ||
                             item.sellerName.lowercase().contains(q) ||
                             item.tags.any { it.lowercase().contains(q) } ||
                             item.attributes.values.any { it.lowercase().contains(q) }
@@ -247,7 +285,8 @@ class MarketplaceViewModel(
                             d != null && d <= maxDistKm
                         } else true
 
-                        matchesCategory && matchesQuery && matchesAttrs && matchesMaxPrice &&
+                        matchesCategory && matchesCountry && matchesState && matchesCity &&
+                            matchesLocality && matchesQuery && matchesAttrs && matchesMaxPrice &&
                             matchesBiz && matchesSaved && matchesDist
                     }
 
@@ -369,6 +408,58 @@ class MarketplaceViewModel(
         }
     }
 
+    fun selectCountry(countryCode: String?) {
+        val clean = countryCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            val changed = !state.selectedCountryCode.equals(clean, ignoreCase = true)
+            state.copy(
+                selectedCountryCode = clean,
+                selectedState = if (changed) null else state.selectedState,
+                selectedCity = if (changed) null else state.selectedCity,
+                selectedLocality = if (changed) null else state.selectedLocality
+            )
+        }
+    }
+
+    fun selectState(stateName: String?) {
+        val clean = stateName?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { current ->
+            val changed = !current.selectedState.equals(clean, ignoreCase = true)
+            current.copy(
+                selectedState = clean,
+                selectedCity = if (changed) null else current.selectedCity,
+                selectedLocality = if (changed) null else current.selectedLocality
+            )
+        }
+    }
+
+    fun selectCity(cityName: String?) {
+        val clean = cityName?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { current ->
+            val changed = !current.selectedCity.equals(clean, ignoreCase = true)
+            current.copy(
+                selectedCity = clean,
+                selectedLocality = if (changed) null else current.selectedLocality
+            )
+        }
+    }
+
+    fun selectLocality(localityName: String?) {
+        val clean = localityName?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { it.copy(selectedLocality = clean) }
+    }
+
+    fun clearLocationFilter() {
+        _filterState.update {
+            it.copy(
+                selectedCountryCode = null,
+                selectedState = null,
+                selectedCity = null,
+                selectedLocality = null
+            )
+        }
+    }
+
     fun clearAllFilters() {
         _filterState.value = DiscoverFilterState()
     }
@@ -423,6 +514,12 @@ class MarketplaceViewModel(
         payOneTime: Boolean = false,
         latitude: Double? = null,
         longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
+        currencyCode: String = "",
         onSuccess: (String) -> Unit
     ) {
         if (_isBusy.value) return
@@ -447,7 +544,13 @@ class MarketplaceViewModel(
                     promotionTier = promotionTier,
                     payOneTime = payOneTime,
                     latitude = latitude,
-                    longitude = longitude
+                    longitude = longitude,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality,
+                    currencyCode = currencyCode
                 )
                 result.onSuccess { newId ->
                     _statusBanner.value = when {
@@ -484,6 +587,12 @@ class MarketplaceViewModel(
         status: ListingStatus,
         latitude: Double? = null,
         longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
+        currencyCode: String = "",
         onSuccess: () -> Unit
     ) {
         if (_isBusy.value) return
@@ -502,7 +611,13 @@ class MarketplaceViewModel(
                     tags = tags,
                     status = status,
                     latitude = latitude,
-                    longitude = longitude
+                    longitude = longitude,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality,
+                    currencyCode = currencyCode
                 )
                 res.onSuccess {
                     _statusBanner.value = "Listing updated"
@@ -604,6 +719,11 @@ class MarketplaceViewModel(
         responseRate: String,
         latitude: Double? = null,
         longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -616,7 +736,12 @@ class MarketplaceViewModel(
                     neighborhood = neighborhood,
                     responseRate = responseRate,
                     latitude = latitude,
-                    longitude = longitude
+                    longitude = longitude,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality
                 )
                 res.onSuccess {
                     _statusBanner.value = "Seller profile updated"
@@ -676,6 +801,11 @@ class MarketplaceViewModel(
         active: Boolean,
         latitude: Double? = null,
         longitude: Double? = null,
+        countryCode: String = "",
+        countryName: String = "",
+        state: String = "",
+        city: String = "",
+        locality: String = "",
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -695,7 +825,12 @@ class MarketplaceViewModel(
                     active = active,
                     currentPlan = plan,
                     latitude = latitude,
-                    longitude = longitude
+                    longitude = longitude,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality
                 )
                 res.onSuccess {
                     _statusBanner.value = "Business Page published!"
