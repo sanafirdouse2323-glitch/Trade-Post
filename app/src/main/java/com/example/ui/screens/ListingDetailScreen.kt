@@ -1,0 +1,712 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.location.MapsLauncher
+import com.example.model.AccountType
+import com.example.model.Listing
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.PromotionTier
+import com.example.model.SellerProfile
+import com.example.model.formatEditablePrice
+import com.example.model.sanitizeDecimalInput
+import com.example.ui.components.BusinessBadge
+import com.example.ui.components.CategoryBadge
+import com.example.ui.components.DistancePill
+import com.example.ui.components.LastSeenLabel
+import com.example.ui.components.PromotionBadge
+import com.example.ui.components.RatingBadge
+import com.example.ui.components.SeoPreviewCard
+import com.example.ui.components.VerificationBadge
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun ListingDetailScreen(
+    listing: Listing,
+    isSaved: Boolean,
+    isOwnListing: Boolean,
+    availablePromoCredits: Long,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onToggleSave: () -> Unit,
+    onViewSeller: (sellerId: String, businessId: String?) -> Unit,
+    onSendInquiry: (message: String, offerAmount: Double?) -> Unit,
+    onEditListing: () -> Unit,
+    onPromoteListing: (PromotionTier, Boolean) -> Unit,
+    onMarkSold: () -> Unit,
+    onDeleteListing: () -> Unit,
+    sellerProfile: SellerProfile? = null,
+    activePlan: MonetizationPlan = MonetizationPlan.FREE,
+    distanceLabel: String? = null,
+    existingConversationId: String? = null,
+    onOpenExistingChat: (String) -> Unit = {}
+) {
+    var showInquiryDialog by remember { mutableStateOf(false) }
+    var includeOfferInitially by remember { mutableStateOf(false) }
+    var showPromoteDialog by remember { mutableStateOf(false) }
+    var pendingOneTimeTier by remember { mutableStateOf<PromotionTier?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
+    val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
+    val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
+    val effectivePositive = sellerProfile?.positiveCount ?: 0
+    val effectiveNegative = sellerProfile?.negativeCount ?: 0
+    val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(listing.categoryEnum.label, style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("detail_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (!isOwnListing) {
+                        IconButton(onClick = onToggleSave) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isOwnListing) {
+                        if (listing.statusEnum != ListingStatus.SOLD) {
+                            OutlinedButton(
+                                onClick = { showPromoteDialog = true },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .testTag("promote_listing_button")
+                            ) {
+                                Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (listing.promoted) "Upgrade" else "Premium")
+                            }
+                            OutlinedButton(
+                                onClick = onEditListing,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit")
+                            }
+                            Button(
+                                onClick = onMarkSold,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Sold")
+                            }
+                        } else {
+                            Button(
+                                onClick = { showDeleteConfirm = true },
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Remove Sold Listing")
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                includeOfferInitially = true
+                                showInquiryDialog = true
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("make_offer_button")
+                        ) {
+                            Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Make Offer")
+                        }
+                        Button(
+                            onClick = {
+                                if (existingConversationId != null) {
+                                    onOpenExistingChat(existingConversationId)
+                                } else {
+                                    includeOfferInitially = false
+                                    showInquiryDialog = true
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("message_seller_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (existingConversationId != null) "Open Chat" else "Message Seller")
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header Card
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CategoryBadge(category = listing.categoryEnum, compact = false)
+                        PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
+                        if (distanceLabel != null) {
+                            DistancePill(distanceLabel = distanceLabel)
+                        }
+                        if (listing.statusEnum != ListingStatus.ACTIVE) {
+                            Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(50)) {
+                                Text(
+                                    text = listing.statusEnum.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = listing.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = listing.formattedPrice,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            Text(listing.locationName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    Text(
+                        text = listing.description,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            MapsLauncher.openLocationInGoogleMaps(
+                                context = context,
+                                latitude = listing.latitude,
+                                longitude = listing.longitude,
+                                label = listing.locationName
+                            )
+                        },
+                        modifier = Modifier.testTag("open_in_maps_button")
+                    ) {
+                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("View Area in Google Maps")
+                    }
+                }
+            }
+
+            // Category-Specific Custom Attributes Grid
+            if (listing.attributes.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "${listing.categoryEnum.shortLabel} Specifications",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            listing.attributes.forEach { (key, value) ->
+                                val label = listing.categoryEnum.customFields.firstOrNull { it.key == key }?.label ?: key
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = label.uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = value,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Seller / Business Profile Card with Credibility, Ratings, & Last Seen
+            Surface(
+                onClick = { onViewSeller(listing.sellerId, listing.businessId) },
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                    .testTag("view_seller_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
+                                Icon(
+                                    Icons.Filled.Storefront,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            } else {
+                                Text(
+                                    text = listing.sellerName.firstOrNull()?.uppercase() ?: "S",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = listing.sellerName,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
+                                    BusinessBadge()
+                                }
+                                VerificationBadge(verified = effectiveVerified, compact = true)
+                                RatingBadge(
+                                    ratingAverage = effectiveRating,
+                                    reviewCount = effectiveReviewCount,
+                                    positiveCount = effectivePositive,
+                                    negativeCount = effectiveNegative,
+                                    compact = false
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        LastSeenLabel(timestamp = effectiveLastSeen)
+                        Text(
+                            text = if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
+                                "Visit Business Page & Reviews ->"
+                            } else {
+                                "View Seller Profile & Reviews ->"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // SEO & Discoverability Card
+            SeoPreviewCard(
+                slugPrefix = "l",
+                slug = listing.seoSlug.ifBlank { listing.id },
+                title = listing.title,
+                tags = listing.tags
+            )
+
+            if (isOwnListing) {
+                TextButton(
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Delete Listing", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+
+    if (showInquiryDialog) {
+        var msg by remember(includeOfferInitially) {
+            mutableStateOf(
+                if (includeOfferInitially) "Hi! Would you consider an offer on \"${listing.title}\"?"
+                else "Hi! Is \"${listing.title}\" still available?"
+            )
+        }
+        var offerText by remember(includeOfferInitially) {
+            mutableStateOf(
+                if (includeOfferInitially && listing.price > 0) formatEditablePrice(listing.price * 0.9) else ""
+            )
+        }
+        var showInquiryError by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showInquiryDialog = false },
+            title = { Text(if (includeOfferInitially) "Send an Offer" else "Message ${listing.sellerName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = msg,
+                        onValueChange = {
+                            if (it.length <= 500) {
+                                msg = it
+                                if (it.isNotBlank()) showInquiryError = false
+                            }
+                        },
+                        label = { Text("Message") },
+                        isError = showInquiryError && msg.isBlank(),
+                        supportingText = if (showInquiryError && msg.isBlank()) {
+                            { Text("Enter a message to send") }
+                        } else null,
+                        minLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("inquiry_message_input")
+                    )
+                    OutlinedTextField(
+                        value = offerText,
+                        onValueChange = { offerText = sanitizeDecimalInput(it) },
+                        label = { Text("Optional Offer ($)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (msg.isBlank()) {
+                            showInquiryError = true
+                        } else {
+                            val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            showInquiryDialog = false
+                            onSendInquiry(msg, offer)
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_send_inquiry_button")
+                ) {
+                    Text("Send")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInquiryDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPromoteDialog) {
+        AlertDialog(
+            onDismissRequest = { showPromoteDialog = false },
+            title = { Text("Upgrade to Premium Listing") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Active plan: ${activePlan.label} · Credits: $availablePromoCredits cr",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Boost using credits from your signed plan OR pay once per listing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(PromotionTier.SPOTLIGHT, PromotionTier.FEATURED_TOP).forEach { tier ->
+                        val hasCredits = availablePromoCredits >= tier.creditCost
+                        val isCurrentOrHigher = when (listing.promotionTierEnum) {
+                            PromotionTier.FEATURED_TOP -> true
+                            PromotionTier.SPOTLIGHT -> tier == PromotionTier.SPOTLIGHT
+                            PromotionTier.NONE -> false
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            if (tier == PromotionTier.FEATURED_TOP) Icons.Filled.Star else Icons.Filled.Bolt,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(tier.label, style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    if (listing.promotionTierEnum == tier) {
+                                        Text(
+                                            text = "ACTIVE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = tier.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            showPromoteDialog = false
+                                            onPromoteListing(tier, false)
+                                        },
+                                        enabled = hasCredits && !isCurrentOrHigher,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            when {
+                                                isCurrentOrHigher -> "Covered"
+                                                hasCredits -> "Use ${tier.creditCost} cr"
+                                                else -> "Need ${tier.creditCost} cr"
+                                            }
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showPromoteDialog = false
+                                            pendingOneTimeTier = tier
+                                        },
+                                        enabled = !isCurrentOrHigher,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(if (isCurrentOrHigher) "Active" else tier.oneTimePriceLabel)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showPromoteDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    pendingOneTimeTier?.let { oneTimeTier ->
+        AlertDialog(
+            onDismissRequest = { pendingOneTimeTier = null },
+            title = { Text("Confirm One-Time Premium Boost") },
+            text = {
+                Text(
+                    "Apply ${oneTimeTier.label} to \"${listing.title}\" for a one-time fee of ${oneTimeTier.oneTimePriceLabel}?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingOneTimeTier = null
+                        onPromoteListing(oneTimeTier, true)
+                    },
+                    modifier = Modifier.testTag("confirm_one_time_boost_button")
+                ) {
+                    Text("Pay ${oneTimeTier.oneTimePriceLabel}")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingOneTimeTier = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Listing?") },
+            text = { Text("This permanently removes \"${listing.title}\" from the marketplace.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteListing()
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+}

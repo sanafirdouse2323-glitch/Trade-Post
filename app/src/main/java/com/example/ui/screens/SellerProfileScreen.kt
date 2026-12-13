@@ -1,0 +1,1325 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.ThumbDown
+import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.location.LocationHelper
+import com.example.model.AccountType
+import com.example.model.BusinessPage
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.ProfileReview
+import com.example.model.ReviewSentiment
+import com.example.model.SavedListing
+import com.example.model.SellerProfile
+import com.example.model.toSeoSlug
+import com.example.ui.components.BusinessBadge
+import com.example.ui.components.LastSeenLabel
+import com.example.ui.components.ListingCard
+import com.example.ui.components.RatingBadge
+import com.example.ui.components.SeoPreviewCard
+import com.example.ui.components.VerificationBadge
+import com.example.ui.state.UiState
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun SellerStudioScreen(
+    sellerProfile: SellerProfile?,
+    businessPage: BusinessPage?,
+    myListingsState: UiState<List<Listing>>,
+    savedListingsState: UiState<List<SavedListing>>,
+    currentUserId: String,
+    isCloudSignedIn: Boolean,
+    isSigningInToCloud: Boolean,
+    cloudAuthError: String?,
+    isBusy: Boolean,
+    openBusinessEditorInitially: Boolean,
+    onClearBusinessEditorTrigger: () -> Unit,
+    onPostListingClick: () -> Unit,
+    onListingClick: (Listing) -> Unit,
+    onSavedListingClick: (String) -> Unit,
+    onUpdateSellerProfile: (String, String, String, String, Double?, Double?) -> Unit,
+    onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?) -> Unit,
+    onSelectPlan: (MonetizationPlan) -> Unit,
+    onSeedStarterCatalog: () -> Unit,
+    onSignInWithGoogleClick: () -> Unit,
+    onSignOutClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    profileReviewsState: UiState<List<ProfileReview>> = UiState.Success(emptyList()),
+    onSetVerification: (Boolean, String) -> Unit = { _, _ -> }
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showBusinessEditorDialog by remember { mutableStateOf(false) }
+    var showVerificationDialog by remember { mutableStateOf(false) }
+    var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
+
+    LaunchedEffect(openBusinessEditorInitially) {
+        if (openBusinessEditorInitially) {
+            selectedTab = 3
+            showBusinessEditorDialog = true
+            onClearBusinessEditorTrigger()
+        }
+    }
+
+    val profile = sellerProfile ?: SellerProfile(userId = currentUserId, displayName = "Local Seller")
+    val hasActiveBusiness = profile.accountTypeEnum == AccountType.BUSINESS && businessPage?.active == true
+    val tabs = listOf("My Ads", "Saved", "Reviews", "Plans & Biz")
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Seller Studio Header
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = profile.displayName.firstOrNull()?.uppercase() ?: "S",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val activeBiz = businessPage?.takeIf {
+                                    profile.accountTypeEnum == AccountType.BUSINESS && it.active
+                                }
+                                Text(
+                                    text = activeBiz?.businessName ?: profile.displayName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (activeBiz != null) {
+                                    BusinessBadge()
+                                }
+                            }
+                            Text(
+                                text = "${profile.neighborhood} · ${profile.planEnum.label}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row {
+                        IconButton(
+                            onClick = { showEditProfileDialog = true },
+                            modifier = Modifier.testTag("edit_profile_button")
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit seller profile")
+                        }
+                        if (isCloudSignedIn) {
+                            IconButton(
+                                onClick = onSignOutClick,
+                                modifier = Modifier.testTag("sign_out_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign out of cloud sync")
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Credibility, Rating & Last Seen Row
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showVerificationDialog = true }
+                            .testTag("studio_verification_badge")
+                    ) {
+                        VerificationBadge(verified = profile.verified, compact = false)
+                    }
+                    RatingBadge(
+                        ratingAverage = profile.ratingAverage,
+                        reviewCount = profile.reviewCount,
+                        positiveCount = profile.positiveCount,
+                        negativeCount = profile.negativeCount,
+                        compact = false
+                    )
+                    LastSeenLabel(
+                        timestamp = profile.effectiveLastSeen,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Quick Stats Strip
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    val activeCount = (myListingsState as? UiState.Success)?.data
+                        ?.count { it.statusEnum == ListingStatus.ACTIVE } ?: 0
+                    val savedCount = (savedListingsState as? UiState.Success)?.data?.size ?: 0
+                    StatPill("Active Ads", activeCount.toString(), Modifier.weight(1f))
+                    StatPill("Saved", savedCount.toString(), Modifier.weight(1f))
+                    StatPill("Boost Credits", "${profile.promoCredits} cr", Modifier.weight(1f))
+                }
+            }
+        }
+
+        SecondaryScrollableTabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = MaterialTheme.colorScheme.surface,
+            edgePadding = 12.dp
+        ) {
+            tabs.forEachIndexed { index, title ->
+                Tab(
+                    selected = selectedTab == index,
+                    onClick = { selectedTab = index },
+                    text = { Text(title, style = MaterialTheme.typography.labelLarge) }
+                )
+            }
+        }
+
+        when (selectedTab) {
+            0 -> {
+                val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = onPostListingClick,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Post Ad")
+                            }
+                            OutlinedButton(
+                                onClick = onSeedStarterCatalog,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add 5 Samples")
+                            }
+                        }
+                    }
+
+                    if (myItems.isEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            ) {
+                                Text(
+                                    text = "You haven't posted any listings yet. Tap Post Ad to create a classified or add sample listings to test boosts and messaging.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(myItems, key = { it.id }) { item ->
+                            ListingCard(
+                                listing = item,
+                                isSaved = false,
+                                isOwnListing = true,
+                                onClick = { onListingClick(item) },
+                                onToggleSave = {},
+                                sellerProfile = profile
+                            )
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                val savedItems = (savedListingsState as? UiState.Success)?.data.orEmpty()
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (savedItems.isEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            ) {
+                                Text(
+                                    text = "Bookmark any listing on the Discover feed to keep track of items and services here.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(savedItems, key = { it.id }) { saved ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                onClick = { onSavedListingClick(saved.listingId) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(saved.title, style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = "${saved.sellerName} · ${saved.locationName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = saved.formattedPrice,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                val myReviews = (profileReviewsState as? UiState.Success)?.data.orEmpty()
+                val posCount = myReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
+                val negCount = myReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column {
+                                        Text("Profile Reputation & Credibility", style = MaterialTheme.typography.titleMedium)
+                                        Text(
+                                            text = if (profile.verified) {
+                                                "Verified: ${profile.verificationMethod}"
+                                            } else {
+                                                "Unverified profile — verify to boost buyer trust"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    OutlinedButton(onClick = { showVerificationDialog = true }) {
+                                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (profile.verified) "Status" else "Verify")
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(12.dp)
+                                        ) {
+                                            Icon(Icons.Filled.ThumbUp, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = "$posCount Positive",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(12.dp)
+                                        ) {
+                                            Icon(Icons.Filled.ThumbDown, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = "$negCount Negative",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = reviewFilter == null,
+                                onClick = { reviewFilter = null },
+                                label = { Text("All (${myReviews.size})") }
+                            )
+                            FilterChip(
+                                selected = reviewFilter == ReviewSentiment.POSITIVE,
+                                onClick = {
+                                    reviewFilter = if (reviewFilter == ReviewSentiment.POSITIVE) null else ReviewSentiment.POSITIVE
+                                },
+                                leadingIcon = { Icon(Icons.Filled.ThumbUp, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                label = { Text("Positive ($posCount)") }
+                            )
+                            FilterChip(
+                                selected = reviewFilter == ReviewSentiment.NEGATIVE,
+                                onClick = {
+                                    reviewFilter = if (reviewFilter == ReviewSentiment.NEGATIVE) null else ReviewSentiment.NEGATIVE
+                                },
+                                leadingIcon = { Icon(Icons.Filled.ThumbDown, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                label = { Text("Negative ($negCount)") }
+                            )
+                        }
+                    }
+
+                    val filteredReviews = myReviews.filter { r ->
+                        reviewFilter == null || r.sentimentEnum == reviewFilter
+                    }
+
+                    if (filteredReviews.isEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            ) {
+                                Text(
+                                    text = if (myReviews.isEmpty()) {
+                                        "No buyer or community reviews yet. Complete meetups and ask buyers to leave feedback on your profile."
+                                    } else {
+                                        "No reviews match the selected sentiment filter."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(18.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredReviews, key = { it.id }) { review ->
+                            ProfileReviewCard(review = review)
+                        }
+                    }
+                }
+            }
+
+            3 -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Credibility & Verification Card
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                        Text("Profile Credibility", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    VerificationBadge(verified = profile.verified, compact = false)
+                                }
+                                Text(
+                                    text = if (profile.verified) {
+                                        "Status: ${profile.verificationMethod}. Verified profiles receive a trust badge on all listings and storefronts."
+                                    } else {
+                                        "Status: Unverified Account. Verify your local contact or business license to display the Verified badge."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = { showVerificationDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("manage_verification_button")
+                                ) {
+                                    Text(if (profile.verified) "Update Verification Status" else "Verify Profile Credibility")
+                                }
+                            }
+                        }
+                    }
+
+                    // Business Page Studio Card
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                    Text("Business Profile & Company Page", style = MaterialTheme.typography.titleMedium)
+                                }
+                                if (businessPage != null) {
+                                    Text(
+                                        text = "${businessPage.businessName} · ${if (businessPage.active) "Public in Directory" else "Hidden"}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                    SeoPreviewCard(
+                                        slugPrefix = "b",
+                                        slug = businessPage.seoSlug,
+                                        title = businessPage.businessName,
+                                        tags = businessPage.serviceTags
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Upgrade from an individual seller profile to a dedicated company storefront with operating hours, GPS area, and SEO URL.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = { showBusinessEditorDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("open_business_editor_button")
+                                ) {
+                                    Text(if (businessPage != null) "Edit Business Page" else "Create Business Page")
+                                }
+                            }
+                        }
+                    }
+
+                    // Monetization & Boost Plans
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                                        Text("Monetization & Premium Plans", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "${profile.promoCredits} cr",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Active Plan: ${profile.planEnum.label} -> ${profile.promoCredits} Premium Boost Credits available. You can also pay once ($4.99 Spotlight / $9.99 Featured Top) on any individual ad.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+
+                                MonetizationPlan.entries.forEach { plan ->
+                                    val isCurrent = profile.planEnum == plan
+                                    Surface(
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(14.dp),
+                                        onClick = { if (!isCurrent && !isBusy) onSelectPlan(plan) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(
+                                                width = if (isCurrent) 1.5.dp else 1.dp,
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(plan.label, style = MaterialTheme.typography.titleSmall)
+                                                    if (isCurrent) {
+                                                        Icon(Icons.Filled.Verified, contentDescription = "Active", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                                Text(
+                                                    text = plan.perks,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = plan.monthlyLabel,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional Cloud Sync Card
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isCloudSignedIn) Icons.Filled.CloudDone else Icons.Filled.CloudQueue,
+                                        contentDescription = null,
+                                        tint = if (isCloudSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = if (isCloudSignedIn) "Cloud Sync Connected" else "Cloud Sync (Optional)",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                Text(
+                                    text = if (isCloudSignedIn) {
+                                        "Your listings, reviews, messages, and Business Page are synced with your Google account."
+                                    } else {
+                                        "No sign-in is required to post ads, search, rate profiles, or message locally. Sign in with Google only if you want multi-device cloud sync."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                cloudAuthError?.let { err ->
+                                    Text(
+                                        text = err,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (isCloudSignedIn) {
+                                    OutlinedButton(
+                                        onClick = onSignOutClick,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Switch to Local Mode (Sign Out)")
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { if (!isSigningInToCloud) onSignInWithGoogleClick() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("optional_google_sign_in_button")
+                                    ) {
+                                        if (isSigningInToCloud) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Connecting...")
+                                        } else {
+                                            Text("Sign in with Google (Optional)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showVerificationDialog) {
+        var desiredVerified by remember(showVerificationDialog) { mutableStateOf(profile.verified) }
+        var selectedMethod by remember(showVerificationDialog) {
+            mutableStateOf(
+                profile.verificationMethod.takeIf { it.isNotBlank() && it != "Unverified Account" }
+                    ?: "Phone & Local ID Checked"
+            )
+        }
+        val methods = listOf(
+            "Phone & Local ID Checked",
+            "Registered Local Business",
+            "Community Trusted Seller"
+        )
+
+        AlertDialog(
+            onDismissRequest = { showVerificationDialog = false },
+            title = { Text("Profile Credibility & Verification") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mark profile as Verified", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = desiredVerified,
+                            onCheckedChange = { desiredVerified = it },
+                            modifier = Modifier.testTag("toggle_verified_switch")
+                        )
+                    }
+                    if (desiredVerified) {
+                        Text("Verification Method", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            methods.forEach { method ->
+                                FilterChip(
+                                    selected = selectedMethod == method,
+                                    onClick = { selectedMethod = method },
+                                    label = { Text(method) }
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Your profile and ads will display an UNVERIFIED badge until verified.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showVerificationDialog = false
+                        onSetVerification(
+                            desiredVerified,
+                            if (desiredVerified) selectedMethod else "Unverified Account"
+                        )
+                    },
+                    modifier = Modifier.testTag("save_verification_button")
+                ) {
+                    Text("Save Status")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVerificationDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showEditProfileDialog) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        var displayName by remember(showEditProfileDialog) { mutableStateOf(profile.displayName) }
+        var bio by remember(showEditProfileDialog) { mutableStateOf(profile.bio) }
+        var neighborhood by remember(showEditProfileDialog) { mutableStateOf(profile.neighborhood) }
+        var responseRate by remember(showEditProfileDialog) { mutableStateOf(profile.responseRate) }
+        var profLat by remember(showEditProfileDialog) { mutableStateOf(profile.latitude) }
+        var profLon by remember(showEditProfileDialog) { mutableStateOf(profile.longitude) }
+        var locatingProfileGps by remember { mutableStateOf(false) }
+        var gpsProfileHint by remember { mutableStateOf<String?>(null) }
+        var showProfileErrors by remember { mutableStateOf(false) }
+
+        fun captureProfileGps() {
+            if (locatingProfileGps) return
+            scope.launch {
+                locatingProfileGps = true
+                gpsProfileHint = null
+                try {
+                    val res = LocationHelper.fetchCurrentLocation(context)
+                    res.onSuccess { loc ->
+                        profLat = loc.latitude
+                        profLon = loc.longitude
+                        neighborhood = loc.neighborhoodLabel
+                        gpsProfileHint = "GPS locked: ${loc.neighborhoodLabel}"
+                    }.onFailure { err ->
+                        gpsProfileHint = err.localizedMessage ?: "Unable to read GPS"
+                    }
+                } finally {
+                    locatingProfileGps = false
+                }
+            }
+        }
+
+        val profileGpsLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions()
+        ) { perms ->
+            if (perms.values.any { it } || LocationHelper.hasLocationPermission(context)) {
+                captureProfileGps()
+            } else {
+                gpsProfileHint = "Location permission denied"
+            }
+        }
+
+        val nameInvalid = displayName.trim().length < 2
+        val hoodInvalid = neighborhood.trim().isEmpty()
+
+        AlertDialog(
+            onDismissRequest = { showEditProfileDialog = false },
+            title = { Text("Edit Seller Profile") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { if (it.length <= 60) displayName = it },
+                        label = { Text("Display Name") },
+                        isError = showProfileErrors && nameInvalid,
+                        supportingText = if (showProfileErrors && nameInvalid) {
+                            { Text("Enter at least 2 characters") }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = neighborhood,
+                            onValueChange = { if (it.length <= 80) neighborhood = it },
+                            label = { Text("Neighborhood") },
+                            isError = showProfileErrors && hoodInvalid,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    captureProfileGps()
+                                } else {
+                                    profileGpsLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                                }
+                            },
+                            enabled = !locatingProfileGps,
+                            modifier = Modifier.testTag("profile_use_gps_button")
+                        ) {
+                            Icon(Icons.Filled.MyLocation, contentDescription = "Use GPS", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (locatingProfileGps) "..." else "GPS")
+                        }
+                    }
+                    if (gpsProfileHint != null || (profLat != null && profLon != null)) {
+                        Text(
+                            text = gpsProfileHint ?: "GPS coordinates saved (${String.format(Locale.US, "%.4f", profLat)}, ${String.format(Locale.US, "%.4f", profLon)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { if (it.length <= 300) bio = it },
+                        label = { Text("Seller Bio") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = responseRate,
+                        onValueChange = { if (it.length <= 50) responseRate = it },
+                        label = { Text("Response Speed") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = if (hasActiveBusiness) {
+                            "Business Profile is currently active via your Business Page."
+                        } else {
+                            "Want a company storefront? Create a Business Page under Plans & Biz."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (nameInvalid || hoodInvalid) {
+                            showProfileErrors = true
+                        } else {
+                            showEditProfileDialog = false
+                            onUpdateSellerProfile(displayName, bio, neighborhood, responseRate, profLat, profLon)
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditProfileDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBusinessEditorDialog) {
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        var bizName by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.businessName ?: "") }
+        var tagline by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.tagline ?: "") }
+        var desc by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.description ?: "") }
+        var catFocus by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.categoryEnum ?: ListingCategory.SERVICES)
+        }
+        var bizNeighborhood by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.neighborhood ?: profile.neighborhood)
+        }
+        var bizLat by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.latitude ?: profile.latitude)
+        }
+        var bizLon by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.longitude ?: profile.longitude)
+        }
+        var locatingBizGps by remember { mutableStateOf(false) }
+        var bizGpsHint by remember { mutableStateOf<String?>(null) }
+
+        fun captureBizGps() {
+            if (locatingBizGps) return
+            scope.launch {
+                locatingBizGps = true
+                bizGpsHint = null
+                try {
+                    val res = LocationHelper.fetchCurrentLocation(context)
+                    res.onSuccess { loc ->
+                        bizLat = loc.latitude
+                        bizLon = loc.longitude
+                        bizNeighborhood = loc.neighborhoodLabel
+                        bizGpsHint = "GPS locked: ${loc.neighborhoodLabel}"
+                    }.onFailure { err ->
+                        bizGpsHint = err.localizedMessage ?: "Unable to read GPS"
+                    }
+                } finally {
+                    locatingBizGps = false
+                }
+            }
+        }
+
+        val bizGpsLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions()
+        ) { perms ->
+            if (perms.values.any { it } || LocationHelper.hasLocationPermission(context)) {
+                captureBizGps()
+            } else {
+                bizGpsHint = "Location permission denied"
+            }
+        }
+
+        var hours by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.hoursText ?: "Mon–Sat · 9am – 6pm")
+        }
+        var handle by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.websiteOrHandle ?: "")
+        }
+        var tagsInput by remember(showBusinessEditorDialog) {
+            mutableStateOf(businessPage?.serviceTags?.joinToString(", ") ?: "local-pro, fast-quote")
+        }
+        var isActive by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.active ?: true) }
+        var showBizErrors by remember { mutableStateOf(false) }
+
+        val bizNameInvalid = bizName.trim().length < 2
+        val bizHoodInvalid = bizNeighborhood.trim().isEmpty()
+
+        AlertDialog(
+            onDismissRequest = { showBusinessEditorDialog = false },
+            title = { Text(if (businessPage != null) "Edit Business Page" else "Launch Business Page") },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.heightIn(max = 420.dp)
+                ) {
+                    item {
+                        OutlinedTextField(
+                            value = bizName,
+                            onValueChange = { if (it.length <= 80) bizName = it },
+                            label = { Text("Company / Studio Name") },
+                            isError = showBizErrors && bizNameInvalid,
+                            supportingText = if (showBizErrors && bizNameInvalid) {
+                                { Text("Enter at least 2 characters") }
+                            } else null,
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("biz_name_input")
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = tagline,
+                            onValueChange = { tagline = it },
+                            label = { Text("Short Tagline") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = desc,
+                            onValueChange = { desc = it },
+                            label = { Text("About Your Business") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ListingCategory.entries.forEach { cat ->
+                                FilterChip(
+                                    selected = catFocus == cat,
+                                    onClick = { catFocus = cat },
+                                    label = { Text(cat.shortLabel) }
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = bizNeighborhood,
+                                onValueChange = { bizNeighborhood = it },
+                                label = { Text("Service Area / District") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (LocationHelper.hasLocationPermission(context)) {
+                                        captureBizGps()
+                                    } else {
+                                        bizGpsLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                                    }
+                                },
+                                enabled = !locatingBizGps
+                            ) {
+                                Icon(Icons.Filled.MyLocation, contentDescription = "Use GPS", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (locatingBizGps) "..." else "GPS")
+                            }
+                        }
+                        if (bizGpsHint != null || (bizLat != null && bizLon != null)) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = bizGpsHint ?: "GPS pin saved (${String.format(Locale.US, "%.4f", bizLat)}, ${String.format(Locale.US, "%.4f", bizLon)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = hours,
+                            onValueChange = { hours = it },
+                            label = { Text("Operating Hours") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = handle,
+                            onValueChange = { handle = it },
+                            label = { Text("Website or Social Handle") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = tagsInput,
+                            onValueChange = { tagsInput = it },
+                            label = { Text("Specialty Tags (comma-separated)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    item {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Show in Business Directory", style = MaterialTheme.typography.bodyMedium)
+                            Switch(checked = isActive, onCheckedChange = { isActive = it })
+                        }
+                    }
+                    item {
+                        Text(
+                            text = "SEO Link: tradepost.local/b/${toSeoSlug(bizName.ifBlank { "my-studio" })}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (bizNameInvalid || bizHoodInvalid) {
+                            showBizErrors = true
+                        } else {
+                            val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+                            showBusinessEditorDialog = false
+                            onSaveBusinessPage(
+                                bizName,
+                                tagline,
+                                desc,
+                                catFocus,
+                                bizNeighborhood,
+                                hours,
+                                handle,
+                                tags,
+                                isActive,
+                                bizLat,
+                                bizLon
+                            )
+                        }
+                    },
+                    modifier = Modifier.testTag("save_business_page_button")
+                ) {
+                    Text("Publish")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBusinessEditorDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StatPill(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

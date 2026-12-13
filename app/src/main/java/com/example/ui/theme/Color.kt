@@ -1,0 +1,43 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Warm Editorial Marketplace Palette
+val AlabasterCream = Color(0xFFFAF7F2)
+val WarmIvory = Color(0xFFFFFFFF)
+val SoftParchment = Color(0xFFF2ECE2)
+val WarmSand = Color(0xFFE7DFD3)
+val HairlineBorder = Color(0xFFE2D9CC)
+
+val TerracottaPrimary = Color(0xFFB84A27)
+val TerracottaDark = Color(0xFF8F3518)
+val TerracottaContainer = Color(0xFFFBE7DF)
+val OnTerracottaContainer = Color(0xFF4A1809)
+
+val ForestSage = Color(0xFF255F4E)
+val ForestSageContainer = Color(0xFFDDF0E9)
+val OnForestSageContainer = Color(0xFF0E3227)
+
+val AmberGold = Color(0xFFD9822B)
+val AmberGoldContainer = Color(0xFFFFF0D9)
+val OnAmberGoldContainer = Color(0xFF4D2B04)
+
+val CharcoalInk = Color(0xFF1C1917)
+val WarmSlate = Color(0xFF57534E)
+val MutedStone = Color(0xFF78716C)
+
+val ErrorCrimson = Color(0xFFBA1A1A)
+val ErrorContainerLight = Color(0xFFFFDAD6)
+
+// Dark Theme Tokens
+val EspressoSurface = Color(0xFF171412)
+val EspressoCard = Color(0xFF221E1B)
+val EspressoElevated = Color(0xFF2D2723)
+val TerracottaLight = Color(0xFFFFB59E)
+val TerracottaDarkContainer = Color(0xFF6B2510)
+val SageLight = Color(0xFF8FD4BC)
+val SageDarkContainer = Color(0xFF144235)
+val AmberLight = Color(0xFFF7BE72)
+val AmberDarkContainer = Color(0xFF5B3506)
+val LinenInk = Color(0xFFF5EFE6)
+val StoneMutedLight = Color(0xFFA8A29E)

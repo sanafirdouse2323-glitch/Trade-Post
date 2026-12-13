@@ -1,0 +1,779 @@
+package com.example
+
+import com.example.data.MarketplaceDataSource
+import com.example.data.sanitizeListingInput
+import com.example.model.AccountType
+import com.example.model.BusinessPage
+import com.example.model.ChatMessage
+import com.example.model.Conversation
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.PremiumPaymentMode
+import com.example.model.PriceType
+import com.example.model.ProfileReview
+import com.example.model.PromotionTier
+import com.example.model.ReviewSentiment
+import com.example.model.SavedListing
+import com.example.model.SellerProfile
+import com.example.model.formatDistanceMiles
+import com.example.model.formatEditablePrice
+import com.example.model.formatLastSeen
+import com.example.model.formatListingPrice
+import com.example.model.haversineDistanceKm
+import com.example.model.sanitizeDecimalInput
+import com.example.model.toSeoSlug
+import com.example.ui.state.MarketplaceViewModel
+import com.example.ui.state.SortOption
+import com.example.ui.state.UiState
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ExampleUnitTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+
+    @Before
+    fun setupDispatcher() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @After
+    fun tearDownDispatcher() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun sanitizeDecimalInput_keepsSingleDotAndTwoDecimals() {
+        assertEquals("12.34", sanitizeDecimalInput("12.3456"))
+        assertEquals("12.3", sanitizeDecimalInput("12..3"))
+        assertEquals("0.5", sanitizeDecimalInput(".5"))
+    }
+
+    @Test
+    fun formatEditablePrice_preservesDecimalsWithoutRounding() {
+        assertEquals("45", formatEditablePrice(45.0))
+        assertEquals("12.5", formatEditablePrice(12.5))
+        assertEquals("", formatEditablePrice(0.0))
+    }
+
+    @Test
+    fun formatListingPrice_formatsAllPriceTypes() {
+        assertEquals("$45", formatListingPrice(45.0, PriceType.FIXED))
+        assertEquals("$45/hr", formatListingPrice(45.0, PriceType.HOURLY))
+        assertEquals("$45 OBO", formatListingPrice(45.0, PriceType.NEGOTIABLE))
+        assertEquals("Free", formatListingPrice(0.0, PriceType.FREE))
+    }
+
+    @Test
+    fun toSeoSlug_producesValidSlug() {
+        assertEquals("mid-century-oak-desk", toSeoSlug("Mid-Century Oak Desk!"))
+        assertEquals("listing-item", toSeoSlug("!!"))
+    }
+
+    @Test
+    fun sanitizeListingInput_trimsValidatesAndComputesSlug() {
+        val clean = sanitizeListingInput(
+            title = "  Vintage Espresso Grinder  ",
+            description = "Works smoothly, freshly cleaned burrs.",
+            price = 125.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Maple District",
+            attributes = mapOf("condition" to "Like New", "" to "ignored"),
+            tags = listOf("coffee", "  ", "kitchen")
+        )
+        assertEquals("Vintage Espresso Grinder", clean.title)
+        assertEquals("vintage-espresso-grinder", clean.seoSlug)
+        assertEquals(mapOf("condition" to "Like New"), clean.attributes)
+        assertEquals(listOf("coffee", "kitchen"), clean.tags)
+    }
+
+    @Test
+    fun sanitizeListingInput_rejectsShortTitle() {
+        assertThrows(IllegalArgumentException::class.java) {
+            sanitizeListingInput(
+                title = "ab",
+                description = "Valid description text",
+                price = 10.0,
+                priceType = PriceType.FIXED,
+                locationName = "Downtown",
+                attributes = emptyMap(),
+                tags = emptyList()
+            )
+        }
+    }
+
+    @Test
+    fun haversineAndDistanceFormatting_computeExpectedDistances() {
+        val zeroKm = haversineDistanceKm(37.7749, -122.4194, 37.7749, -122.4194)
+        assertEquals(0.0, zeroKm, 0.001)
+        assertEquals("Nearby (<0.2 mi)", formatDistanceMiles(0.1))
+
+        val approxKm = haversineDistanceKm(37.7749, -122.4194, 37.8049, -122.4194)
+        assertTrue(approxKm in 3.0..3.6)
+        assertEquals("2.1 mi away", formatDistanceMiles(approxKm))
+    }
+
+    @Test
+    fun formatLastSeen_handlesOnlineMinutesHoursDays() {
+        val now = 1_700_000_000_000L
+        assertEquals("Online now", formatLastSeen(Timestamp((now - 30_000L) / 1000L, 0), now))
+        assertEquals("Last seen 15m ago", formatLastSeen(Timestamp((now - 15 * 60_000L) / 1000L, 0), now))
+        assertEquals("Last seen 4h ago", formatLastSeen(Timestamp((now - 4 * 3_600_000L) / 1000L, 0), now))
+        assertEquals("Last seen 3d ago", formatLastSeen(Timestamp((now - 3 * 86_400_000L) / 1000L, 0), now))
+    }
+
+    @Test
+    fun promotionTier_exposesOneTimePricing() {
+        assertEquals(0.0, PromotionTier.NONE.oneTimePriceUsd, 0.001)
+        assertEquals("Free", PromotionTier.NONE.oneTimePriceLabel)
+        assertEquals(4.99, PromotionTier.SPOTLIGHT.oneTimePriceUsd, 0.001)
+        assertEquals("$4.99 once", PromotionTier.SPOTLIGHT.oneTimePriceLabel)
+        assertEquals(9.99, PromotionTier.FEATURED_TOP.oneTimePriceUsd, 0.001)
+        assertEquals("$9.99 once", PromotionTier.FEATURED_TOP.oneTimePriceLabel)
+    }
+
+    @Test
+    fun viewModel_endToEndMarketplaceFlows_workReliably() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+
+        // Keep active collectors running so StateFlows evaluate immediately
+        val collectors = listOf(
+            backgroundScope.launch { vm.filteredListingsState.collect {} },
+            backgroundScope.launch { vm.myListingsState.collect {} },
+            backgroundScope.launch { vm.savedListingsState.collect {} },
+            backgroundScope.launch { vm.mySellerProfile.collect {} },
+            backgroundScope.launch { vm.myBusinessPage.collect {} },
+            backgroundScope.launch { vm.viewedProfileReviewsState.collect {} },
+            backgroundScope.launch { vm.conversationsState.collect {} },
+            backgroundScope.launch { vm.activeConversationState.collect {} },
+            backgroundScope.launch { vm.activeMessagesState.collect {} }
+        )
+
+        // 1. Seed starter catalog & search/category filtering
+        vm.seedStarterCatalog()
+        val initialFeed = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(3, initialFeed.size)
+
+        vm.updateSearchQuery("Oak")
+        val searched = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(1, searched.size)
+        assertEquals("Oak Desk", searched.first().title)
+
+        vm.clearAllFilters()
+        assertEquals(3, (vm.filteredListingsState.value as UiState.Success).data.size)
+
+        // 2. GPS nearby sort + distance radius filter
+        vm.setGpsLocation(37.7749, -122.4194, "Downtown")
+        val nearestSorted = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(SortOption.NEAREST_GPS, vm.filterState.value.sortOption)
+        assertEquals("Oak Desk", nearestSorted.first().title)
+
+        vm.updateFilterOptions(null, false, false, SortOption.NEAREST_GPS, maxDistanceKm = 5.0)
+        val within5km = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(2, within5km.size) // excludes 25km far listing
+        vm.clearGpsLocation()
+        assertEquals(3, (vm.filteredListingsState.value as UiState.Success).data.size)
+
+        // 3. Create listing with Plan Credit & One-Time Paid Premium
+        val startingCredits = vm.mySellerProfile.value?.promoCredits ?: 0L
+        assertEquals(3L, startingCredits)
+
+        var createdCreditId = ""
+        vm.createListing(
+            title = "Brass Kettle",
+            description = "Clean kettle ready for pickup",
+            category = ListingCategory.PRODUCTS,
+            price = 40.0,
+            priceType = PriceType.FIXED,
+            locationName = "Downtown",
+            attributes = mapOf("condition" to "Good"),
+            tags = listOf("kitchen"),
+            promotionTier = PromotionTier.SPOTLIGHT,
+            payOneTime = false,
+            latitude = 37.775,
+            longitude = -122.419
+        ) { createdCreditId = it }
+
+        assertTrue(createdCreditId.isNotBlank())
+        assertEquals(2L, vm.mySellerProfile.value?.promoCredits)
+        val creditListing = (vm.myListingsState.value as UiState.Success).data.first { it.id == createdCreditId }
+        assertEquals(PremiumPaymentMode.PLAN_CREDIT, creditListing.premiumPaymentModeEnum)
+
+        var createdPaidId = ""
+        vm.createListing(
+            title = "Ceramic Vase",
+            description = "Handcrafted local ceramic vase",
+            category = ListingCategory.PRODUCTS,
+            price = 75.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Midtown",
+            attributes = emptyMap(),
+            tags = listOf("decor"),
+            promotionTier = PromotionTier.FEATURED_TOP,
+            payOneTime = true,
+            latitude = 37.78,
+            longitude = -122.41
+        ) { createdPaidId = it }
+
+        assertEquals(2L, vm.mySellerProfile.value?.promoCredits) // untouched for one-time payment
+        val paidListing = (vm.myListingsState.value as UiState.Success).data.first { it.id == createdPaidId }
+        assertEquals(PremiumPaymentMode.ONE_TIME_PAID, paidListing.premiumPaymentModeEnum)
+        assertEquals(9.99, paidListing.oneTimePaidAmount, 0.001)
+
+        // 4. Monetization plan upgrade & Business page creation
+        vm.selectMonetizationPlan(MonetizationPlan.PRO_BUSINESS)
+        assertEquals(MonetizationPlan.PRO_BUSINESS, vm.mySellerProfile.value?.planEnum)
+        assertEquals(7L, vm.mySellerProfile.value?.promoCredits) // 2 + 5 bonus
+
+        vm.saveBusinessPage(
+            businessName = "Craft Corner",
+            tagline = "Local wood & ceramics",
+            description = "Quality neighborhood goods",
+            categoryFocus = ListingCategory.PRODUCTS,
+            neighborhood = "Downtown",
+            hoursText = "Mon-Sat 9-5",
+            websiteOrHandle = "craftcorner.local",
+            serviceTags = listOf("handmade"),
+            active = true,
+            latitude = 37.7749,
+            longitude = -122.4194
+        )
+        assertEquals(AccountType.BUSINESS, vm.mySellerProfile.value?.accountTypeEnum)
+        assertEquals("Craft Corner", vm.myBusinessPage.value?.businessName)
+
+        // 5. Verification status toggle
+        vm.setSellerVerification(true, "Registered Local Business")
+        assertTrue(vm.mySellerProfile.value?.verified == true)
+        assertEquals("Registered Local Business", vm.mySellerProfile.value?.verificationMethod)
+
+        // 6. Reviews (Positive & Negative) on external profile
+        vm.loadSellerAndBusiness("other_seller", null)
+        vm.submitProfileReview("other_seller", 5, ReviewSentiment.POSITIVE, "Prompt meetup and great item!")
+        vm.submitProfileReview("other_seller", 2, ReviewSentiment.NEGATIVE, "Was late to pickup window.")
+        val reviews = (vm.viewedProfileReviewsState.value as UiState.Success).data
+        assertEquals(2, reviews.size)
+        val otherSeller = repo.getSellerProfileOnce("other_seller").getOrNull()!!
+        assertEquals(2, otherSeller.reviewCount)
+        assertEquals(1, otherSeller.positiveCount)
+        assertEquals(1, otherSeller.negativeCount)
+        assertEquals(3.5, otherSeller.ratingAverage, 0.05)
+
+        // 7. Bookmarks & Messaging & Sold/Delete
+        val externalListing = repo.observeActiveListings().first().first { it.sellerId == "other_seller" }
+        vm.toggleSaveListing(externalListing)
+        assertTrue(externalListing.id in vm.savedListingIds.value)
+
+        var convId = ""
+        vm.startInquiry(externalListing, "Still available?", 100.0) { convId = it }
+        assertTrue(convId.isNotBlank())
+        vm.setActiveConversation(convId)
+        val activeConv = (vm.activeConversationState.value as UiState.Success).data
+        assertNotNull(activeConv)
+        assertEquals(convId, activeConv?.id)
+        val conv = (vm.conversationsState.value as UiState.Success).data.first { it.id == convId }
+        vm.sendMessage(conv, "Can pick up at 5pm", null)
+        assertEquals(2, (vm.activeMessagesState.value as UiState.Success).data.size)
+        assertEquals(
+            "Can pick up at 5pm",
+            (vm.activeConversationState.value as UiState.Success).data?.lastMessageText
+        )
+
+        vm.markListingSold(createdCreditId)
+        assertEquals(
+            ListingStatus.SOLD,
+            (vm.myListingsState.value as UiState.Success).data.first { it.id == createdCreditId }.statusEnum
+        )
+        vm.deleteListing(createdPaidId)
+        assertNull((vm.myListingsState.value as UiState.Success).data.firstOrNull { it.id == createdPaidId })
+
+        collectors.forEach { it.cancel() }
+    }
+
+    @Test
+    fun viewModel_isBusy_recoversToFalseOnFailureAndException() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource().apply {
+            throwOnCreateListing = true
+            failStartInquiry = true
+            throwOnReview = true
+        }
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+
+        vm.createListing(
+            title = "Test Item",
+            description = "Valid description",
+            category = ListingCategory.PRODUCTS,
+            price = 25.0,
+            priceType = PriceType.FIXED,
+            locationName = "Downtown",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE
+        ) {}
+        assertFalse(vm.isBusy.value)
+
+        val listing = Listing(id = "ext_1", sellerId = "other_seller", title = "Oak Desk")
+        vm.startInquiry(listing, "Interested", null) {}
+        assertFalse(vm.isBusy.value)
+        assertEquals("Inquiry blocked", vm.statusBanner.value)
+
+        vm.submitProfileReview("other_seller", 5, ReviewSentiment.POSITIVE, "Nice")
+        assertFalse(vm.isBusy.value)
+    }
+
+    @Test
+    fun viewModel_clearActiveConversation_onlyClearsMatchingId() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val convCollector = backgroundScope.launch { vm.activeConversationState.collect {} }
+
+        val listing1 = Listing(id = "ext_1", sellerId = "other_seller", sellerName = "Other Neighbor", title = "Oak Desk")
+        val listing2 = Listing(id = "ext_2", sellerId = "other_seller", sellerName = "Other Neighbor", title = "Bike Repair")
+        var convId1 = ""
+        var convId2 = ""
+        vm.startInquiry(listing1, "First?", null) { convId1 = it }
+        vm.startInquiry(listing2, "Second?", null) { convId2 = it }
+
+        vm.setActiveConversation(convId2)
+        assertEquals(convId2, (vm.activeConversationState.value as UiState.Success).data?.id)
+
+        vm.clearActiveConversation(convId1)
+        assertEquals(convId2, (vm.activeConversationState.value as UiState.Success).data?.id)
+
+        vm.clearActiveConversation(convId2)
+        assertNull((vm.activeConversationState.value as UiState.Success).data)
+        convCollector.cancel()
+    }
+
+    @Test
+    fun viewModel_sendMessage_invokesOnSuccessOnlyWhenSendSucceeds() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val conv = Conversation(id = "c1", listingId = "ext_1", sellerId = "other_seller", buyerId = "local_member")
+
+        repo.failSendMessage = true
+        var callbackCalls = 0
+        vm.sendMessage(conv, "Hello", null) { callbackCalls++ }
+        assertEquals(0, callbackCalls)
+        assertEquals("Send failed", vm.statusBanner.value)
+
+        repo.failSendMessage = false
+        vm.sendMessage(conv, "Hello again", 95.0) { callbackCalls++ }
+        assertEquals(1, callbackCalls)
+    }
+}
+
+private class FakeMarketplaceDataSource : MarketplaceDataSource {
+    var throwOnCreateListing = false
+    var failStartInquiry = false
+    var throwOnReview = false
+    var failSendMessage = false
+    private val uid = "local_member"
+    private val sellers = MutableStateFlow(
+        listOf(
+            SellerProfile(
+                id = "other_seller",
+                userId = "other_seller",
+                displayName = "Other Neighbor",
+                neighborhood = "Oakridge",
+                verified = false,
+                latitude = 37.7752,
+                longitude = -122.4190
+            )
+        )
+    )
+    private val businesses = MutableStateFlow<List<BusinessPage>>(emptyList())
+    private val listings = MutableStateFlow(
+        listOf(
+            Listing(
+                id = "ext_1",
+                sellerId = "other_seller",
+                sellerName = "Other Neighbor",
+                title = "Oak Desk",
+                description = "Solid oak desk nearby",
+                category = ListingCategory.PRODUCTS.name,
+                price = 120.0,
+                priceType = PriceType.FIXED.name,
+                locationName = "Oakridge",
+                status = ListingStatus.ACTIVE.name,
+                latitude = 37.7752,
+                longitude = -122.4190
+            ),
+            Listing(
+                id = "ext_2",
+                sellerId = "other_seller",
+                sellerName = "Other Neighbor",
+                title = "Bike Repair",
+                description = "Tune up nearby",
+                category = ListingCategory.SERVICES.name,
+                price = 50.0,
+                priceType = PriceType.HOURLY.name,
+                locationName = "Downtown",
+                status = ListingStatus.ACTIVE.name,
+                latitude = 37.785,
+                longitude = -122.42
+            ),
+            Listing(
+                id = "ext_far",
+                sellerId = "other_seller",
+                sellerName = "Other Neighbor",
+                title = "Far Kayak",
+                description = "Kayak 25km away",
+                category = ListingCategory.VEHICLES.name,
+                price = 300.0,
+                priceType = PriceType.FIXED.name,
+                locationName = "Far Bay",
+                status = ListingStatus.ACTIVE.name,
+                latitude = 37.98,
+                longitude = -122.55
+            )
+        )
+    )
+    private val reviews = MutableStateFlow<List<ProfileReview>>(emptyList())
+    private val saved = MutableStateFlow<List<SavedListing>>(emptyList())
+    private val conversations = MutableStateFlow<List<Conversation>>(emptyList())
+    private val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private var idSeq = 1
+
+    override fun observeActiveListings(): Flow<List<Listing>> =
+        listings.map { list -> list.filter { it.statusEnum == ListingStatus.ACTIVE } }
+
+    override fun observeMyListings(sellerId: String): Flow<List<Listing>> =
+        listings.map { list -> list.filter { it.sellerId == sellerId } }
+
+    override fun observeSavedListings(userId: String): Flow<List<SavedListing>> =
+        saved.map { list -> list.filter { it.userId == userId } }
+
+    override fun observeActiveBusinesses(): Flow<List<BusinessPage>> =
+        businesses.map { list -> list.filter { it.active } }
+
+    override fun observeAllSellers(): Flow<List<SellerProfile>> = sellers
+
+    override fun observeSellerProfile(userId: String): Flow<SellerProfile?> =
+        sellers.map { list -> list.firstOrNull { it.userId == userId } }
+
+    override fun observeBusinessPage(businessId: String): Flow<BusinessPage?> =
+        businesses.map { list -> list.firstOrNull { it.id == businessId } }
+
+    override fun observeProfileReviews(targetUserId: String): Flow<List<ProfileReview>> =
+        reviews.map { list -> list.filter { it.targetUserId == targetUserId } }
+
+    override fun observeConversations(userId: String): Flow<List<Conversation>> =
+        conversations.map { list -> list.filter { userId in it.participantUids } }
+
+    override fun observeConversation(conversationId: String): Flow<Conversation?> =
+        conversations.map { list -> list.firstOrNull { it.id == conversationId } }
+
+    override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
+        messages.map { list -> list.filter { it.conversationId == conversationId } }
+
+    override suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?> =
+        Result.success(sellers.value.firstOrNull { it.userId == userId })
+
+    override suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?> =
+        Result.success(businesses.value.firstOrNull { it.id == businessId })
+
+    override suspend fun ensureSellerProfile(defaultDisplayName: String): Result<Unit> {
+        if (sellers.value.none { it.userId == uid }) {
+            sellers.update {
+                it + SellerProfile(
+                    id = uid,
+                    userId = uid,
+                    displayName = defaultDisplayName,
+                    promoCredits = 3L
+                )
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun touchLastSeen(): Result<Unit> = Result.success(Unit)
+
+    override suspend fun updateSellerProfile(
+        displayName: String,
+        bio: String,
+        neighborhood: String,
+        responseRate: String,
+        latitude: Double?,
+        longitude: Double?
+    ): Result<Unit> {
+        sellers.update { list ->
+            list.map {
+                if (it.userId == uid) it.copy(displayName = displayName, bio = bio, neighborhood = neighborhood, responseRate = responseRate)
+                else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun setSellerVerification(verified: Boolean, verificationMethod: String): Result<Unit> {
+        sellers.update { list ->
+            list.map { if (it.userId == uid) it.copy(verified = verified, verificationMethod = verificationMethod) else it }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun saveBusinessPage(
+        businessName: String,
+        tagline: String,
+        description: String,
+        categoryFocus: ListingCategory,
+        neighborhood: String,
+        hoursText: String,
+        websiteOrHandle: String,
+        serviceTags: List<String>,
+        active: Boolean,
+        currentPlan: MonetizationPlan,
+        latitude: Double?,
+        longitude: Double?
+    ): Result<Unit> {
+        val page = BusinessPage(
+            id = uid,
+            ownerId = uid,
+            businessName = businessName,
+            tagline = tagline,
+            description = description,
+            categoryFocus = categoryFocus.name,
+            neighborhood = neighborhood,
+            hoursText = hoursText,
+            websiteOrHandle = websiteOrHandle,
+            seoSlug = toSeoSlug(businessName),
+            serviceTags = serviceTags,
+            active = active,
+            planTier = currentPlan.name,
+            latitude = latitude,
+            longitude = longitude
+        )
+        businesses.update { list -> list.filterNot { it.id == uid } + page }
+        sellers.update { list ->
+            list.map {
+                if (it.userId == uid) it.copy(accountType = if (active) AccountType.BUSINESS.name else AccountType.PERSONAL.name)
+                else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun createListing(
+        sellerProfile: SellerProfile,
+        businessPage: BusinessPage?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean,
+        latitude: Double?,
+        longitude: Double?
+    ): Result<String> {
+        if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
+        val newId = "item_${idSeq++}"
+        val mode = when {
+            promotionTier == PromotionTier.NONE -> PremiumPaymentMode.NONE
+            payOneTime -> PremiumPaymentMode.ONE_TIME_PAID
+            else -> PremiumPaymentMode.PLAN_CREDIT
+        }
+        listings.update {
+            it + Listing(
+                id = newId,
+                sellerId = uid,
+                sellerName = sellerProfile.displayName,
+                title = title,
+                description = description,
+                category = category.name,
+                price = price,
+                priceType = priceType.name,
+                locationName = locationName,
+                attributes = attributes,
+                tags = tags,
+                promotionTier = promotionTier.name,
+                promoted = promotionTier != PromotionTier.NONE,
+                premiumPaymentMode = mode.name,
+                oneTimePaidAmount = if (payOneTime) promotionTier.oneTimePriceUsd else 0.0,
+                latitude = latitude,
+                longitude = longitude
+            )
+        }
+        if (mode == PremiumPaymentMode.PLAN_CREDIT) {
+            sellers.update { list ->
+                list.map {
+                    if (it.userId == uid) it.copy(promoCredits = (it.promoCredits - promotionTier.creditCost).coerceAtLeast(0L))
+                    else it
+                }
+            }
+        }
+        return Result.success(newId)
+    }
+
+    override suspend fun updateListing(
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double?,
+        longitude: Double?
+    ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun promoteListing(
+        listingId: String,
+        tier: PromotionTier,
+        sellerProfile: SellerProfile,
+        payOneTime: Boolean
+    ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun markListingSold(listingId: String): Result<Unit> {
+        listings.update { list ->
+            list.map { if (it.id == listingId) it.copy(status = ListingStatus.SOLD.name) else it }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun deleteListing(listingId: String): Result<Unit> {
+        listings.update { list -> list.filterNot { it.id == listingId } }
+        return Result.success(Unit)
+    }
+
+    override suspend fun selectMonetizationPlan(
+        plan: MonetizationPlan,
+        currentCredits: Long,
+        hasBusinessPage: Boolean
+    ): Result<Unit> {
+        sellers.update { list ->
+            list.map {
+                if (it.userId == uid) it.copy(monetizationPlan = plan.name, promoCredits = it.promoCredits + plan.bonusCredits)
+                else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun submitProfileReview(
+        targetUserId: String,
+        reviewerName: String,
+        rating: Int,
+        sentiment: ReviewSentiment,
+        comment: String,
+        listingTitle: String
+    ): Result<Unit> {
+        if (throwOnReview) throw IllegalStateException("Unexpected review failure")
+        val rev = ProfileReview(
+            id = "rev_${idSeq++}",
+            targetUserId = targetUserId,
+            reviewerId = uid,
+            reviewerName = reviewerName,
+            rating = rating,
+            sentiment = sentiment.name,
+            comment = comment,
+            listingTitle = listingTitle
+        )
+        reviews.update { it + rev }
+        val targetReviews = reviews.value.filter { it.targetUserId == targetUserId }
+        val avg = ((targetReviews.sumOf { it.rating }.toDouble() / targetReviews.size) * 10.0).roundToInt() / 10.0
+        val pos = targetReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
+        val neg = targetReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE }
+        sellers.update { list ->
+            list.map {
+                if (it.userId == targetUserId) it.copy(ratingAverage = avg, reviewCount = targetReviews.size, positiveCount = pos, negativeCount = neg)
+                else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun toggleSaveListing(listing: Listing, currentlySaved: Boolean): Result<Unit> {
+        saved.update { list ->
+            if (currentlySaved) list.filterNot { it.listingId == listing.id }
+            else list + SavedListing(id = listing.id, userId = uid, listingId = listing.id, title = listing.title)
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun startOrSendInitialInquiry(
+        listing: Listing,
+        buyerName: String,
+        initialMessage: String,
+        offerAmount: Double?
+    ): Result<String> {
+        if (failStartInquiry) return Result.failure(IllegalStateException("Inquiry blocked"))
+        val convId = "${listing.id}_$uid"
+        val conv = Conversation(
+            id = convId,
+            listingId = listing.id,
+            listingTitle = listing.title,
+            sellerId = listing.sellerId,
+            sellerName = listing.sellerName,
+            buyerId = uid,
+            buyerName = buyerName,
+            participantUids = listOf(uid, listing.sellerId),
+            lastMessageText = initialMessage,
+            lastSenderId = uid,
+            offerAmount = offerAmount
+        )
+        conversations.update { it.filterNot { c -> c.id == convId } + conv }
+        messages.update {
+            it + ChatMessage(id = "msg_${idSeq++}", conversationId = convId, senderId = uid, senderName = buyerName, text = initialMessage, offerPrice = offerAmount)
+        }
+        return Result.success(convId)
+    }
+
+    override suspend fun sendMessage(
+        conversation: Conversation,
+        senderName: String,
+        text: String,
+        offerPrice: Double?
+    ): Result<Unit> {
+        if (failSendMessage) return Result.failure(IllegalStateException("Send failed"))
+        messages.update {
+            it + ChatMessage(id = "msg_${idSeq++}", conversationId = conversation.id, senderId = uid, senderName = senderName, text = text, offerPrice = offerPrice)
+        }
+        conversations.update { list ->
+            list.map {
+                if (it.id == conversation.id) {
+                    it.copy(
+                        lastMessageText = text,
+                        lastSenderId = uid,
+                        offerAmount = offerPrice ?: it.offerAmount
+                    )
+                } else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun seedStarterCatalog(sellerProfile: SellerProfile, businessPage: BusinessPage?): Result<Int> =
+        Result.success(3)
+}

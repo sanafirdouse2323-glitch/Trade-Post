@@ -1,0 +1,958 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.ai.AiListingAnalysis
+import com.example.ai.LoadedDocumentBytes
+import com.example.ai.MediaPickerUtils
+import com.example.location.LocationHelper
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.PriceType
+import com.example.model.PromotionTier
+import com.example.model.formatEditablePrice
+import com.example.model.sanitizeDecimalInput
+import com.example.model.toSeoSlug
+import com.example.ui.components.SeoPreviewCard
+import com.example.ui.components.categoryIcon
+import com.example.ui.state.AiTaskState
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PostListingScreen(
+    existingListing: Listing?,
+    defaultNeighborhood: String,
+    availablePromoCredits: Long,
+    isBusy: Boolean,
+    onBack: () -> Unit,
+    onPublishNew: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean,
+        latitude: Double?,
+        longitude: Double?
+    ) -> Unit,
+    onUpdateExisting: (
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double?,
+        longitude: Double?
+    ) -> Unit,
+    activePlan: MonetizationPlan = MonetizationPlan.FREE,
+    aiAnalysisState: AiTaskState<AiListingAnalysis> = AiTaskState.Idle,
+    onAiAnalyzeListing: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        priceText: String,
+        bitmap: Bitmap?,
+        doc: LoadedDocumentBytes?
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onClearAiAnalysis: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val isEditing = existingListing != null
+    val editKey = existingListing?.id to (existingListing != null)
+    var title by remember(editKey) { mutableStateOf(existingListing?.title ?: "") }
+    var description by remember(editKey) { mutableStateOf(existingListing?.description ?: "") }
+    var category by remember(editKey) {
+        mutableStateOf(existingListing?.categoryEnum ?: ListingCategory.PRODUCTS)
+    }
+    var priceType by remember(editKey) {
+        mutableStateOf(existingListing?.priceTypeEnum ?: PriceType.FIXED)
+    }
+    var priceText by remember(editKey) {
+        mutableStateOf(if (existingListing != null) formatEditablePrice(existingListing.price) else "")
+    }
+    var locationName by remember(editKey) {
+        mutableStateOf(existingListing?.locationName?.ifBlank { defaultNeighborhood } ?: defaultNeighborhood)
+    }
+    var capturedLat by remember(editKey) { mutableStateOf(existingListing?.latitude) }
+    var capturedLon by remember(editKey) { mutableStateOf(existingListing?.longitude) }
+    var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
+    var isLocatingGps by remember { mutableStateOf(false) }
+
+    var tagsText by remember(editKey) {
+        mutableStateOf(existingListing?.tags?.joinToString(", ") ?: "")
+    }
+    var selectedTier by remember { mutableStateOf(PromotionTier.NONE) }
+    var payOneTimeExtra by remember { mutableStateOf(false) }
+    var showOneTimeCheckoutDialog by remember { mutableStateOf(false) }
+    var status by remember(editKey) {
+        mutableStateOf(existingListing?.statusEnum ?: ListingStatus.ACTIVE)
+    }
+
+    val attributesMap = remember(editKey) {
+        mutableStateMapOf<String, String>().apply {
+            existingListing?.attributes?.let { putAll(it) }
+        }
+    }
+
+    var showValidationErrors by remember { mutableStateOf(false) }
+
+    fun fetchGps() {
+        if (isLocatingGps) return
+        scope.launch {
+            isLocatingGps = true
+            gpsStatusMessage = null
+            try {
+                val res = LocationHelper.fetchCurrentLocation(context)
+                res.onSuccess { loc ->
+                    capturedLat = loc.latitude
+                    capturedLon = loc.longitude
+                    if (loc.neighborhoodLabel.isNotBlank()) {
+                        locationName = loc.neighborhoodLabel
+                    }
+                    gpsStatusMessage = "GPS locked (${String.format(Locale.US, "%.3f", loc.latitude)}, ${String.format(Locale.US, "%.3f", loc.longitude)})"
+                }.onFailure { err ->
+                    gpsStatusMessage = err.localizedMessage ?: "GPS unavailable"
+                }
+            } finally {
+                isLocatingGps = false
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms.values.any { it } || LocationHelper.hasLocationPermission(context)) {
+            fetchGps()
+        } else {
+            gpsStatusMessage = "Location permission denied. Enter neighborhood manually."
+        }
+    }
+
+    var aiPickerError by remember { mutableStateOf<String?>(null) }
+    val aiPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadScaledBitmap(context, uri)
+                    .onSuccess { bmp ->
+                        aiPickerError = null
+                        onAiAnalyzeListing(title, description, category, priceText, bmp, null)
+                    }.onFailure { err ->
+                        aiPickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
+    val aiDocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadInlineBytes(context, uri, "application/pdf")
+                    .onSuccess { doc ->
+                        aiPickerError = null
+                        onAiAnalyzeListing(title, description, category, priceText, null, doc)
+                    }.onFailure { err ->
+                        aiPickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
+
+    val parsedTags = tagsText.split(",").map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
+    val parsedPrice = if (priceType == PriceType.FREE) 0.0 else (priceText.toDoubleOrNull() ?: 0.0)
+    val titleInvalid = title.trim().length < 3
+    val descInvalid = description.trim().length < 5
+    val locInvalid = locationName.trim().length < 2
+    val priceInvalid = priceType != PriceType.FREE && parsedPrice <= 0.0
+    val canSubmit = !titleInvalid && !descInvalid && !locInvalid && !priceInvalid
+
+    val effectivePayOneTime = selectedTier != PromotionTier.NONE &&
+        (payOneTimeExtra || availablePromoCredits < selectedTier.creditCost)
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (isEditing) "Edit Listing" else "Post New Classified",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Button(
+                    onClick = {
+                        if (!canSubmit) {
+                            showValidationErrors = true
+                            return@Button
+                        }
+                        if (existingListing != null) {
+                            onUpdateExisting(
+                                existingListing.id,
+                                title,
+                                description,
+                                category,
+                                parsedPrice,
+                                priceType,
+                                locationName,
+                                attributesMap.toMap(),
+                                parsedTags,
+                                status,
+                                capturedLat,
+                                capturedLon
+                            )
+                        } else if (effectivePayOneTime) {
+                            showOneTimeCheckoutDialog = true
+                        } else {
+                            onPublishNew(
+                                title,
+                                description,
+                                category,
+                                parsedPrice,
+                                priceType,
+                                locationName,
+                                attributesMap.toMap(),
+                                parsedTags,
+                                selectedTier,
+                                false,
+                                capturedLat,
+                                capturedLon
+                            )
+                        }
+                    },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                        .height(52.dp)
+                        .testTag("publish_listing_button")
+                ) {
+                    Text(
+                        text = when {
+                            isBusy -> "Saving..."
+                            isEditing -> "Save Changes"
+                            selectedTier != PromotionTier.NONE && effectivePayOneTime ->
+                                "Publish & Pay ${selectedTier.oneTimePriceLabel}"
+                            selectedTier != PromotionTier.NONE ->
+                                "Publish & Boost (${selectedTier.creditCost} plan cr)"
+                            else -> "Publish Listing"
+                        },
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // AI Co-Pilot Card (Quality/Price Scorer + Photo/PDF Auto-Fill)
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AI Listing Co-Pilot", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Auto-fill from a photo or PDF, or score your draft & pricing",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                aiPickerError = null
+                                onAiAnalyzeListing(title, description, category, priceText, null, null)
+                            },
+                            enabled = aiAnalysisState !is AiTaskState.Loading
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Score & Check")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                aiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            enabled = aiAnalysisState !is AiTaskState.Loading
+                        ) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("From Photo")
+                        }
+                        OutlinedButton(
+                            onClick = { aiDocLauncher.launch(arrayOf("application/pdf", "text/plain")) },
+                            enabled = aiAnalysisState !is AiTaskState.Loading
+                        ) {
+                            Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("From PDF")
+                        }
+                    }
+
+                    aiPickerError?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    when (aiAnalysisState) {
+                        is AiTaskState.Loading -> {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Analyzing with Gemini...", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        is AiTaskState.Error -> {
+                            Text(aiAnalysisState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        is AiTaskState.Success -> {
+                            val result = aiAnalysisState.data
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Quality Score: ${result.score}/100",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = result.verdict,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    result.tips.forEach { tip ->
+                                        Text("• $tip", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = {
+                                                if (result.suggestedTitle.isNotBlank()) title = result.suggestedTitle.take(100)
+                                                if (result.suggestedDescription.isNotBlank()) description = result.suggestedDescription.take(1000)
+                                                if (category != result.suggestedCategory) {
+                                                    category = result.suggestedCategory
+                                                    attributesMap.clear()
+                                                }
+                                                if (result.suggestedPrice > 0.0) {
+                                                    priceText = formatEditablePrice(result.suggestedPrice)
+                                                }
+                                                if (result.suggestedTags.isNotEmpty()) {
+                                                    tagsText = result.suggestedTags.joinToString(", ")
+                                                }
+                                            }
+                                        ) {
+                                            Text("Apply Suggestions")
+                                        }
+                                        TextButton(onClick = onClearAiAnalysis) {
+                                            Text("Dismiss")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+
+            // Category Selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("1. Choose Category", style = MaterialTheme.typography.titleMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ListingCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = {
+                                if (category != cat) {
+                                    category = cat
+                                    attributesMap.clear()
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text(cat.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier.testTag("post_category_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // Core Details
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("2. Listing Details", style = MaterialTheme.typography.titleMedium)
+
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { if (it.length <= 100) title = it },
+                        label = { Text("Headline (min 3 chars)") },
+                        placeholder = { Text("e.g. Vintage Walnut Desk or Weekend Handyman") },
+                        isError = showValidationErrors && titleInvalid,
+                        supportingText = if (showValidationErrors && titleInvalid) {
+                            { Text("Enter at least 3 characters") }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_title_input")
+                    )
+
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { if (it.length <= 1000) description = it },
+                        label = { Text("Description (min 5 chars)") },
+                        placeholder = { Text("Describe condition, scope, pickup or schedule details...") },
+                        isError = showValidationErrors && descInvalid,
+                        supportingText = if (showValidationErrors && descInvalid) {
+                            { Text("Enter at least 5 characters") }
+                        } else null,
+                        minLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_description_input")
+                    )
+
+                    Text("Price Format", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PriceType.entries.forEach { pt ->
+                            FilterChip(
+                                selected = priceType == pt,
+                                onClick = { priceType = pt },
+                                label = { Text(pt.label) }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (priceType != PriceType.FREE) {
+                            OutlinedTextField(
+                                value = priceText,
+                                onValueChange = { priceText = sanitizeDecimalInput(it) },
+                                label = { Text("Price ($)") },
+                                placeholder = { Text("e.g. 45") },
+                                isError = showValidationErrors && priceInvalid,
+                                supportingText = if (showValidationErrors && priceInvalid) {
+                                    { Text("Enter price > $0") }
+                                } else null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("post_price_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = locationName,
+                            onValueChange = { if (it.length <= 80) locationName = it },
+                            label = { Text("Neighborhood") },
+                            isError = showValidationErrors && locInvalid,
+                            supportingText = if (showValidationErrors && locInvalid) {
+                                { Text("Required") }
+                            } else null,
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .testTag("post_location_input")
+                        )
+                    }
+
+                    // GPS Pin Row
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) fetchGps()
+                                else permissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                            },
+                            enabled = !isLocatingGps,
+                            modifier = Modifier.testTag("post_use_gps_button")
+                        ) {
+                            if (isLocatingGps) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isLocatingGps) "Getting GPS..." else "Use GPS")
+                        }
+
+                        if (capturedLat != null && capturedLon != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(50),
+                                onClick = {
+                                    capturedLat = null
+                                    capturedLon = null
+                                    gpsStatusMessage = null
+                                }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "GPS pinned",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "Clear GPS coordinates",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    gpsStatusMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Category-Specific Custom Fields
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "3. ${category.shortLabel} Custom Fields",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Category attributes make your listing discoverable in filtered marketplace searches.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    category.customFields.forEach { field ->
+                        if (field.options.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(field.label, style = MaterialTheme.typography.labelLarge)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    field.options.forEach { opt ->
+                                        val selected = attributesMap[field.key] == opt
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = {
+                                                if (selected) attributesMap.remove(field.key)
+                                                else attributesMap[field.key] = opt
+                                            },
+                                            label = { Text(opt) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = attributesMap[field.key] ?: "",
+                                onValueChange = { value ->
+                                    if (value.length <= 100) {
+                                        if (value.isBlank()) attributesMap.remove(field.key)
+                                        else attributesMap[field.key] = value
+                                    }
+                                },
+                                label = { Text(field.label) },
+                                placeholder = { Text(field.placeholder) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+
+            // SEO Keywords & Slug Preview
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("4. Search Tags & SEO Preview", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = tagsText,
+                        onValueChange = { tagsText = it },
+                        label = { Text("Search keywords (comma-separated)") },
+                        placeholder = { Text("e.g. solid-oak, local-pickup, studio") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    SeoPreviewCard(
+                        slugPrefix = "l",
+                        slug = toSeoSlug(title.ifBlank { "your-listing-title" }),
+                        title = title,
+                        tags = parsedTags
+                    )
+                }
+            }
+
+            // Premium Placement (Plan Credit or One-Time Extra Payment)
+            if (!isEditing) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("5. Premium Placement", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Active plan: ${activePlan.label} · Use plan credits or pay one-time extra",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "$availablePromoCredits cr",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        PromotionTier.entries.forEach { tier ->
+                            val hasCredits = availablePromoCredits >= tier.creditCost
+                            val isSelected = selectedTier == tier
+                            Surface(
+                                color = if (isSelected) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(14.dp),
+                                onClick = {
+                                    selectedTier = tier
+                                    payOneTimeExtra = tier != PromotionTier.NONE && !hasCredits
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (tier != PromotionTier.NONE) {
+                                                Icon(
+                                                    imageVector = if (tier == PromotionTier.FEATURED_TOP) Icons.Filled.Star else Icons.Filled.Bolt,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(tier.label, style = MaterialTheme.typography.titleSmall)
+                                        }
+                                        Text(
+                                            text = tier.summary,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = if (tier == PromotionTier.NONE) "Free" else "${tier.creditCost} cr",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (tier != PromotionTier.NONE) {
+                                            Text(
+                                                text = "or ${tier.oneTimePriceLabel}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedTier != PromotionTier.NONE) {
+                            val hasCredits = availablePromoCredits >= selectedTier.creditCost
+                            Text(
+                                text = "Payment Method for ${selectedTier.badgeText}",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = !effectivePayOneTime,
+                                    enabled = hasCredits,
+                                    onClick = { if (hasCredits) payOneTimeExtra = false },
+                                    label = {
+                                        Text(
+                                            if (hasCredits) "Use Plan Credits (${selectedTier.creditCost} cr)"
+                                            else "Plan Credits (Need ${selectedTier.creditCost} cr)"
+                                        )
+                                    }
+                                )
+                                FilterChip(
+                                    selected = effectivePayOneTime,
+                                    onClick = { payOneTimeExtra = true },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    },
+                                    label = { Text("Pay One-Time (${selectedTier.oneTimePriceLabel})") }
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Status Toggle when editing
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Listing Status", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED).forEach { st ->
+                            FilterChip(
+                                selected = status == st,
+                                onClick = { status = st },
+                                label = { Text(st.label) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+
+    if (showOneTimeCheckoutDialog) {
+        AlertDialog(
+            onDismissRequest = { showOneTimeCheckoutDialog = false },
+            title = { Text("Confirm One-Time Premium Listing") },
+            text = {
+                Text(
+                    "Upgrade \"${title.trim()}\" to ${selectedTier.label} for a one-time payment of ${selectedTier.oneTimePriceLabel}. No monthly subscription required."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOneTimeCheckoutDialog = false
+                        onPublishNew(
+                            title,
+                            description,
+                            category,
+                            parsedPrice,
+                            priceType,
+                            locationName,
+                            attributesMap.toMap(),
+                            parsedTags,
+                            selectedTier,
+                            true,
+                            capturedLat,
+                            capturedLon
+                        )
+                    },
+                    modifier = Modifier.testTag("confirm_one_time_publish_button")
+                ) {
+                    Text("Pay ${selectedTier.oneTimePriceLabel} & Publish")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOneTimeCheckoutDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}

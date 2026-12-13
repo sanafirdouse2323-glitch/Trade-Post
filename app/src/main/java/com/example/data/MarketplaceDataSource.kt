@@ -1,0 +1,190 @@
+package com.example.data
+
+import com.example.model.BusinessPage
+import com.example.model.ChatMessage
+import com.example.model.Conversation
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.PriceType
+import com.example.model.ProfileReview
+import com.example.model.PromotionTier
+import com.example.model.ReviewSentiment
+import com.example.model.SavedListing
+import com.example.model.SellerProfile
+import com.example.model.toSeoSlug
+import kotlinx.coroutines.flow.Flow
+
+interface MarketplaceDataSource {
+    fun observeActiveListings(): Flow<List<Listing>>
+    fun observeMyListings(sellerId: String): Flow<List<Listing>>
+    fun observeSavedListings(userId: String): Flow<List<SavedListing>>
+    fun observeActiveBusinesses(): Flow<List<BusinessPage>>
+    fun observeAllSellers(): Flow<List<SellerProfile>>
+    fun observeSellerProfile(userId: String): Flow<SellerProfile?>
+    fun observeBusinessPage(businessId: String): Flow<BusinessPage?>
+    fun observeProfileReviews(targetUserId: String): Flow<List<ProfileReview>>
+    fun observeConversations(userId: String): Flow<List<Conversation>>
+    fun observeConversation(conversationId: String): Flow<Conversation?>
+    fun observeMessages(conversationId: String): Flow<List<ChatMessage>>
+
+    suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?>
+    suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?>
+
+    suspend fun ensureSellerProfile(defaultDisplayName: String): Result<Unit>
+    suspend fun touchLastSeen(): Result<Unit>
+    suspend fun updateSellerProfile(
+        displayName: String,
+        bio: String,
+        neighborhood: String,
+        responseRate: String,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ): Result<Unit>
+
+    suspend fun setSellerVerification(
+        verified: Boolean,
+        verificationMethod: String
+    ): Result<Unit>
+
+    suspend fun saveBusinessPage(
+        businessName: String,
+        tagline: String,
+        description: String,
+        categoryFocus: ListingCategory,
+        neighborhood: String,
+        hoursText: String,
+        websiteOrHandle: String,
+        serviceTags: List<String>,
+        active: Boolean,
+        currentPlan: MonetizationPlan,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ): Result<Unit>
+
+    suspend fun createListing(
+        sellerProfile: SellerProfile,
+        businessPage: BusinessPage?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean = false,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ): Result<String>
+
+    suspend fun updateListing(
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ): Result<Unit>
+
+    suspend fun promoteListing(
+        listingId: String,
+        tier: PromotionTier,
+        sellerProfile: SellerProfile,
+        payOneTime: Boolean = false
+    ): Result<Unit>
+
+    suspend fun markListingSold(listingId: String): Result<Unit>
+    suspend fun deleteListing(listingId: String): Result<Unit>
+
+    suspend fun selectMonetizationPlan(
+        plan: MonetizationPlan,
+        currentCredits: Long,
+        hasBusinessPage: Boolean
+    ): Result<Unit>
+
+    suspend fun submitProfileReview(
+        targetUserId: String,
+        reviewerName: String,
+        rating: Int,
+        sentiment: ReviewSentiment,
+        comment: String,
+        listingTitle: String = ""
+    ): Result<Unit>
+
+    suspend fun toggleSaveListing(listing: Listing, currentlySaved: Boolean): Result<Unit>
+
+    suspend fun startOrSendInitialInquiry(
+        listing: Listing,
+        buyerName: String,
+        initialMessage: String,
+        offerAmount: Double?
+    ): Result<String>
+
+    suspend fun sendMessage(
+        conversation: Conversation,
+        senderName: String,
+        text: String,
+        offerPrice: Double?
+    ): Result<Unit>
+
+    suspend fun seedStarterCatalog(
+        sellerProfile: SellerProfile,
+        businessPage: BusinessPage?
+    ): Result<Int>
+}
+
+internal data class SanitizedListingFields(
+    val title: String,
+    val description: String,
+    val locationName: String,
+    val price: Double,
+    val attributes: Map<String, String>,
+    val tags: List<String>,
+    val seoSlug: String
+)
+
+internal fun sanitizeListingInput(
+    title: String,
+    description: String,
+    price: Double,
+    priceType: PriceType,
+    locationName: String,
+    attributes: Map<String, String>,
+    tags: List<String>
+): SanitizedListingFields {
+    val cleanTitle = title.trim().take(100)
+    require(cleanTitle.length >= 3) { "Title must be at least 3 characters" }
+    val cleanDesc = description.trim().take(1000)
+    require(cleanDesc.length >= 5) { "Description must be at least 5 characters" }
+    val cleanLoc = locationName.trim().take(80)
+    require(cleanLoc.length >= 2) { "Location must be at least 2 characters" }
+    val cleanPrice = if (priceType == PriceType.FREE) 0.0 else price.coerceIn(0.0, 10_000_000.0)
+    val cleanAttributes = attributes
+        .entries
+        .mapNotNull { (k, v) ->
+            val ck = k.trim()
+            val cv = v.trim()
+            if (ck.isNotEmpty() && ck.length <= 40 && cv.isNotEmpty() && cv.length <= 100) ck to cv else null
+        }
+        .take(10)
+        .toMap()
+    val cleanTags = tags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
+    return SanitizedListingFields(
+        title = cleanTitle,
+        description = cleanDesc,
+        locationName = cleanLoc,
+        price = cleanPrice,
+        attributes = cleanAttributes,
+        tags = cleanTags,
+        seoSlug = toSeoSlug(cleanTitle)
+    )
+}

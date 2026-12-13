@@ -1,0 +1,869 @@
+package com.example.ui.state
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.MarketplaceDataSource
+import com.example.model.AccountType
+import com.example.model.BusinessPage
+import com.example.model.ChatMessage
+import com.example.model.Conversation
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.MonetizationPlan
+import com.example.model.PriceType
+import com.example.model.ProfileReview
+import com.example.model.PromotionTier
+import com.example.model.ReviewSentiment
+import com.example.model.SavedListing
+import com.example.model.SellerProfile
+import com.example.model.haversineDistanceKm
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class SortOption(val label: String) {
+    FEATURED_FIRST("Featured & Newest"),
+    NEAREST_GPS("Nearest (GPS)"),
+    PRICE_LOW("Price: Low to High"),
+    PRICE_HIGH("Price: High to Low")
+}
+
+data class DiscoverFilterState(
+    val query: String = "",
+    val selectedCategory: ListingCategory? = null,
+    val attributeFilters: Map<String, String> = emptyMap(),
+    val maxPrice: Double? = null,
+    val onlyBusinessSellers: Boolean = false,
+    val onlySaved: Boolean = false,
+    val sortOption: SortOption = SortOption.FEATURED_FIRST,
+    val userLatitude: Double? = null,
+    val userLongitude: Double? = null,
+    val gpsLocationLabel: String? = null,
+    val maxDistanceKm: Double? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MarketplaceViewModel(
+    private val repository: MarketplaceDataSource,
+    val currentUserId: String,
+    private val currentUserDisplayName: String,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
+) : ViewModel() {
+
+    private companion object {
+        const val TAG = "MarketplaceVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+
+    private fun Throwable.unwrapFirestoreOrRethrow(): Throwable {
+        val firestoreError = generateSequence(this) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && this is CancellationException) throw this
+        return firestoreError ?: this
+    }
+
+    private fun <T> Flow<T>.asUiState(errorMessage: String): StateFlow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val rootError = error.unwrapFirestoreOrRethrow()
+                Log.w(TAG, errorMessage, rootError)
+                emit(UiState.Error(rootError.message ?: errorMessage))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    val activeListingsState: StateFlow<UiState<List<Listing>>> =
+        repository.observeActiveListings().asUiState("Failed to load marketplace listings")
+
+    val myListingsState: StateFlow<UiState<List<Listing>>> =
+        repository.observeMyListings(currentUserId).asUiState("Failed to load your listings")
+
+    val savedListingsState: StateFlow<UiState<List<SavedListing>>> =
+        repository.observeSavedListings(currentUserId).asUiState("Failed to load saved listings")
+
+    val activeBusinessesState: StateFlow<UiState<List<BusinessPage>>> =
+        repository.observeActiveBusinesses().asUiState("Failed to load local businesses")
+
+    val allSellersMap: StateFlow<Map<String, SellerProfile>> =
+        repository.observeAllSellers()
+            .map { sellers -> sellers.associateBy { it.userId.ifBlank { it.id } } }
+            .catch { error -> Log.w(TAG, "Error observing all sellers", error.unwrapFirestoreOrRethrow()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val mySellerProfile: StateFlow<SellerProfile?> =
+        repository.observeSellerProfile(currentUserId)
+            .catch { error -> Log.w(TAG, "Error observing seller profile", error.unwrapFirestoreOrRethrow()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val myBusinessPage: StateFlow<BusinessPage?> =
+        repository.observeBusinessPage(currentUserId)
+            .catch { error -> Log.w(TAG, "Error observing business page", error.unwrapFirestoreOrRethrow()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val myProfileReviewsState: StateFlow<UiState<List<ProfileReview>>> =
+        repository.observeProfileReviews(currentUserId).asUiState("Failed to load your profile reviews")
+
+    private val _viewedSellerId = MutableStateFlow<String?>(null)
+    val viewedProfileReviewsState: StateFlow<UiState<List<ProfileReview>>> =
+        _viewedSellerId.flatMapLatest { sellerId ->
+            if (sellerId.isNullOrBlank()) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeProfileReviews(sellerId)
+                    .map<List<ProfileReview>, UiState<List<ProfileReview>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing seller reviews", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load reviews"))
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val conversationsState: StateFlow<UiState<List<Conversation>>> =
+        repository.observeConversations(currentUserId)
+            .map { list -> list.sortedByDescending { it.updatedAt ?: Timestamp(0, 0) } }
+            .asUiState("Failed to load conversations")
+
+    private val _activeConversationId = MutableStateFlow<String?>(null)
+    val activeConversationState: StateFlow<UiState<Conversation?>> =
+        _activeConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) {
+                flowOf(UiState.Success(null))
+            } else {
+                repository.observeConversation(convId)
+                    .map<Conversation?, UiState<Conversation?>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing active conversation", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load conversation"))
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val activeMessagesState: StateFlow<UiState<List<ChatMessage>>> =
+        _activeConversationId.flatMapLatest { convId ->
+            if (convId.isNullOrBlank()) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeMessages(convId)
+                    .map<List<ChatMessage>, UiState<List<ChatMessage>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing messages", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load messages"))
+                    }
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    private val _isSendingMessage = MutableStateFlow(false)
+    val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
+
+    private val _filterState = MutableStateFlow(DiscoverFilterState())
+    val filterState: StateFlow<DiscoverFilterState> = _filterState.asStateFlow()
+
+    val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
+        if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    val filteredListingsState: StateFlow<UiState<List<Listing>>> =
+        combine(activeListingsState, _filterState, savedListingIds) { listingsUi, filter, savedIds ->
+            when (listingsUi) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> listingsUi
+                is UiState.Success -> {
+                    val q = filter.query.trim().lowercase()
+                    val uLat = filter.userLatitude
+                    val uLon = filter.userLongitude
+                    val maxDistKm = filter.maxDistanceKm
+
+                    fun distanceFor(item: Listing): Double? {
+                        if (uLat == null || uLon == null) return null
+                        val iLat = item.latitude ?: return null
+                        val iLon = item.longitude ?: return null
+                        return haversineDistanceKm(uLat, uLon, iLat, iLon)
+                    }
+
+                    val filtered = listingsUi.data.filter { item ->
+                        val matchesCategory = filter.selectedCategory == null ||
+                            item.categoryEnum == filter.selectedCategory
+                        val matchesQuery = q.isEmpty() ||
+                            item.title.lowercase().contains(q) ||
+                            item.description.lowercase().contains(q) ||
+                            item.locationName.lowercase().contains(q) ||
+                            item.sellerName.lowercase().contains(q) ||
+                            item.tags.any { it.lowercase().contains(q) } ||
+                            item.attributes.values.any { it.lowercase().contains(q) }
+                        val matchesAttrs = filter.attributeFilters.all { (key, expected) ->
+                            if (expected.isBlank()) true
+                            else item.attributes[key]?.equals(expected, ignoreCase = true) == true
+                        }
+                        val matchesMaxPrice = filter.maxPrice == null || item.price <= filter.maxPrice
+                        val matchesBiz = !filter.onlyBusinessSellers ||
+                            item.sellerAccountTypeEnum == AccountType.BUSINESS
+                        val matchesSaved = !filter.onlySaved || item.id in savedIds
+                        val matchesDist = if (maxDistKm != null && uLat != null && uLon != null) {
+                            val d = distanceFor(item)
+                            d != null && d <= maxDistKm
+                        } else true
+
+                        matchesCategory && matchesQuery && matchesAttrs && matchesMaxPrice &&
+                            matchesBiz && matchesSaved && matchesDist
+                    }
+
+                    val sorted = when (filter.sortOption) {
+                        SortOption.FEATURED_FIRST -> filtered.sortedWith(
+                            compareByDescending<Listing> {
+                                when (it.promotionTierEnum) {
+                                    PromotionTier.FEATURED_TOP -> 2
+                                    PromotionTier.SPOTLIGHT -> 1
+                                    PromotionTier.NONE -> 0
+                                }
+                            }.thenByDescending { it.createdAt?.seconds ?: 0L }
+                        )
+                        SortOption.NEAREST_GPS -> filtered.sortedWith(
+                            compareBy<Listing> { distanceFor(it) ?: Double.MAX_VALUE }
+                                .thenByDescending { it.promoted }
+                        )
+                        SortOption.PRICE_LOW -> filtered.sortedBy { it.price }
+                        SortOption.PRICE_HIGH -> filtered.sortedByDescending { it.price }
+                    }
+                    UiState.Success(sorted)
+                }
+            }
+        }
+            .flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+    private val _viewedSellerProfile = MutableStateFlow<SellerProfile?>(null)
+    val viewedSellerProfile: StateFlow<SellerProfile?> = _viewedSellerProfile.asStateFlow()
+
+    private val _viewedBusinessPage = MutableStateFlow<BusinessPage?>(null)
+    val viewedBusinessPage: StateFlow<BusinessPage?> = _viewedBusinessPage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _statusBanner = MutableStateFlow<String?>(null)
+    val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureSellerProfile(currentUserDisplayName)
+            repository.touchLastSeen()
+        }
+    }
+
+    fun clearStatusBanner() {
+        _statusBanner.value = null
+    }
+
+    fun showStatusMessage(message: String) {
+        _statusBanner.value = message
+    }
+
+    fun updateSearchQuery(query: String) {
+        _filterState.update { it.copy(query = query) }
+    }
+
+    fun selectCategory(category: ListingCategory?) {
+        _filterState.update {
+            it.copy(
+                selectedCategory = category,
+                attributeFilters = emptyMap()
+            )
+        }
+    }
+
+    fun toggleAttributeFilter(key: String, value: String) {
+        _filterState.update { state ->
+            val next = state.attributeFilters.toMutableMap()
+            if (next[key] == value) {
+                next.remove(key)
+            } else {
+                next[key] = value
+            }
+            state.copy(attributeFilters = next)
+        }
+    }
+
+    fun updateFilterOptions(
+        maxPrice: Double?,
+        onlyBusinessSellers: Boolean,
+        onlySaved: Boolean,
+        sortOption: SortOption,
+        maxDistanceKm: Double? = _filterState.value.maxDistanceKm
+    ) {
+        _filterState.update {
+            it.copy(
+                maxPrice = maxPrice,
+                onlyBusinessSellers = onlyBusinessSellers,
+                onlySaved = onlySaved,
+                sortOption = sortOption,
+                maxDistanceKm = maxDistanceKm
+            )
+        }
+    }
+
+    fun setGpsLocation(latitude: Double, longitude: Double, label: String) {
+        _filterState.update {
+            it.copy(
+                userLatitude = latitude,
+                userLongitude = longitude,
+                gpsLocationLabel = label,
+                sortOption = SortOption.NEAREST_GPS
+            )
+        }
+        _statusBanner.value = "GPS active: $label"
+    }
+
+    fun clearGpsLocation() {
+        _filterState.update {
+            it.copy(
+                userLatitude = null,
+                userLongitude = null,
+                gpsLocationLabel = null,
+                maxDistanceKm = null,
+                sortOption = if (it.sortOption == SortOption.NEAREST_GPS) SortOption.FEATURED_FIRST else it.sortOption
+            )
+        }
+    }
+
+    fun clearAllFilters() {
+        _filterState.value = DiscoverFilterState()
+    }
+
+    fun setActiveConversation(conversationId: String?) {
+        _activeConversationId.value = conversationId
+    }
+
+    fun clearActiveConversation(conversationId: String) {
+        if (_activeConversationId.value == conversationId) {
+            _activeConversationId.value = null
+        }
+    }
+
+    fun loadSellerAndBusiness(sellerId: String, businessId: String?) {
+        _viewedSellerId.value = sellerId
+        val knownActiveBiz = (activeBusinessesState.value as? UiState.Success)
+            ?.data
+            ?.firstOrNull { it.ownerId == sellerId || (businessId != null && it.id == businessId) }
+        _viewedSellerProfile.value = allSellersMap.value[sellerId]
+        _viewedBusinessPage.value = knownActiveBiz
+        viewModelScope.launch {
+            val fetchedSeller = repository.getSellerProfileOnce(sellerId).getOrNull()
+                ?: allSellersMap.value[sellerId]
+            val fetchedBiz = knownActiveBiz
+                ?: if (businessId != null) repository.getBusinessPageOnce(businessId).getOrNull() else null
+            if (_viewedSellerId.value == sellerId) {
+                _viewedSellerProfile.value = fetchedSeller
+                _viewedBusinessPage.value = fetchedBiz
+            }
+        }
+    }
+
+    fun toggleSaveListing(listing: Listing) {
+        val isSaved = listing.id in savedListingIds.value
+        viewModelScope.launch {
+            val res = repository.toggleSaveListing(listing, isSaved)
+            res.onFailure { _statusBanner.value = it.localizedMessage ?: "Unable to update saved status" }
+        }
+    }
+
+    fun createListing(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean = false,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onSuccess: (String) -> Unit
+    ) {
+        if (_isBusy.value) return
+        val profile = mySellerProfile.value ?: SellerProfile(
+            userId = currentUserId,
+            displayName = currentUserDisplayName.ifBlank { "Local Neighbor" }
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val result = repository.createListing(
+                    sellerProfile = profile,
+                    businessPage = myBusinessPage.value,
+                    title = title,
+                    description = description,
+                    category = category,
+                    price = price,
+                    priceType = priceType,
+                    locationName = locationName,
+                    attributes = attributes,
+                    tags = tags,
+                    promotionTier = promotionTier,
+                    payOneTime = payOneTime,
+                    latitude = latitude,
+                    longitude = longitude
+                )
+                result.onSuccess { newId ->
+                    _statusBanner.value = when {
+                        promotionTier != PromotionTier.NONE && payOneTime ->
+                            "Published as ${promotionTier.badgeText} (${promotionTier.oneTimePriceLabel})!"
+                        promotionTier != PromotionTier.NONE ->
+                            "Published as ${promotionTier.badgeText} using plan credits!"
+                        else -> "Listing published to marketplace!"
+                    }
+                    onSuccess(newId)
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to publish listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to publish listing"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun updateListing(
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onSuccess: () -> Unit
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.updateListing(
+                    listingId = listingId,
+                    title = title,
+                    description = description,
+                    category = category,
+                    price = price,
+                    priceType = priceType,
+                    locationName = locationName,
+                    attributes = attributes,
+                    tags = tags,
+                    status = status,
+                    latitude = latitude,
+                    longitude = longitude
+                )
+                res.onSuccess {
+                    _statusBanner.value = "Listing updated"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to update listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to update listing"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun promoteListing(
+        listingId: String,
+        tier: PromotionTier,
+        payOneTime: Boolean = false
+    ) {
+        if (_isBusy.value) return
+        val profile = mySellerProfile.value ?: SellerProfile(
+            userId = currentUserId,
+            displayName = currentUserDisplayName.ifBlank { "Local Neighbor" },
+            promoCredits = 0L
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.promoteListing(listingId, tier, profile, payOneTime = payOneTime)
+                res.onSuccess {
+                    _statusBanner.value = if (payOneTime) {
+                        "Upgraded to ${tier.badgeText} (${tier.oneTimePriceLabel})!"
+                    } else {
+                        "Listing boosted with ${tier.badgeText} plan credit!"
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not promote listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not promote listing"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun markListingSold(listingId: String) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.markListingSold(listingId)
+                res.onSuccess {
+                    _statusBanner.value = "Listing marked as Sold"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to mark sold"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to mark sold"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun deleteListing(listingId: String, onSuccess: () -> Unit = {}) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.deleteListing(listingId)
+                res.onSuccess {
+                    _statusBanner.value = "Listing removed"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to delete listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to delete listing"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun updateSellerProfile(
+        displayName: String,
+        bio: String,
+        neighborhood: String,
+        responseRate: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.updateSellerProfile(
+                    displayName = displayName,
+                    bio = bio,
+                    neighborhood = neighborhood,
+                    responseRate = responseRate,
+                    latitude = latitude,
+                    longitude = longitude
+                )
+                res.onSuccess {
+                    _statusBanner.value = "Seller profile updated"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to update profile"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to update profile"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun setSellerVerification(
+        verified: Boolean,
+        verificationMethod: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.setSellerVerification(verified, verificationMethod)
+                res.onSuccess {
+                    _statusBanner.value = if (verified) {
+                        "Profile marked Verified ($verificationMethod)"
+                    } else {
+                        "Profile status set to Unverified"
+                    }
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to update verification"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to update verification"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun saveBusinessPage(
+        businessName: String,
+        tagline: String,
+        description: String,
+        categoryFocus: ListingCategory,
+        neighborhood: String,
+        hoursText: String,
+        websiteOrHandle: String,
+        serviceTags: List<String>,
+        active: Boolean,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        val plan = mySellerProfile.value?.planEnum ?: MonetizationPlan.PRO_BUSINESS
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.saveBusinessPage(
+                    businessName = businessName,
+                    tagline = tagline,
+                    description = description,
+                    categoryFocus = categoryFocus,
+                    neighborhood = neighborhood,
+                    hoursText = hoursText,
+                    websiteOrHandle = websiteOrHandle,
+                    serviceTags = serviceTags,
+                    active = active,
+                    currentPlan = plan,
+                    latitude = latitude,
+                    longitude = longitude
+                )
+                res.onSuccess {
+                    _statusBanner.value = "Business Page published!"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to save Business Page"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to save Business Page"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun selectMonetizationPlan(plan: MonetizationPlan) {
+        if (_isBusy.value) return
+        val currentCredits = mySellerProfile.value?.promoCredits ?: 0L
+        val hasBiz = myBusinessPage.value != null
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.selectMonetizationPlan(plan, currentCredits, hasBiz)
+                res.onSuccess {
+                    _statusBanner.value = if (plan.bonusCredits > 0) {
+                        "Signed ${plan.label} (+${plan.bonusCredits} Premium Boost Credits)"
+                    } else {
+                        "Plan updated to ${plan.label}"
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not update plan"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not update plan"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun submitProfileReview(
+        targetUserId: String,
+        rating: Int,
+        sentiment: ReviewSentiment,
+        comment: String,
+        listingTitle: String = "",
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        val reviewerName = mySellerProfile.value?.displayName?.ifBlank { currentUserDisplayName }
+            ?: currentUserDisplayName.ifBlank { "Local Neighbor" }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.submitProfileReview(
+                    targetUserId = targetUserId,
+                    reviewerName = reviewerName,
+                    rating = rating,
+                    sentiment = sentiment,
+                    comment = comment,
+                    listingTitle = listingTitle
+                )
+                res.onSuccess {
+                    // Refresh viewed seller/business snapshot immediately
+                    loadSellerAndBusiness(targetUserId, _viewedBusinessPage.value?.id)
+                    _statusBanner.value = "${sentiment.label} review submitted!"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not submit review"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not submit review"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun seedStarterCatalog() {
+        if (_isBusy.value) return
+        val profile = mySellerProfile.value ?: SellerProfile(
+            userId = currentUserId,
+            displayName = currentUserDisplayName.ifBlank { "Local Neighbor" }
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.seedStarterCatalog(profile, myBusinessPage.value)
+                res.onSuccess { count ->
+                    _statusBanner.value = "Added $count starter listings across all categories!"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to add starter listings"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to add starter listings"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun startInquiry(
+        listing: Listing,
+        initialMessage: String,
+        offerAmount: Double?,
+        onConversationReady: (String) -> Unit
+    ) {
+        if (_isBusy.value) return
+        val buyerName = mySellerProfile.value?.displayName?.ifBlank { currentUserDisplayName }
+            ?: currentUserDisplayName.ifBlank { "Local Buyer" }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.startOrSendInitialInquiry(
+                    listing = listing,
+                    buyerName = buyerName,
+                    initialMessage = initialMessage,
+                    offerAmount = offerAmount
+                )
+                res.onSuccess { convId ->
+                    onConversationReady(convId)
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not start conversation"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not start conversation"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        offerPrice: Double?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isSendingMessage.value) return
+        val senderName = mySellerProfile.value?.displayName?.ifBlank { currentUserDisplayName }
+            ?: currentUserDisplayName.ifBlank { "Member" }
+        viewModelScope.launch {
+            _isSendingMessage.value = true
+            try {
+                val res = repository.sendMessage(conversation, senderName, text, offerPrice)
+                res.onSuccess {
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to send message"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to send message"
+            } finally {
+                _isSendingMessage.value = false
+            }
+        }
+    }
+}
+

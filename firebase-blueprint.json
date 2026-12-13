@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "SellerProfile": {
+      "title": "SellerProfile",
+      "description": "Public seller or business owner profile with credibility, ratings, last seen, and optional GPS neighborhood.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "bio": { "type": "string" },
+        "neighborhood": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["PERSONAL", "BUSINESS"] },
+        "monetizationPlan": { "type": "string", "enum": ["FREE", "PRO_BUSINESS", "LOCAL_PARTNER"] },
+        "promoCredits": { "type": "integer" },
+        "responseRate": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "verificationMethod": { "type": "string" },
+        "ratingAverage": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "positiveCount": { "type": "integer" },
+        "negativeCount": { "type": "integer" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "neighborhood", "accountType", "monetizationPlan", "promoCredits", "createdAt", "updatedAt"]
+    },
+    "ProfileReview": {
+      "title": "ProfileReview",
+      "description": "Individual positive or negative rating & review on a seller or business profile.",
+      "type": "object",
+      "properties": {
+        "targetUserId": { "type": "string" },
+        "reviewerId": { "type": "string" },
+        "reviewerName": { "type": "string" },
+        "rating": { "type": "integer" },
+        "sentiment": { "type": "string", "enum": ["POSITIVE", "NEGATIVE"] },
+        "comment": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUserId", "reviewerId", "reviewerName", "rating", "sentiment", "comment", "createdAt"]
+    },
+    "BusinessPage": {
+      "title": "BusinessPage",
+      "description": "Dedicated storefront page for professional sellers and local businesses.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "description": { "type": "string" },
+        "categoryFocus": { "type": "string", "enum": ["PRODUCTS", "SERVICES", "VEHICLES", "HOUSING", "COMMUNITY"] },
+        "neighborhood": { "type": "string" },
+        "hoursText": { "type": "string" },
+        "websiteOrHandle": { "type": "string" },
+        "seoSlug": { "type": "string" },
+        "serviceTags": { "type": "array" },
+        "active": { "type": "boolean" },
+        "planTier": { "type": "string", "enum": ["FREE", "PRO_BUSINESS", "LOCAL_PARTNER"] },
+        "verified": { "type": "boolean" },
+        "ratingAverage": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "positiveCount": { "type": "integer" },
+        "negativeCount": { "type": "integer" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "categoryFocus", "neighborhood", "seoSlug", "serviceTags", "active", "planTier", "createdAt", "updatedAt"]
+    },
+    "Listing": {
+      "title": "Listing",
+      "description": "Marketplace classified ad across mixed categories with custom attribute fields, optional GPS coordinates, and plan-credit or one-time premium promotion.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "sellerAccountType": { "type": "string", "enum": ["PERSONAL", "BUSINESS"] },
+        "businessId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["PRODUCTS", "SERVICES", "VEHICLES", "HOUSING", "COMMUNITY"] },
+        "price": { "type": "number" },
+        "priceType": { "type": "string", "enum": ["FIXED", "NEGOTIABLE", "HOURLY", "FREE"] },
+        "locationName": { "type": "string" },
+        "attributes": { "type": "object" },
+        "tags": { "type": "array" },
+        "seoSlug": { "type": "string" },
+        "promotionTier": { "type": "string", "enum": ["NONE", "SPOTLIGHT", "FEATURED_TOP"] },
+        "promoted": { "type": "boolean" },
+        "premiumPaymentMode": { "type": "string", "enum": ["NONE", "PLAN_CREDIT", "ONE_TIME_PAID"] },
+        "oneTimePaidAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "SOLD"] },
+        "inquiriesCount": { "type": "integer" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "sellerVerified": { "type": "boolean" },
+        "sellerRating": { "type": "number" },
+        "sellerReviewCount": { "type": "integer" },
+        "sellerLastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "sellerName", "sellerAccountType", "title", "description", "category", "price", "priceType", "locationName", "attributes", "tags", "seoSlug", "promotionTier", "promoted", "status", "inquiriesCount", "createdAt", "updatedAt"]
+    },
+    "SavedListing": {
+      "title": "SavedListing",
+      "description": "User-bookmarked marketplace listing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "listingId": { "type": "string" },
+        "title": { "type": "string" },
+        "price": { "type": "number" },
+        "priceType": { "type": "string", "enum": ["FIXED", "NEGOTIABLE", "HOURLY", "FREE"] },
+        "category": { "type": "string", "enum": ["PRODUCTS", "SERVICES", "VEHICLES", "HOUSING", "COMMUNITY"] },
+        "sellerName": { "type": "string" },
+        "locationName": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "listingId", "title", "price", "priceType", "category", "sellerName", "locationName", "savedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct buyer-seller conversation tied to a marketplace listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "listingPriceLabel": { "type": "string" },
+        "listingCategory": { "type": "string", "enum": ["PRODUCTS", "SERVICES", "VEHICLES", "HOUSING", "COMMUNITY"] },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "lastMessageText": { "type": "string" },
+        "lastSenderId": { "type": "string" },
+        "offerAmount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "listingTitle", "listingPriceLabel", "listingCategory", "sellerId", "sellerName", "buyerId", "buyerName", "participantUids", "lastMessageText", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Individual message inside a buyer-seller conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "offerPrice": { "type": "number" },
+        "participantUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "text", "participantUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/sellers/{userId}": {
+      "schema": { "$ref": "#/entities/SellerProfile" },
+      "description": "Public seller and business-owner profiles keyed by UID."
+    },
+    "/sellers/{userId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/ProfileReview" },
+      "description": "Ratings and positive/negative reviews on individual or business profiles."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/BusinessPage" },
+      "description": "Dedicated company storefront pages for professional sellers."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/Listing" },
+      "description": "Classified listings across all categories with custom attributes, GPS coordinates, and promotions."
+    },
+    "/users/{userId}/saved/{listingId}": {
+      "schema": { "$ref": "#/entities/SavedListing" },
+      "description": "Per-user saved/bookmarked marketplace listings."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Buyer-seller messaging threads tied to specific listings."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages inside a buyer-seller conversation."
+    }
+  }
+}

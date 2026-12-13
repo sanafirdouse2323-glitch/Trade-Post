@@ -1,0 +1,884 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.signOut
+import com.example.data.MarketplaceDataSource
+import com.example.data.MarketplaceRepository
+import com.example.data.local.LocalMarketplaceRepository
+import com.example.data.local.TradePostDatabase
+import com.example.model.MonetizationPlan
+import com.example.model.formatDistanceMiles
+import com.example.model.haversineDistanceKm
+import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.AiStudioTab
+import com.example.ui.screens.BusinessDirectoryScreen
+import com.example.ui.screens.BusinessStorefrontScreen
+import com.example.ui.screens.ChatThreadScreen
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.ListingDetailScreen
+import com.example.ui.screens.MessagesInboxScreen
+import com.example.ui.screens.PostListingScreen
+import com.example.ui.screens.SellerStudioScreen
+import com.example.ui.state.AiViewModel
+import com.example.ui.state.MarketplaceViewModel
+import com.example.ui.state.UiState
+import com.google.firebase.firestore.FirebaseFirestore
+
+private object Routes {
+    const val DISCOVER = "discover"
+    const val BUSINESSES = "businesses"
+    const val MESSAGES = "messages"
+    const val STUDIO = "studio"
+    const val LISTING_DETAIL = "listing/{listingId}"
+    const val POST_LISTING = "post?editId={editId}"
+    const val STOREFRONT = "storefront/{sellerId}?bizId={bizId}"
+    const val CHAT = "chat/{conversationId}"
+    const val AI_STUDIO = "ai_studio?tab={tab}&query={query}"
+
+    fun listingDetail(id: String) = "listing/${Uri.encode(id)}"
+    fun postListing(editId: String? = null) = if (editId != null) "post?editId=${Uri.encode(editId)}" else "post"
+    fun storefront(sellerId: String, bizId: String? = null) =
+        if (bizId != null) "storefront/${Uri.encode(sellerId)}?bizId=${Uri.encode(bizId)}"
+        else "storefront/${Uri.encode(sellerId)}"
+    fun chat(conversationId: String) = "chat/${Uri.encode(conversationId)}"
+    fun aiStudio(tab: AiStudioTab = AiStudioTab.CHAT, query: String = "") =
+        "ai_studio?tab=${Uri.encode(tab.name)}&query=${Uri.encode(query)}"
+}
+
+private data class TopDestination(
+    val route: String,
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+)
+
+@Composable
+fun TradePostApp(
+    currentUserId: String,
+    currentUserDisplayName: String,
+    isCloudSignedIn: Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: MarketplaceViewModel = viewModel(
+        key = "${currentUserId}_$isCloudSignedIn",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val repo: MarketplaceDataSource = if (isCloudSignedIn) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    MarketplaceRepository(FirebaseFirestore.getInstance(databaseId))
+                } else {
+                    LocalMarketplaceRepository(TradePostDatabase.getInstance(app).dao())
+                }
+                MarketplaceViewModel(
+                    repository = repo,
+                    currentUserId = currentUserId,
+                    currentUserDisplayName = currentUserDisplayName
+                )
+            }
+        }
+    )
+
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
+    val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
+    val myListingsState by viewModel.myListingsState.collectAsStateWithLifecycle()
+    val savedListingsState by viewModel.savedListingsState.collectAsStateWithLifecycle()
+    val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
+    val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
+    val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val myBusinessPage by viewModel.myBusinessPage.collectAsStateWithLifecycle()
+    val myProfileReviewsState by viewModel.myProfileReviewsState.collectAsStateWithLifecycle()
+    val viewedProfileReviewsState by viewModel.viewedProfileReviewsState.collectAsStateWithLifecycle()
+    val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
+    val activeConversationState by viewModel.activeConversationState.collectAsStateWithLifecycle()
+    val activeMessagesState by viewModel.activeMessagesState.collectAsStateWithLifecycle()
+    val isSendingMessage by viewModel.isSendingMessage.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val savedIds by viewModel.savedListingIds.collectAsStateWithLifecycle()
+    val viewedSellerProfile by viewModel.viewedSellerProfile.collectAsStateWithLifecycle()
+    val viewedBusinessPage by viewModel.viewedBusinessPage.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+
+    val aiViewModel: AiViewModel = viewModel()
+    val aiChatMessages by aiViewModel.chatMessages.collectAsStateWithLifecycle()
+    val aiChatState by aiViewModel.chatState.collectAsStateWithLifecycle()
+    val aiSmartMatchState by aiViewModel.smartMatchState.collectAsStateWithLifecycle()
+    val aiGroundedState by aiViewModel.groundedState.collectAsStateWithLifecycle()
+    val aiListingAnalysisState by aiViewModel.listingAnalysisState.collectAsStateWithLifecycle()
+    val aiDocAnalysisState by aiViewModel.docAnalysisState.collectAsStateWithLifecycle()
+    val aiTranslateState by aiViewModel.translateState.collectAsStateWithLifecycle()
+    val aiImageGenState by aiViewModel.imageGenState.collectAsStateWithLifecycle()
+    val aiSellerTrustState by aiViewModel.sellerTrustState.collectAsStateWithLifecycle()
+
+    var openBusinessEditorTrigger by remember { mutableStateOf(false) }
+    var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
+    var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusBanner) {
+        val msg = statusBanner
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusBanner()
+        }
+    }
+
+    fun triggerGoogleSignIn() {
+        cloudAuthError = null
+        isSigningInToCloud = true
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = {
+                isSigningInToCloud = false
+            },
+            onAuthError = { msg ->
+                isSigningInToCloud = false
+                cloudAuthError = msg
+            },
+            scope = scope,
+            onAuthCancelled = {
+                isSigningInToCloud = false
+            }
+        )
+    }
+
+    fun computeDistanceLabel(lat: Double?, lon: Double?): String? {
+        val uLat = filterState.userLatitude ?: return null
+        val uLon = filterState.userLongitude ?: return null
+        if (lat == null || lon == null) return null
+        return formatDistanceMiles(haversineDistanceKm(uLat, uLon, lat, lon))
+    }
+
+    fun navigateSingleTop(route: String) {
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+    }
+
+    val destinations = remember {
+        listOf(
+            TopDestination(Routes.DISCOVER, "Discover", Icons.Filled.Search, Icons.Outlined.Search),
+            TopDestination(Routes.BUSINESSES, "Businesses", Icons.Filled.Storefront, Icons.Outlined.Storefront),
+            TopDestination(Routes.MESSAGES, "Messages", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
+            TopDestination(Routes.STUDIO, "Studio", Icons.Filled.Person, Icons.Outlined.Person)
+        )
+    }
+    val topRoutes = remember { destinations.map { it.route }.toSet() }
+    val showTopChrome = currentRoute in topRoutes
+    val conversationsCount = (conversationsState as? UiState.Success)?.data?.size ?: 0
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets.navigationBars,
+            floatingActionButton = {
+                if (currentRoute == Routes.DISCOVER) {
+                    FloatingActionButton(
+                        onClick = { navigateSingleTop(Routes.postListing()) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("fab_post_listing")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Post classified listing")
+                    }
+                }
+            },
+            bottomBar = {
+                if (showTopChrome && !useNavRail) {
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        navController.navigate(dest.route) {
+                                            popUpTo(Routes.DISCOVER) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                },
+                                icon = {
+                                    DestinationIcon(
+                                        dest = dest,
+                                        selected = selected,
+                                        badgeCount = if (dest.route == Routes.MESSAGES) conversationsCount else 0
+                                    )
+                                },
+                                label = { Text(dest.label) },
+                                modifier = Modifier.testTag("nav_${dest.route}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showTopChrome && useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        destinations.forEach { dest ->
+                            val selected = currentRoute == dest.route
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        navController.navigate(dest.route) {
+                                            popUpTo(Routes.DISCOVER) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
+                                },
+                                icon = {
+                                    DestinationIcon(
+                                        dest = dest,
+                                        selected = selected,
+                                        badgeCount = if (dest.route == Routes.MESSAGES) conversationsCount else 0
+                                    )
+                                },
+                                label = { Text(dest.label) }
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.DISCOVER,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    composable(Routes.DISCOVER) {
+                        DiscoverScreen(
+                            listingsState = filteredListingsState,
+                            filterState = filterState,
+                            savedIds = savedIds,
+                            currentUserId = currentUserId,
+                            isBusy = isBusy,
+                            onSearchChange = viewModel::updateSearchQuery,
+                            onSelectCategory = viewModel::selectCategory,
+                            onToggleAttribute = viewModel::toggleAttributeFilter,
+                            onApplyFilterOptions = viewModel::updateFilterOptions,
+                            onClearFilters = viewModel::clearAllFilters,
+                            onListingClick = { listing ->
+                                navigateSingleTop(Routes.listingDetail(listing.id))
+                            },
+                            onToggleSave = viewModel::toggleSaveListing,
+                            onPostListingClick = { navigateSingleTop(Routes.postListing()) },
+                            onSeedStarterClick = viewModel::seedStarterCatalog,
+                            sellersById = allSellersMap,
+                            onGpsResolved = viewModel::setGpsLocation,
+                            onClearGps = viewModel::clearGpsLocation,
+                            onGpsError = viewModel::showStatusMessage,
+                            onOpenAiStudio = { tab, q ->
+                                navigateSingleTop(Routes.aiStudio(tab, q))
+                            }
+                        )
+                    }
+
+                    composable(Routes.BUSINESSES) {
+                        val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        BusinessDirectoryScreen(
+                            businessesState = activeBusinessesState,
+                            allActiveListings = allActive,
+                            hasOwnBusinessPage = myBusinessPage != null,
+                            onBusinessClick = { biz ->
+                                navigateSingleTop(Routes.storefront(biz.ownerId, biz.id))
+                            },
+                            onSetupBusinessClick = {
+                                openBusinessEditorTrigger = true
+                                navController.navigate(Routes.STUDIO) {
+                                    popUpTo(Routes.DISCOVER) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            sellersById = allSellersMap,
+                            userLatitude = filterState.userLatitude,
+                            userLongitude = filterState.userLongitude
+                        )
+                    }
+
+                    composable(Routes.MESSAGES) {
+                        val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        MessagesInboxScreen(
+                            conversationsState = conversationsState,
+                            currentUserId = currentUserId,
+                            onConversationClick = { conv ->
+                                navigateSingleTop(Routes.chat(conv.id))
+                            },
+                            sellersById = allSellersMap,
+                            availableListings = allActive,
+                            isCloudSignedIn = isCloudSignedIn,
+                            isSigningInToCloud = isSigningInToCloud,
+                            cloudAuthError = cloudAuthError,
+                            onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                            onStartListingChat = { listing, msg, offer ->
+                                viewModel.startInquiry(listing, msg, offer) { convId ->
+                                    navigateSingleTop(Routes.chat(convId))
+                                }
+                            },
+                            onBrowseDiscoverClick = {
+                                navController.navigate(Routes.DISCOVER) {
+                                    popUpTo(Routes.DISCOVER) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+
+                    composable(Routes.STUDIO) {
+                        SellerStudioScreen(
+                            sellerProfile = mySellerProfile,
+                            businessPage = myBusinessPage,
+                            myListingsState = myListingsState,
+                            savedListingsState = savedListingsState,
+                            currentUserId = currentUserId,
+                            isCloudSignedIn = isCloudSignedIn,
+                            isSigningInToCloud = isSigningInToCloud,
+                            cloudAuthError = cloudAuthError,
+                            isBusy = isBusy,
+                            openBusinessEditorInitially = openBusinessEditorTrigger,
+                            onClearBusinessEditorTrigger = { openBusinessEditorTrigger = false },
+                            onPostListingClick = { navigateSingleTop(Routes.postListing()) },
+                            onListingClick = { listing ->
+                                navigateSingleTop(Routes.listingDetail(listing.id))
+                            },
+                            onSavedListingClick = { listingId ->
+                                navigateSingleTop(Routes.listingDetail(listingId))
+                            },
+                            onUpdateSellerProfile = { name, bio, hood, speed, lat, lon ->
+                                viewModel.updateSellerProfile(name, bio, hood, speed, lat, lon)
+                            },
+                            onSaveBusinessPage = { bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon ->
+                                viewModel.saveBusinessPage(bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon)
+                            },
+                            onSelectPlan = viewModel::selectMonetizationPlan,
+                            onSeedStarterCatalog = viewModel::seedStarterCatalog,
+                            onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                            onSignOutClick = {
+                                signOut(credentialManager, scope)
+                            },
+                            profileReviewsState = myProfileReviewsState,
+                            onSetVerification = { verified, method ->
+                                viewModel.setSellerVerification(verified, method)
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.LISTING_DETAIL,
+                        arguments = listOf(navArgument("listingId") { type = NavType.StringType })
+                    ) { entry ->
+                        val listingId = entry.arguments?.getString("listingId").orEmpty()
+                        val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
+                        val listing = activeList.firstOrNull { it.id == listingId }
+                            ?: myList.firstOrNull { it.id == listingId }
+
+                        if (listing == null) {
+                            val isLoading = activeListingsState is UiState.Loading || myListingsState is UiState.Loading
+                            FallbackTopBarScreen(
+                                title = "Listing",
+                                message = if (isLoading) "Loading listing..." else "This listing is sold, paused, or no longer available.",
+                                isLoading = isLoading,
+                                onBack = { navController.popBackStack() }
+                            )
+                        } else {
+                            val sellerProf = allSellersMap[listing.sellerId]
+                            val existingConvId = (conversationsState as? UiState.Success)?.data
+                                ?.firstOrNull { it.listingId == listing.id && it.buyerId == currentUserId }
+                                ?.id
+                            ListingDetailScreen(
+                                listing = listing,
+                                isSaved = listing.id in savedIds,
+                                isOwnListing = listing.sellerId == currentUserId,
+                                availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
+                                isBusy = isBusy,
+                                onBack = { navController.popBackStack() },
+                                onToggleSave = { viewModel.toggleSaveListing(listing) },
+                                onViewSeller = { sellerId, bizId ->
+                                    navigateSingleTop(Routes.storefront(sellerId, bizId))
+                                },
+                                onSendInquiry = { message, offer ->
+                                    viewModel.startInquiry(listing, message, offer) { convId ->
+                                        navigateSingleTop(Routes.chat(convId))
+                                    }
+                                },
+                                onEditListing = {
+                                    navigateSingleTop(Routes.postListing(listing.id))
+                                },
+                                onPromoteListing = { tier, payOneTime ->
+                                    viewModel.promoteListing(listing.id, tier, payOneTime)
+                                },
+                                onMarkSold = {
+                                    viewModel.markListingSold(listing.id)
+                                },
+                                onDeleteListing = {
+                                    viewModel.deleteListing(listing.id) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                sellerProfile = sellerProf,
+                                activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
+                                distanceLabel = computeDistanceLabel(listing.latitude, listing.longitude),
+                                existingConversationId = existingConvId,
+                                onOpenExistingChat = { convId ->
+                                    if (navController.previousBackStackEntry?.destination?.route == Routes.CHAT) {
+                                        navController.popBackStack()
+                                    } else {
+                                        navigateSingleTop(Routes.chat(convId))
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = Routes.POST_LISTING,
+                        arguments = listOf(
+                            navArgument("editId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { entry ->
+                        val editId = entry.arguments?.getString("editId")
+                        LaunchedEffect(editId) {
+                            aiViewModel.clearListingAnalysis()
+                        }
+                        DisposableEffect(Unit) {
+                            onDispose {
+                                aiViewModel.clearListingAnalysis()
+                            }
+                        }
+                        val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
+                        val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
+
+                        PostListingScreen(
+                            existingListing = existing,
+                            defaultNeighborhood = mySellerProfile?.neighborhood ?: "Downtown District",
+                            availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
+                            isBusy = isBusy,
+                            onBack = { navController.popBackStack() },
+                            onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon ->
+                                viewModel.createListing(
+                                    title = title,
+                                    description = desc,
+                                    category = cat,
+                                    price = price,
+                                    priceType = pt,
+                                    locationName = loc,
+                                    attributes = attrs,
+                                    tags = tags,
+                                    promotionTier = tier,
+                                    payOneTime = payOneTime,
+                                    latitude = lat,
+                                    longitude = lon
+                                ) {
+                                    navController.popBackStack()
+                                }
+                            },
+                            onUpdateExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon ->
+                                viewModel.updateListing(
+                                    listingId = id,
+                                    title = title,
+                                    description = desc,
+                                    category = cat,
+                                    price = price,
+                                    priceType = pt,
+                                    locationName = loc,
+                                    attributes = attrs,
+                                    tags = tags,
+                                    status = st,
+                                    latitude = lat,
+                                    longitude = lon
+                                ) {
+                                    navController.popBackStack()
+                                }
+                            },
+                            activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
+                            aiAnalysisState = aiListingAnalysisState,
+                            onAiAnalyzeListing = { t, d, c, p, bmp, doc ->
+                                aiViewModel.analyzeForListingForm(
+                                    title = t,
+                                    description = d,
+                                    category = c,
+                                    priceText = p,
+                                    photoBitmap = bmp,
+                                    docBytes = doc?.bytes,
+                                    docMimeType = doc?.mimeType
+                                )
+                            },
+                            onClearAiAnalysis = aiViewModel::clearListingAnalysis
+                        )
+                    }
+
+                    composable(
+                        route = Routes.STOREFRONT,
+                        arguments = listOf(
+                            navArgument("sellerId") { type = NavType.StringType },
+                            navArgument("bizId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { entry ->
+                        val sellerId = entry.arguments?.getString("sellerId").orEmpty()
+                        val bizId = entry.arguments?.getString("bizId")
+
+                        LaunchedEffect(sellerId, bizId) {
+                            viewModel.loadSellerAndBusiness(sellerId, bizId)
+                            aiViewModel.clearSellerTrustSummary()
+                        }
+
+                        val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        val sellerListings = allActive.filter { it.sellerId == sellerId }
+                        val allBusinesses = (activeBusinessesState as? UiState.Success)?.data.orEmpty()
+                        val matchedBiz = viewedBusinessPage?.takeIf { it.ownerId == sellerId }
+                            ?: allBusinesses.firstOrNull { it.ownerId == sellerId }
+                        val matchedSeller = allSellersMap[sellerId]
+                            ?: viewedSellerProfile?.takeIf { it.userId == sellerId }
+                        val targetLat = matchedSeller?.latitude ?: matchedBiz?.latitude ?: sellerListings.firstOrNull()?.latitude
+                        val targetLon = matchedSeller?.longitude ?: matchedBiz?.longitude ?: sellerListings.firstOrNull()?.longitude
+
+                        BusinessStorefrontScreen(
+                            businessPage = matchedBiz,
+                            sellerNameFallback = matchedSeller?.displayName
+                                ?: sellerListings.firstOrNull()?.sellerName
+                                ?: "Local Seller",
+                            sellerNeighborhoodFallback = matchedSeller?.neighborhood
+                                ?: sellerListings.firstOrNull()?.locationName
+                                ?: "Neighborhood",
+                            sellerBioFallback = matchedSeller?.bio ?: "Active local marketplace member.",
+                            sellerListings = sellerListings,
+                            savedIds = savedIds,
+                            currentUserId = currentUserId,
+                            onBack = { navController.popBackStack() },
+                            onListingClick = { listing ->
+                                navigateSingleTop(Routes.listingDetail(listing.id))
+                            },
+                            onToggleSave = viewModel::toggleSaveListing,
+                            sellerProfile = matchedSeller,
+                            reviewsState = viewedProfileReviewsState,
+                            isBusy = isBusy,
+                            distanceLabel = computeDistanceLabel(targetLat, targetLon),
+                            onSubmitReview = { rating, sentiment, comment ->
+                                viewModel.submitProfileReview(
+                                    targetUserId = sellerId,
+                                    rating = rating,
+                                    sentiment = sentiment,
+                                    comment = comment
+                                )
+                            },
+                            sellerTrustState = aiSellerTrustState,
+                            onRequestAiTrustSummary = { sName, accType, verified, pos, neg, comments ->
+                                aiViewModel.summarizeSellerTrust(
+                                    sellerName = sName,
+                                    accountTypeLabel = accType,
+                                    verified = verified,
+                                    positiveCount = pos,
+                                    negativeCount = neg,
+                                    reviewComments = comments
+                                )
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.CHAT,
+                        arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                    ) { entry ->
+                        val conversationId = entry.arguments?.getString("conversationId").orEmpty()
+                        DisposableEffect(conversationId) {
+                            viewModel.setActiveConversation(conversationId)
+                            onDispose {
+                                viewModel.clearActiveConversation(conversationId)
+                            }
+                        }
+                        val convs = (conversationsState as? UiState.Success)?.data.orEmpty()
+                        val directConversation = (activeConversationState as? UiState.Success)?.data
+                            ?.takeIf { it.id == conversationId }
+                        val conversation = directConversation ?: convs.firstOrNull { it.id == conversationId }
+
+                        if (conversation == null) {
+                            val activeError = (activeConversationState as? UiState.Error)?.message
+                            val isLoading = activeConversationState is UiState.Loading ||
+                                (activeError == null && conversationsState is UiState.Loading)
+                            FallbackTopBarScreen(
+                                title = "Messages",
+                                message = activeError
+                                    ?: if (isLoading) "Loading conversation..." else "Conversation not found.",
+                                isLoading = isLoading,
+                                onBack = {
+                                    viewModel.clearActiveConversation(conversationId)
+                                    navController.popBackStack()
+                                }
+                            )
+                        } else {
+                            val counterpartId = if (conversation.buyerId == currentUserId) {
+                                conversation.sellerId
+                            } else {
+                                conversation.buyerId
+                            }
+                            val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                            val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
+                            val matchedListing = activeList.firstOrNull { it.id == conversation.listingId }
+                                ?: myList.firstOrNull { it.id == conversation.listingId }
+                            ChatThreadScreen(
+                                conversation = conversation,
+                                messagesState = activeMessagesState,
+                                currentUserId = currentUserId,
+                                onBack = {
+                                    viewModel.clearActiveConversation(conversationId)
+                                    navController.popBackStack()
+                                },
+                                onViewListing = { listingId ->
+                                    navigateSingleTop(Routes.listingDetail(listingId))
+                                },
+                                onSendMessage = { text, offer ->
+                                    viewModel.sendMessage(conversation, text, offer)
+                                },
+                                translateState = aiTranslateState,
+                                onTranslateText = { text, lang ->
+                                    aiViewModel.transcribeOrTranslate(
+                                        inputText = text,
+                                        audioBytes = null,
+                                        audioMimeType = null,
+                                        targetLanguage = lang
+                                    )
+                                },
+                                counterpartProfile = allSellersMap[counterpartId],
+                                listing = matchedListing,
+                                isCloudSignedIn = isCloudSignedIn,
+                                isSending = isSendingMessage,
+                                onSendWithResult = { text, offer, onSent ->
+                                    viewModel.sendMessage(conversation, text, offer, onSuccess = onSent)
+                                },
+                                onClearTranslateState = aiViewModel::clearTranslateState
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = Routes.AI_STUDIO,
+                        arguments = listOf(
+                            navArgument("tab") {
+                                type = NavType.StringType
+                                defaultValue = AiStudioTab.CHAT.name
+                            },
+                            navArgument("query") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            }
+                        )
+                    ) { entry ->
+                        val tabArg = entry.arguments?.getString("tab")
+                        val initialTab = AiStudioTab.entries.firstOrNull { it.name == tabArg } ?: AiStudioTab.CHAT
+                        val initialQuery = entry.arguments?.getString("query").orEmpty()
+                        val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+
+                        AiAssistantScreen(
+                            activeListings = allActive,
+                            userLatitude = filterState.userLatitude,
+                            userLongitude = filterState.userLongitude,
+                            chatMessages = aiChatMessages,
+                            chatState = aiChatState,
+                            smartMatchState = aiSmartMatchState,
+                            groundedState = aiGroundedState,
+                            docAnalysisState = aiDocAnalysisState,
+                            translateState = aiTranslateState,
+                            imageGenState = aiImageGenState,
+                            initialTab = initialTab,
+                            initialQuery = initialQuery,
+                            onBack = { navController.popBackStack() },
+                            onListingClick = { listing ->
+                                navigateSingleTop(Routes.listingDetail(listing.id))
+                            },
+                            onSendChat = { msg -> aiViewModel.sendChatMessage(msg, allActive) },
+                            onClearChat = aiViewModel::clearChat,
+                            onRunSmartMatch = { q -> aiViewModel.runSmartMatch(q, allActive) },
+                            onRunGroundedQuery = { q, useMaps ->
+                                aiViewModel.runGroundedSearchOrMaps(
+                                    query = q,
+                                    useMapsGrounding = useMaps,
+                                    latitude = filterState.userLatitude,
+                                    longitude = filterState.userLongitude
+                                )
+                            },
+                            onAnalyzeDocOrPhoto = { prompt, bmp, doc ->
+                                aiViewModel.analyzeDocumentOrPhoto(
+                                    prompt = prompt,
+                                    photoBitmap = bmp,
+                                    docBytes = doc?.bytes,
+                                    docMimeType = doc?.mimeType
+                                )
+                            },
+                            onTranscribeOrTranslate = { text, audio, lang ->
+                                aiViewModel.transcribeOrTranslate(
+                                    inputText = text,
+                                    audioBytes = audio?.bytes,
+                                    audioMimeType = audio?.mimeType,
+                                    targetLanguage = lang
+                                )
+                            },
+                            onGenerateImage = { prompt, refBmp ->
+                                aiViewModel.generateOrEditImage(prompt, refBmp)
+                            },
+                            onClearGeneratedImage = aiViewModel::clearGeneratedImage
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DestinationIcon(
+    dest: TopDestination,
+    selected: Boolean,
+    badgeCount: Int
+) {
+    val icon = if (selected) dest.selectedIcon else dest.unselectedIcon
+    if (badgeCount > 0) {
+        BadgedBox(badge = { Badge { Text(badgeCount.toString()) } }) {
+            Icon(icon, contentDescription = dest.label)
+        }
+    } else {
+        Icon(icon, contentDescription = dest.label)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FallbackTopBarScreen(
+    title: String,
+    message: String,
+    isLoading: Boolean,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator()
+            } else {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

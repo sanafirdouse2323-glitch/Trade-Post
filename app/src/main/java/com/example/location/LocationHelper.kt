@@ -1,0 +1,182 @@
+package com.example.location
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Address
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import kotlin.coroutines.resume
+
+data class GpsLocationResult(
+    val latitude: Double,
+    val longitude: Double,
+    val neighborhoodLabel: String
+)
+
+object LocationHelper {
+
+    private const val FRESH_LOCATION_MAX_AGE_MS = 2 * 60 * 1000L
+    private const val PROVIDER_TIMEOUT_MS = 2_500L
+
+    val LOCATION_PERMISSIONS = arrayOf(
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+        Manifest.permission.ACCESS_FINE_LOCATION
+    )
+
+    fun hasLocationPermission(context: Context): Boolean {
+        val coarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val fine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return coarse || fine
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun fetchCurrentLocation(context: Context): Result<GpsLocationResult> = withContext(Dispatchers.IO) {
+        if (!hasLocationPermission(context)) {
+            return@withContext Result.failure(IllegalStateException("Location permission not granted"))
+        }
+
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            ?: return@withContext Result.failure(IllegalStateException("Location service unavailable"))
+
+        val bestLastKnown = findBestLastKnownLocation(locationManager)
+        val now = System.currentTimeMillis()
+        var location: Location? = bestLastKnown?.takeIf {
+            (now - it.time) in 0L..FRESH_LOCATION_MAX_AGE_MS
+        }
+
+        if (location == null) {
+            val providers = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+                ) {
+                    add(LocationManager.FUSED_PROVIDER)
+                }
+                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    add(LocationManager.GPS_PROVIDER)
+                }
+                if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    add(LocationManager.NETWORK_PROVIDER)
+                }
+            }
+
+            location = withTimeoutOrNull(4_500L) {
+                for (provider in providers) {
+                    val candidate = getCurrentFromProvider(context, locationManager, provider)
+                    if (candidate != null) return@withTimeoutOrNull candidate
+                }
+                null
+            }
+        }
+
+        val resolvedLocation = location ?: bestLastKnown
+            ?: return@withContext Result.failure(
+                IllegalStateException("GPS signal unavailable. Enable device Location or enter neighborhood manually.")
+            )
+
+        val label = reverseGeocodeLabel(context, resolvedLocation.latitude, resolvedLocation.longitude)
+        Result.success(
+            GpsLocationResult(
+                latitude = resolvedLocation.latitude,
+                longitude = resolvedLocation.longitude,
+                neighborhoodLabel = label
+            )
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun findBestLastKnownLocation(locationManager: LocationManager): Location? {
+        val allProviders = runCatching { locationManager.getProviders(true) }.getOrDefault(emptyList())
+        var best: Location? = null
+        for (provider in allProviders) {
+            val candidate = runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+            if (candidate != null && (best == null || candidate.time > best.time)) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun getCurrentFromProvider(
+        context: Context,
+        locationManager: LocationManager,
+        provider: String
+    ): Location? = withTimeoutOrNull(PROVIDER_TIMEOUT_MS) {
+        suspendCancellableCoroutine { cont ->
+            val signal = CancellationSignal()
+            cont.invokeOnCancellation { signal.cancel() }
+            try {
+                LocationManagerCompat.getCurrentLocation(
+                    locationManager,
+                    provider,
+                    signal,
+                    ContextCompat.getMainExecutor(context)
+                ) { loc ->
+                    if (cont.isActive) {
+                        cont.resume(loc)
+                    }
+                }
+            } catch (_: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+
+    private suspend fun reverseGeocodeLabel(
+        context: Context,
+        latitude: Double,
+        longitude: Double
+    ): String {
+        val fallback = "GPS (${String.format(Locale.US, "%.3f", latitude)}, ${String.format(Locale.US, "%.3f", longitude)})"
+        if (!Geocoder.isPresent()) return fallback
+        return try {
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val addresses: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(2_500L) {
+                    suspendCancellableCoroutine { cont ->
+                        try {
+                            geocoder.getFromLocation(latitude, longitude, 1) { list ->
+                                if (cont.isActive) cont.resume(list)
+                            }
+                        } catch (_: Exception) {
+                            if (cont.isActive) cont.resume(emptyList())
+                        }
+                    }
+                }.orEmpty()
+            } else {
+                withTimeoutOrNull(2_500L) {
+                    @Suppress("DEPRECATION")
+                    geocoder.getFromLocation(latitude, longitude, 1)
+                }.orEmpty()
+            }
+
+            val first = addresses.firstOrNull() ?: return fallback
+            val parts = listOfNotNull(
+                first.subLocality?.takeIf { it.isNotBlank() },
+                first.locality?.takeIf { it.isNotBlank() },
+                first.adminArea?.takeIf { it.isNotBlank() && first.subLocality.isNullOrBlank() }
+            ).distinct()
+            if (parts.isNotEmpty()) parts.joinToString(", ").take(60) else fallback
+        } catch (_: Exception) {
+            fallback
+        }
+    }
+}

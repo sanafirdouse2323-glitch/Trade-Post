@@ -1,0 +1,809 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.ai.AiListingAnalysis
+import com.example.ai.AiSearchMatch
+import com.example.ai.GroundedAnswer
+import com.example.ai.LoadedDocumentBytes
+import com.example.ai.MediaPickerUtils
+import com.example.location.MapsLauncher
+import com.example.model.Listing
+import com.example.ui.state.AiChatBubble
+import com.example.ui.state.AiTaskState
+import kotlinx.coroutines.launch
+
+enum class AiStudioTab(val label: String) {
+    CHAT("Advisor Chat"),
+    MATCH_GROUND("Match & Ground"),
+    DOCS_PHOTO("Docs & Studio"),
+    AUDIO_TRANSLATE("Audio & Translate")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AiAssistantScreen(
+    activeListings: List<Listing>,
+    userLatitude: Double?,
+    userLongitude: Double?,
+    chatMessages: List<AiChatBubble>,
+    chatState: AiTaskState<String>,
+    smartMatchState: AiTaskState<List<AiSearchMatch>>,
+    groundedState: AiTaskState<GroundedAnswer>,
+    docAnalysisState: AiTaskState<String>,
+    translateState: AiTaskState<String>,
+    imageGenState: AiTaskState<Bitmap>,
+    initialTab: AiStudioTab = AiStudioTab.CHAT,
+    initialQuery: String = "",
+    onBack: () -> Unit,
+    onListingClick: (Listing) -> Unit,
+    onSendChat: (String) -> Unit,
+    onClearChat: () -> Unit,
+    onRunSmartMatch: (String) -> Unit,
+    onRunGroundedQuery: (query: String, useMaps: Boolean) -> Unit,
+    onAnalyzeDocOrPhoto: (prompt: String, bitmap: Bitmap?, doc: LoadedDocumentBytes?) -> Unit,
+    onTranscribeOrTranslate: (text: String, audio: LoadedDocumentBytes?, targetLang: String) -> Unit,
+    onGenerateImage: (prompt: String, refBitmap: Bitmap?) -> Unit,
+    onClearGeneratedImage: () -> Unit
+) {
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("TradePost AI Studio", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Powered by Firebase AI Logic & Gemini",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("ai_back_button")) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (selectedTab == AiStudioTab.CHAT && chatMessages.isNotEmpty()) {
+                        TextButton(onClick = onClearChat) { Text("Clear") }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                items(AiStudioTab.entries) { tab ->
+                    FilterChip(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab },
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("ai_tab_${tab.name.lowercase()}")
+                    )
+                }
+            }
+
+            when (selectedTab) {
+                AiStudioTab.CHAT -> AiChatTab(
+                    chatMessages = chatMessages,
+                    chatState = chatState,
+                    onSendChat = onSendChat
+                )
+                AiStudioTab.MATCH_GROUND -> AiMatchAndGroundTab(
+                    activeListings = activeListings,
+                    userLatitude = userLatitude,
+                    userLongitude = userLongitude,
+                    smartMatchState = smartMatchState,
+                    groundedState = groundedState,
+                    initialQuery = initialQuery,
+                    onListingClick = onListingClick,
+                    onRunSmartMatch = onRunSmartMatch,
+                    onRunGroundedQuery = onRunGroundedQuery
+                )
+                AiStudioTab.DOCS_PHOTO -> AiDocsAndStudioTab(
+                    docAnalysisState = docAnalysisState,
+                    imageGenState = imageGenState,
+                    onAnalyzeDocOrPhoto = onAnalyzeDocOrPhoto,
+                    onGenerateImage = onGenerateImage,
+                    onClearGeneratedImage = onClearGeneratedImage
+                )
+                AiStudioTab.AUDIO_TRANSLATE -> AiAudioTranslateTab(
+                    translateState = translateState,
+                    onTranscribeOrTranslate = onTranscribeOrTranslate
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiChatTab(
+    chatMessages: List<AiChatBubble>,
+    chatState: AiTaskState<String>,
+    onSendChat: (String) -> Unit
+) {
+    var input by remember { mutableStateOf("") }
+    val isBusy = chatState is AiTaskState.Loading || chatState is AiTaskState.Streaming
+    val quickPrompts = listOf(
+        "Which listed items offer the best value?",
+        "Write a polite offer & safe pickup checklist",
+        "What should I inspect before buying a used bike?"
+    )
+
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            if (chatMessages.isEmpty() && chatState !is AiTaskState.Loading && chatState !is AiTaskState.Streaming) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Marketplace Advisor", style = MaterialTheme.typography.titleMedium)
+                            }
+                            Text(
+                                "Ask about active local listings, fair pricing, negotiation phrasing, or meetup safety.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            quickPrompts.forEach { sample ->
+                                SuggestionChip(
+                                    onClick = { onSendChat(sample) },
+                                    label = { Text(sample, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(chatMessages, key = { it.id }) { bubble ->
+                Row(
+                    horizontalArrangement = if (bubble.isUser) Arrangement.End else Arrangement.Start,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        color = if (bubble.isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .widthIn(max = 310.dp)
+                            .then(
+                                if (!bubble.isUser) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                                else Modifier
+                            )
+                    ) {
+                        Text(
+                            text = bubble.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (bubble.isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+
+            if (chatState is AiTaskState.Loading || chatState is AiTaskState.Streaming) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.widthIn(max = 310.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = (chatState as? AiTaskState.Streaming)?.partialText ?: "Thinking...",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (chatState is AiTaskState.Error) {
+                item {
+                    Text(
+                        text = chatState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    placeholder = { Text("Ask TradePost AI...") },
+                    maxLines = 3,
+                    modifier = Modifier.weight(1f).testTag("ai_chat_input")
+                )
+                IconButton(
+                    onClick = {
+                        val msg = input.trim()
+                        if (msg.isNotEmpty() && !isBusy) {
+                            input = ""
+                            onSendChat(msg)
+                        }
+                    },
+                    enabled = input.isNotBlank() && !isBusy,
+                    modifier = Modifier.size(48.dp).testTag("ai_chat_send")
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send to AI")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiMatchAndGroundTab(
+    activeListings: List<Listing>,
+    userLatitude: Double?,
+    userLongitude: Double?,
+    smartMatchState: AiTaskState<List<AiSearchMatch>>,
+    groundedState: AiTaskState<GroundedAnswer>,
+    initialQuery: String,
+    onListingClick: (Listing) -> Unit,
+    onRunSmartMatch: (String) -> Unit,
+    onRunGroundedQuery: (query: String, useMaps: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var matchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var groundQuery by remember { mutableStateOf("") }
+    var useMapsGrounding by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Smart Search & Match against TradePost Listings
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Smart Search & Listing Match", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Describe what you need in plain language to rank matching local ads.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = matchQuery,
+                    onValueChange = { matchQuery = it },
+                    label = { Text("What are you looking for?") },
+                    placeholder = { Text("e.g. reliable commuter bike or weekend carpenter") },
+                    modifier = Modifier.fillMaxWidth().testTag("ai_smart_match_input")
+                )
+                Button(
+                    onClick = { onRunSmartMatch(matchQuery) },
+                    enabled = smartMatchState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth().testTag("ai_smart_match_button")
+                ) {
+                    if (smartMatchState is AiTaskState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(if (smartMatchState is AiTaskState.Loading) "Matching listings..." else "Find Best Matches")
+                }
+
+                when (smartMatchState) {
+                    is AiTaskState.Error -> Text(smartMatchState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        if (smartMatchState.data.isEmpty()) {
+                            Text("No close matches found in active listings.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            smartMatchState.data.forEach { match ->
+                                val item = activeListings.firstOrNull { it.id == match.listingId }
+                                if (item != null) {
+                                    Surface(
+                                        onClick = { onListingClick(item) },
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(item.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                                Text("${match.matchScore}% match", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                            }
+                                            Text("${item.formattedPrice} · ${item.locationName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                            Text(match.reason, style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        // 2. Google Search & Google Maps Grounding
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Google Search & Maps Grounding", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !useMapsGrounding,
+                        onClick = { useMapsGrounding = false },
+                        leadingIcon = { Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Google Search") }
+                    )
+                    FilterChip(
+                        selected = useMapsGrounding,
+                        onClick = { useMapsGrounding = true },
+                        leadingIcon = { Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Google Maps Places") }
+                    )
+                }
+                OutlinedTextField(
+                    value = groundQuery,
+                    onValueChange = { groundQuery = it },
+                    label = {
+                        Text(if (useMapsGrounding) "Ask about nearby places or meetup spots" else "Check current market prices or specs")
+                    },
+                    placeholder = {
+                        Text(
+                            if (useMapsGrounding) "Safe public meetup spots or bike repair shops near me"
+                            else "Fair used market price for Herman Miller Aeron chair"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("ai_grounding_input")
+                )
+                if (useMapsGrounding && userLatitude != null && userLongitude != null) {
+                    Text(
+                        "Using your GPS coordinates for Maps grounding",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                Button(
+                    onClick = { onRunGroundedQuery(groundQuery, useMapsGrounding) },
+                    enabled = groundedState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth().testTag("ai_grounding_button")
+                ) {
+                    if (groundedState is AiTaskState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(if (useMapsGrounding) "Ask with Google Maps" else "Ask with Google Search")
+                }
+
+                when (groundedState) {
+                    is AiTaskState.Error -> Text(groundedState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        Text(groundedState.data.text, style = MaterialTheme.typography.bodyMedium)
+                        if (groundedState.data.sources.isNotEmpty()) {
+                            Text("Grounded Sources", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                groundedState.data.sources.forEach { src ->
+                                    OutlinedButton(onClick = { MapsLauncher.openUrl(context, src.uri) }) {
+                                        Icon(
+                                            if (src.isMaps) Icons.Filled.Map else Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(src.title, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiDocsAndStudioTab(
+    docAnalysisState: AiTaskState<String>,
+    imageGenState: AiTaskState<Bitmap>,
+    onAnalyzeDocOrPhoto: (prompt: String, bitmap: Bitmap?, doc: LoadedDocumentBytes?) -> Unit,
+    onGenerateImage: (prompt: String, refBitmap: Bitmap?) -> Unit,
+    onClearGeneratedImage: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pickedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pickedDoc by remember { mutableStateOf<LoadedDocumentBytes?>(null) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
+    var docPrompt by remember { mutableStateOf("") }
+    var imagePrompt by remember { mutableStateOf("") }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadScaledBitmap(context, uri)
+                    .onSuccess { bmp ->
+                        pickedBitmap = bmp
+                        pickerError = null
+                    }.onFailure { err ->
+                        pickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
+
+    val docPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadInlineBytes(context, uri, "application/pdf")
+                    .onSuccess { doc ->
+                        pickedDoc = doc
+                        pickerError = null
+                    }.onFailure { err ->
+                        pickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Document & Photo Analyzer
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Analyze Docs & Photos", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Select a PDF, spec sheet, receipt, or item photo to summarize key details and inspect value.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) {
+                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (pickedBitmap != null) "Photo Attached" else "Pick Photo")
+                    }
+                    OutlinedButton(onClick = {
+                        docPicker.launch(arrayOf("application/pdf", "text/plain"))
+                    }) {
+                        Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(pickedDoc?.displayName ?: "Pick PDF/Doc")
+                    }
+                }
+                pickedBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Selected photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(140.dp).clip(RoundedCornerShape(12.dp))
+                    )
+                }
+                pickerError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+                OutlinedTextField(
+                    value = docPrompt,
+                    onValueChange = { docPrompt = it },
+                    label = { Text("Question (optional)") },
+                    placeholder = { Text("Summarize condition, specs, or warranty terms...") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { onAnalyzeDocOrPhoto(docPrompt, pickedBitmap, pickedDoc) },
+                    enabled = docAnalysisState !is AiTaskState.Loading && docAnalysisState !is AiTaskState.Streaming,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Analyze with Gemini")
+                }
+
+                when (docAnalysisState) {
+                    is AiTaskState.Loading -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                    is AiTaskState.Streaming -> Text(docAnalysisState.partialText, style = MaterialTheme.typography.bodyMedium)
+                    is AiTaskState.Success -> Text(docAnalysisState.data, style = MaterialTheme.typography.bodyMedium)
+                    is AiTaskState.Error -> Text(docAnalysisState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Idle -> Unit
+                }
+            }
+        }
+
+        // Studio Image Generator (gemini-nano-banana-2.1)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("AI Showcase Image Generator", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Generate or restyle a clean product showcase banner using Gemini Nano Banana 2.1 (Blaze plan required).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = imagePrompt,
+                    onValueChange = { imagePrompt = it },
+                    label = { Text("Describe the image or edit") },
+                    placeholder = { Text("e.g. Clean sunlit wooden table display for handmade ceramic mugs") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { onGenerateImage(imagePrompt, pickedBitmap) },
+                    enabled = imageGenState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (imageGenState is AiTaskState.Loading) "Generating (30–60s)..."
+                        else if (pickedBitmap != null) "Edit Attached Photo"
+                        else "Generate Showcase Image"
+                    )
+                }
+
+                when (imageGenState) {
+                    is AiTaskState.Loading -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth().padding(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("Synthesizing image (may take 30-60s)...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    is AiTaskState.Success -> {
+                        Image(
+                            bitmap = imageGenState.data.asImageBitmap(),
+                            contentDescription = "AI Generated Showcase",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().height(220.dp).clip(RoundedCornerShape(14.dp))
+                        )
+                        TextButton(onClick = onClearGeneratedImage) { Text("Clear Image") }
+                    }
+                    is AiTaskState.Error -> Text(imageGenState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AiAudioTranslateTab(
+    translateState: AiTaskState<String>,
+    onTranscribeOrTranslate: (text: String, audio: LoadedDocumentBytes?, targetLang: String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var inputText by remember { mutableStateOf("") }
+    var pickedAudio by remember { mutableStateOf<LoadedDocumentBytes?>(null) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
+    var targetLang by remember { mutableStateOf("Spanish") }
+    val languages = listOf("Original", "English", "Spanish", "French", "Arabic", "Hindi", "German")
+
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadInlineBytes(context, uri, "audio/mpeg")
+                    .onSuccess { audio ->
+                        pickedAudio = audio
+                        pickerError = null
+                    }.onFailure { err ->
+                        pickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Translate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Audio Transcription & Translation", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    "Pick a voice memo/audio file to transcribe or paste a message to translate for local buyers & sellers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }) {
+                    Icon(Icons.Filled.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(pickedAudio?.displayName ?: "Pick Audio File")
+                }
+                pickerError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+                OutlinedTextField(
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    label = { Text("Message text or context") },
+                    placeholder = { Text("e.g. Hola, sigue disponible la bicicleta para recoger hoy?") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Target language", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    languages.forEach { lang ->
+                        FilterChip(
+                            selected = targetLang == lang,
+                            onClick = { targetLang = lang },
+                            label = { Text(lang, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Button(
+                    onClick = { onTranscribeOrTranslate(inputText, pickedAudio, targetLang) },
+                    enabled = translateState !is AiTaskState.Loading && translateState !is AiTaskState.Streaming,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (pickedAudio != null) "Transcribe & Translate" else "Translate Message")
+                }
+
+                when (translateState) {
+                    is AiTaskState.Loading -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                    is AiTaskState.Streaming -> Text(translateState.partialText, style = MaterialTheme.typography.bodyMedium)
+                    is AiTaskState.Success -> {
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(12.dp)) {
+                            Text(
+                                text = translateState.data,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    is AiTaskState.Error -> Text(translateState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Idle -> Unit
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,396 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class CustomFieldDef(
+    val key: String,
+    val label: String,
+    val options: List<String> = emptyList(),
+    val placeholder: String = ""
+)
+
+enum class ListingCategory(
+    val label: String,
+    val shortLabel: String,
+    val customFields: List<CustomFieldDef>
+) {
+    PRODUCTS(
+        label = "Products",
+        shortLabel = "Products",
+        customFields = listOf(
+            CustomFieldDef("condition", "Condition", listOf("New", "Like New", "Good", "Fair")),
+            CustomFieldDef("brand", "Brand / Maker", placeholder = "e.g. Fender, IKEA, Handmade"),
+            CustomFieldDef("delivery", "Fulfillment", listOf("Local Pickup", "Local Delivery", "Both"))
+        )
+    ),
+    SERVICES(
+        label = "Services",
+        shortLabel = "Services",
+        customFields = listOf(
+            CustomFieldDef("pricingModel", "Rate Model", listOf("Hourly", "Fixed Quote", "Per Session")),
+            CustomFieldDef("availability", "Availability", listOf("Weekdays", "Weekends", "Flexible")),
+            CustomFieldDef("experience", "Experience", placeholder = "e.g. 6+ yrs licensed")
+        )
+    ),
+    VEHICLES(
+        label = "Vehicles & Bikes",
+        shortLabel = "Vehicles",
+        customFields = listOf(
+            CustomFieldDef("fuelType", "Drive / Power", listOf("Gas", "Hybrid", "Electric", "Manual Bike")),
+            CustomFieldDef("year", "Model Year", placeholder = "e.g. 2021"),
+            CustomFieldDef("mileage", "Mileage / Usage", placeholder = "e.g. 28,400 mi")
+        )
+    ),
+    HOUSING(
+        label = "Housing & Spaces",
+        shortLabel = "Housing",
+        customFields = listOf(
+            CustomFieldDef("bedrooms", "Size / Layout", listOf("Studio", "1 Bed", "2 Bed", "3+ Bed", "Shared")),
+            CustomFieldDef("leaseTerm", "Lease Term", listOf("Monthly", "6 Months", "1 Year", "Short-term")),
+            CustomFieldDef("furnished", "Furnished", listOf("Yes", "No", "Partial"))
+        )
+    ),
+    COMMUNITY(
+        label = "Community & Events",
+        shortLabel = "Community",
+        customFields = listOf(
+            CustomFieldDef("eventType", "Post Type", listOf("Meetup", "Free Swap", "Volunteer", "Notice")),
+            CustomFieldDef("rsvpMode", "Access", listOf("Open to All", "RSVP Needed")),
+            CustomFieldDef("schedule", "Date / Schedule", placeholder = "e.g. Sat 10am · Town Green")
+        )
+    )
+}
+
+enum class PriceType(val label: String) {
+    FIXED("Fixed Price"),
+    NEGOTIABLE("Negotiable"),
+    HOURLY("Per Hour"),
+    FREE("Free / Trade")
+}
+
+enum class ListingStatus(val label: String) {
+    ACTIVE("Active"),
+    PAUSED("Paused"),
+    SOLD("Sold")
+}
+
+enum class PromotionTier(
+    val label: String,
+    val badgeText: String,
+    val creditCost: Long,
+    val oneTimePriceUsd: Double,
+    val summary: String
+) {
+    NONE("Standard", "Standard", 0L, 0.0, "Appears chronologically in category search"),
+    SPOTLIGHT("Spotlight Premium", "Spotlight", 1L, 4.99, "Highlighted badge + higher search rank (1 plan credit or $4.99 once)"),
+    FEATURED_TOP("Featured Top Premium", "Featured", 2L, 9.99, "Pinned in Featured Carousel + top search rank (2 plan credits or $9.99 once)");
+
+    val oneTimePriceLabel: String
+        get() = if (oneTimePriceUsd <= 0.0) "Free" else "$${String.format(Locale.US, "%.2f", oneTimePriceUsd)} once"
+}
+
+enum class PremiumPaymentMode(val label: String) {
+    NONE("Standard"),
+    PLAN_CREDIT("Plan Credit"),
+    ONE_TIME_PAID("One-Time Paid")
+}
+
+enum class AccountType(val label: String) {
+    PERSONAL("Personal Seller"),
+    BUSINESS("Business Profile")
+}
+
+enum class MonetizationPlan(
+    val label: String,
+    val monthlyLabel: String,
+    val bonusCredits: Long,
+    val perks: String
+) {
+    FREE("Neighborhood Free", "$0/mo", 0L, "Unlimited local classifieds + optional one-time Premium upgrades"),
+    PRO_BUSINESS("Pro Storefront", "$19/mo", 5L, "Business Page, SEO URL + 5 Premium Listing credits included"),
+    LOCAL_PARTNER("Local Partner", "$49/mo", 15L, "Featured Directory placement + 15 Premium Listing credits included")
+}
+
+enum class ReviewSentiment(val label: String) {
+    POSITIVE("Positive"),
+    NEGATIVE("Negative")
+}
+
+inline fun <reified T : Enum<T>> safeEnum(raw: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: default
+
+fun toSeoSlug(input: String): String {
+    val cleaned = input.lowercase(Locale.US)
+        .replace(Regex("[^a-z0-9]+"), "-")
+        .trim('-')
+    return if (cleaned.length >= 2) cleaned.take(80) else "listing-item"
+}
+
+fun sanitizeDecimalInput(raw: String): String {
+    var seenDot = false
+    var decimalsAfterDot = 0
+    val sb = StringBuilder()
+    for (ch in raw) {
+        when {
+            ch.isDigit() -> {
+                if (!seenDot || decimalsAfterDot < 2) {
+                    sb.append(ch)
+                    if (seenDot) decimalsAfterDot++
+                }
+            }
+            ch == '.' && !seenDot -> {
+                seenDot = true
+                if (sb.isEmpty()) sb.append('0')
+                sb.append('.')
+            }
+        }
+    }
+    return sb.take(12).toString()
+}
+
+fun formatEditablePrice(price: Double): String {
+    if (price <= 0.0) return ""
+    return if (price % 1.0 == 0.0) {
+        price.toLong().toString()
+    } else {
+        String.format(Locale.US, "%.2f", price).trimEnd('0').trimEnd('.')
+    }
+}
+
+fun formatListingPrice(price: Double, priceType: PriceType): String {
+    if (priceType == PriceType.FREE || price <= 0.0) {
+        return "Free"
+    }
+    val formatter = NumberFormat.getCurrencyInstance(Locale.US).apply {
+        maximumFractionDigits = if (price % 1.0 == 0.0) 0 else 2
+    }
+    val formatted = formatter.format(price)
+    return when (priceType) {
+        PriceType.HOURLY -> "$formatted/hr"
+        PriceType.NEGOTIABLE -> "$formatted OBO"
+        PriceType.FIXED -> formatted
+        PriceType.FREE -> "Free"
+    }
+}
+
+fun formatLastSeen(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
+    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Recently active"
+    val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = diffMs / 3_600_000L
+    val days = diffMs / 86_400_000L
+    return when {
+        mins < 2L -> "Online now"
+        mins < 60L -> "Last seen ${mins}m ago"
+        hours < 24L -> "Last seen ${hours}h ago"
+        days < 30L -> "Last seen ${days}d ago"
+        else -> "Active last month"
+    }
+}
+
+fun haversineDistanceKm(
+    lat1: Double,
+    lon1: Double,
+    lat2: Double,
+    lon2: Double
+): Double {
+    val earthRadiusKm = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+        sin(dLon / 2) * sin(dLon / 2)
+    val c = 2 * atan2(sqrt(a), sqrt(1 - a))
+    return earthRadiusKm * c
+}
+
+fun formatDistanceMiles(km: Double): String {
+    val miles = km * 0.621371
+    return when {
+        miles < 0.2 -> "Nearby (<0.2 mi)"
+        miles < 10.0 -> "${String.format(Locale.US, "%.1f", miles)} mi away"
+        else -> "${miles.toInt()} mi away"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SellerProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val bio: String = "",
+    val neighborhood: String = "Downtown District",
+    val accountType: String = AccountType.PERSONAL.name,
+    val monetizationPlan: String = MonetizationPlan.FREE.name,
+    val promoCredits: Long = 3L,
+    val responseRate: String = "Usually replies quickly",
+    val verified: Boolean = false,
+    val verificationMethod: String = "Unverified Account",
+    val ratingAverage: Double = 0.0,
+    val reviewCount: Int = 0,
+    val positiveCount: Int = 0,
+    val negativeCount: Int = 0,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val accountTypeEnum: AccountType get() = safeEnum(accountType, AccountType.PERSONAL)
+    val planEnum: MonetizationPlan get() = safeEnum(monetizationPlan, MonetizationPlan.FREE)
+    val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessPage(
+    @DocumentId val id: String = "",
+    val ownerId: String = "",
+    val businessName: String = "",
+    val tagline: String = "",
+    val description: String = "",
+    val categoryFocus: String = ListingCategory.SERVICES.name,
+    val neighborhood: String = "Downtown District",
+    val hoursText: String = "Mon–Sat · 9am – 6pm",
+    val websiteOrHandle: String = "",
+    val seoSlug: String = "",
+    val serviceTags: List<String> = emptyList(),
+    val active: Boolean = true,
+    val planTier: String = MonetizationPlan.PRO_BUSINESS.name,
+    val verified: Boolean = false,
+    val ratingAverage: Double = 0.0,
+    val reviewCount: Int = 0,
+    val positiveCount: Int = 0,
+    val negativeCount: Int = 0,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val categoryEnum: ListingCategory get() = safeEnum(categoryFocus, ListingCategory.SERVICES)
+    val planEnum: MonetizationPlan get() = safeEnum(planTier, MonetizationPlan.PRO_BUSINESS)
+    val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Listing(
+    @DocumentId val id: String = "",
+    val sellerId: String = "",
+    val sellerName: String = "",
+    val sellerAccountType: String = AccountType.PERSONAL.name,
+    val businessId: String? = null,
+    val title: String = "",
+    val description: String = "",
+    val category: String = ListingCategory.PRODUCTS.name,
+    val price: Double = 0.0,
+    val priceType: String = PriceType.FIXED.name,
+    val locationName: String = "",
+    val attributes: Map<String, String> = emptyMap(),
+    val tags: List<String> = emptyList(),
+    val seoSlug: String = "",
+    val promotionTier: String = PromotionTier.NONE.name,
+    val promoted: Boolean = false,
+    val premiumPaymentMode: String = PremiumPaymentMode.NONE.name,
+    val oneTimePaidAmount: Double = 0.0,
+    val status: String = ListingStatus.ACTIVE.name,
+    val inquiriesCount: Long = 0L,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val sellerVerified: Boolean = false,
+    val sellerRating: Double = 0.0,
+    val sellerReviewCount: Int = 0,
+    val sellerLastSeenAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
+    val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
+    val promotionTierEnum: PromotionTier get() = safeEnum(promotionTier, PromotionTier.NONE)
+    val premiumPaymentModeEnum: PremiumPaymentMode get() = safeEnum(premiumPaymentMode, PremiumPaymentMode.NONE)
+    val statusEnum: ListingStatus get() = safeEnum(status, ListingStatus.ACTIVE)
+    val sellerAccountTypeEnum: AccountType get() = safeEnum(sellerAccountType, AccountType.PERSONAL)
+    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ProfileReview(
+    @DocumentId val id: String = "",
+    val targetUserId: String = "",
+    val reviewerId: String = "",
+    val reviewerName: String = "",
+    val rating: Int = 5,
+    val sentiment: String = ReviewSentiment.POSITIVE.name,
+    val comment: String = "",
+    val listingTitle: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val sentimentEnum: ReviewSentiment get() = safeEnum(sentiment, ReviewSentiment.POSITIVE)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SavedListing(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val listingId: String = "",
+    val title: String = "",
+    val price: Double = 0.0,
+    val priceType: String = PriceType.FIXED.name,
+    val category: String = ListingCategory.PRODUCTS.name,
+    val sellerName: String = "",
+    val locationName: String = "",
+    @ServerTimestamp val savedAt: Timestamp? = null
+) {
+    val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
+    val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
+    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Conversation(
+    @DocumentId val id: String = "",
+    val listingId: String = "",
+    val listingTitle: String = "",
+    val listingPriceLabel: String = "",
+    val listingCategory: String = ListingCategory.PRODUCTS.name,
+    val sellerId: String = "",
+    val sellerName: String = "",
+    val buyerId: String = "",
+    val buyerName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val lastMessageText: String = "",
+    val lastSenderId: String = "",
+    val offerAmount: Double? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val categoryEnum: ListingCategory get() = safeEnum(listingCategory, ListingCategory.PRODUCTS)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val conversationId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val text: String = "",
+    val offerPrice: Double? = null,
+    val participantUids: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
+)

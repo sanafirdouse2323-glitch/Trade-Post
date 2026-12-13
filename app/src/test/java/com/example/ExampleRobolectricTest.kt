@@ -1,0 +1,412 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.example.model.ChatMessage
+import com.example.model.Conversation
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.PriceType
+import com.example.model.SellerProfile
+import com.example.ui.screens.AiAssistantScreen
+import com.example.ui.screens.AiStudioTab
+import com.example.ui.screens.ChatThreadScreen
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.MessagesInboxScreen
+import com.example.ui.screens.PostListingScreen
+import com.example.ui.screens.SellerStudioScreen
+import com.example.ui.state.AiTaskState
+import com.example.ui.state.AiViewModel
+import com.example.ui.state.DiscoverFilterState
+import com.example.ui.state.UiState
+import com.example.ui.theme.TradePostTheme
+import com.google.firebase.Timestamp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `read app name from context`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val appName = context.getString(R.string.app_name)
+        assertEquals("TradePost", appName)
+    }
+
+    @Test
+    fun `discover header post ai and empty action buttons respond to clicks`() {
+        var postClicks = 0
+        var seedClicks = 0
+        var aiClicks = 0
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = { postClicks++ },
+                    onSeedStarterClick = { seedClicks++ },
+                    onOpenAiStudio = { _, _ -> aiClicks++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("header_ai_button").performClick()
+        composeRule.onNodeWithTag("header_post_button").performClick()
+        composeRule.onNodeWithTag("seed_starter_listings_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, aiClicks)
+        assertEquals(1, postClicks)
+        assertEquals(1, seedClicks)
+    }
+
+    @Test
+    fun `ai assistant switches tabs and validates empty queries`() {
+        val vm = AiViewModel()
+        var backClicks = 0
+        composeRule.setContent {
+            TradePostTheme {
+                AiAssistantScreen(
+                    activeListings = emptyList(),
+                    userLatitude = null,
+                    userLongitude = null,
+                    chatMessages = emptyList(),
+                    chatState = AiTaskState.Idle,
+                    smartMatchState = AiTaskState.Idle,
+                    groundedState = AiTaskState.Idle,
+                    docAnalysisState = AiTaskState.Idle,
+                    translateState = AiTaskState.Idle,
+                    imageGenState = AiTaskState.Idle,
+                    initialTab = AiStudioTab.CHAT,
+                    onBack = { backClicks++ },
+                    onListingClick = {},
+                    onSendChat = {},
+                    onClearChat = {},
+                    onRunSmartMatch = { vm.runSmartMatch(it, emptyList()) },
+                    onRunGroundedQuery = { q, useMaps -> vm.runGroundedSearchOrMaps(q, useMaps, null, null) },
+                    onAnalyzeDocOrPhoto = { _, _, _ -> },
+                    onTranscribeOrTranslate = { _, _, _ -> },
+                    onGenerateImage = { _, _ -> },
+                    onClearGeneratedImage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Marketplace Advisor").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("ai_tab_match_ground").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Smart Search & Listing Match").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Search & Maps Grounding").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("ai_tab_docs_photo").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Analyze Docs & Photos").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("ai_tab_audio_translate").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Audio Transcription & Translation").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("ai_back_button").performClick()
+        assertEquals(1, backClicks)
+
+        vm.runGroundedSearchOrMaps("", false, null, null)
+        assertEquals(
+            AiTaskState.Error("Enter a question or place query first."),
+            vm.groundedState.value
+        )
+    }
+
+    @Test
+    fun `post listing button shows validation error on click instead of ignoring click`() {
+        var submitted = false
+        composeRule.setContent {
+            TradePostTheme {
+                PostListingScreen(
+                    existingListing = null,
+                    defaultNeighborhood = "Downtown",
+                    availablePromoCredits = 3L,
+                    isBusy = false,
+                    onBack = {},
+                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("publish_listing_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Enter at least 3 characters").performScrollTo().assertIsDisplayed()
+        assertTrue(!submitted)
+    }
+
+    @Test
+    fun `seller studio renders in local mode without requiring sign-in`() {
+        composeRule.setContent {
+            TradePostTheme {
+                SellerStudioScreen(
+                    sellerProfile = null,
+                    businessPage = null,
+                    myListingsState = UiState.Success(emptyList()),
+                    savedListingsState = UiState.Success(emptyList()),
+                    currentUserId = "local_member",
+                    isCloudSignedIn = false,
+                    isSigningInToCloud = false,
+                    cloudAuthError = null,
+                    isBusy = false,
+                    openBusinessEditorInitially = false,
+                    onClearBusinessEditorTrigger = {},
+                    onPostListingClick = {},
+                    onListingClick = {},
+                    onSavedListingClick = {},
+                    onUpdateSellerProfile = { _, _, _, _, _, _ -> },
+                    onSaveBusinessPage = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onSelectPlan = {},
+                    onSeedStarterCatalog = {},
+                    onSignInWithGoogleClick = {},
+                    onSignOutClick = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("edit_profile_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `messages inbox supports filters search sign in prompt and new listing chat`() {
+        var signInClicks = 0
+        var startedListingId = ""
+        var startedMessage = ""
+        val sampleListings = listOf(
+            Listing(
+                id = "listing_bike",
+                sellerId = "seller_1",
+                sellerName = "Alex Cycles",
+                title = "Commuter Road Bike",
+                description = "Lightweight aluminum frame",
+                category = ListingCategory.PRODUCTS.name,
+                price = 280.0,
+                priceType = PriceType.NEGOTIABLE.name,
+                locationName = "Midtown",
+                status = ListingStatus.ACTIVE.name
+            )
+        )
+        val sampleConvs = listOf(
+            Conversation(
+                id = "c_buy",
+                listingId = "l_1",
+                listingTitle = "Espresso Machine",
+                listingPriceLabel = "$350",
+                sellerId = "seller_1",
+                sellerName = "Maya Roasts",
+                buyerId = "me_1",
+                buyerName = "Local Neighbor",
+                participantUids = listOf("me_1", "seller_1"),
+                lastMessageText = "Still available?",
+                lastSenderId = "me_1",
+                offerAmount = 320.0,
+                updatedAt = Timestamp.now()
+            ),
+            Conversation(
+                id = "c_sell",
+                listingId = "l_2",
+                listingTitle = "Standing Desk",
+                listingPriceLabel = "$180",
+                sellerId = "me_1",
+                sellerName = "Local Neighbor",
+                buyerId = "buyer_2",
+                buyerName = "Jordan",
+                participantUids = listOf("me_1", "buyer_2"),
+                lastMessageText = "Can I pick up at noon?",
+                lastSenderId = "buyer_2",
+                updatedAt = Timestamp.now()
+            )
+        )
+
+        composeRule.setContent {
+            TradePostTheme {
+                MessagesInboxScreen(
+                    conversationsState = UiState.Success(sampleConvs),
+                    currentUserId = "me_1",
+                    onConversationClick = {},
+                    availableListings = sampleListings,
+                    isCloudSignedIn = false,
+                    onSignInWithGoogleClick = { signInClicks++ },
+                    onStartListingChat = { listing, msg, _ ->
+                        startedListingId = listing.id
+                        startedMessage = msg
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("messages_google_signin_button").performClick()
+        assertEquals(1, signInClicks)
+
+        composeRule.onNodeWithTag("conversation_row_c_buy").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_row_c_sell").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("messages_filter_selling").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_row_c_sell").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_row_c_buy").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("messages_filter_all").performClick()
+        composeRule.onNodeWithTag("messages_search_input").performTextInput("Espresso")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_row_c_buy").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_row_c_sell").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("new_chat_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("pick_listing_chat_listing_bike").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_new_chat_send").performClick()
+        composeRule.waitForIdle()
+        assertEquals("listing_bike", startedListingId)
+        assertTrue(startedMessage.isNotBlank())
+    }
+
+    @Test
+    fun `chat thread shows listing context and sends message with optional offer`() {
+        var sentText = ""
+        var sentOffer: Double? = null
+        var viewedListingId = ""
+        val conv = Conversation(
+            id = "conv_1",
+            listingId = "listing_9",
+            listingTitle = "Vintage Oak Bookshelf",
+            listingPriceLabel = "$140 OBO",
+            sellerId = "seller_9",
+            sellerName = "Clara Woods",
+            buyerId = "buyer_1",
+            buyerName = "Sam Buyer",
+            participantUids = listOf("buyer_1", "seller_9"),
+            lastMessageText = "Is this solid oak?",
+            lastSenderId = "buyer_1",
+            updatedAt = Timestamp.now()
+        )
+        val messages = listOf(
+            ChatMessage(
+                id = "m1",
+                conversationId = "conv_1",
+                senderId = "seller_9",
+                senderName = "Clara Woods",
+                text = "Yes, solid oak and ready for pickup!",
+                createdAt = Timestamp.now()
+            )
+        )
+        val seller = SellerProfile(
+            id = "seller_9",
+            userId = "seller_9",
+            displayName = "Clara Woods",
+            verified = true,
+            lastSeenAt = Timestamp.now()
+        )
+
+        composeRule.setContent {
+            TradePostTheme {
+                ChatThreadScreen(
+                    conversation = conv,
+                    messagesState = UiState.Success(messages),
+                    currentUserId = "buyer_1",
+                    onBack = {},
+                    onViewListing = { viewedListingId = it },
+                    onSendMessage = { text, offer ->
+                        sentText = text
+                        sentOffer = offer
+                    },
+                    counterpartProfile = seller,
+                    isCloudSignedIn = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("LIVE").assertIsDisplayed()
+        composeRule.onNodeWithText("Vintage Oak Bookshelf").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_view_listing_button").performClick()
+        assertEquals("listing_9", viewedListingId)
+
+        composeRule.onNodeWithTag("chat_offer_toggle").performClick()
+        composeRule.onNodeWithTag("chat_offer_input").performTextInput("120")
+        composeRule.onNodeWithTag("chat_message_input").performTextInput("Can pickup today!")
+        composeRule.onNodeWithTag("send_chat_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Can pickup today!", sentText)
+        assertEquals(120.0, sentOffer ?: 0.0, 0.01)
+    }
+
+    @Test
+    fun `chat thread preserves draft on failed send and clears draft on success`() {
+        var shouldSucceed by mutableStateOf(false)
+        val conv = Conversation(
+            id = "conv_draft",
+            listingId = "listing_draft",
+            listingTitle = "Studio Desk",
+            listingPriceLabel = "$95",
+            sellerId = "seller_1",
+            sellerName = "Clara",
+            buyerId = "buyer_1",
+            buyerName = "Sam",
+            participantUids = listOf("buyer_1", "seller_1"),
+            updatedAt = Timestamp.now()
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ChatThreadScreen(
+                    conversation = conv,
+                    messagesState = UiState.Success(emptyList()),
+                    currentUserId = "buyer_1",
+                    onBack = {},
+                    onViewListing = {},
+                    onSendMessage = { _, _ -> },
+                    onSendWithResult = { _, _, onSuccess ->
+                        if (shouldSucceed) onSuccess()
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_input").performTextInput("Keep this draft")
+        composeRule.onNodeWithTag("send_chat_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_input").assertTextContains("Keep this draft")
+
+        shouldSucceed = true
+        composeRule.onNodeWithTag("send_chat_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_input").assertTextContains("")
+    }
+}
