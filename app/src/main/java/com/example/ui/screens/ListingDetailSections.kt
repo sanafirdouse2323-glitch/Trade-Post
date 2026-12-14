@@ -337,7 +337,7 @@ fun ScamWarningBanner(warnings: List<String>) {
             Icon(Icons.Filled.Warning, contentDescription = "Scam alert", tint = MaterialTheme.colorScheme.error)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "LocalTrust Safety Alert",
+                    text = "Keyword & link heuristic alert",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     fontWeight = FontWeight.Bold
@@ -543,7 +543,7 @@ fun EscrowProtectionCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Filled.Security, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                    Text("Buyer Protection & Escrow", style = MaterialTheme.typography.titleMedium)
+                    Text("Safe-Meetup Order Tracker", style = MaterialTheme.typography.titleMedium)
                 }
                 if (listing.buyerProtectionEnabled) {
                     BuyerProtectionBadge(compact = true)
@@ -553,9 +553,9 @@ fun EscrowProtectionCard(
             if (escrowOrder == null) {
                 Text(
                     text = if (listing.buyerProtectionEnabled) {
-                        "Hold funds in LocalTrust Escrow until you inspect \"${listing.title}\" at a verified public safe zone."
+                        "Track meetup handover & pay-on-pickup confirmation at a public safe zone for \"${listing.title}\" (prototype tracker — settle directly in person)."
                     } else {
-                        "Seller prefers cash or direct handover at meetup. Inspect carefully in a public safe zone."
+                        "Seller prefers direct cash/in-person handover at meetup. Inspect carefully in a public safe zone."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -570,7 +570,7 @@ fun EscrowProtectionCard(
                     ) {
                         Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Protect Purchase (${listing.formattedPrice} Escrow Hold)")
+                        Text("Start Safe-Meetup Order (${listing.formattedPrice} Pay on Pickup)")
                     }
                 }
             } else {
@@ -637,7 +637,7 @@ fun EscrowProtectionCard(
                             Text("Mark Handed Over")
                         }
                     }
-                    if (isBuyer && (st == EscrowStatus.MEETUP_SCHEDULED || st == EscrowStatus.DELIVERED_CONFIRMED)) {
+                    if (isBuyer && st == EscrowStatus.DELIVERED_CONFIRMED) {
                         Button(
                             onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.RELEASED) },
                             enabled = !isBusy,
@@ -645,7 +645,7 @@ fun EscrowProtectionCard(
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Release Funds")
+                            Text("Confirm Pickup & Complete")
                         }
                     }
                     if (isBuyer && st != EscrowStatus.RELEASED && st != EscrowStatus.CANCELLED && st != EscrowStatus.DISPUTED) {
@@ -656,6 +656,13 @@ fun EscrowProtectionCard(
                             Text("Dispute", color = MaterialTheme.colorScheme.error)
                         }
                     }
+                }
+                if (isBuyer && st == EscrowStatus.MEETUP_SCHEDULED) {
+                    Text(
+                        text = "Meetup scheduled — once the seller marks handover at pickup, you can confirm completion and leave a verified review.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

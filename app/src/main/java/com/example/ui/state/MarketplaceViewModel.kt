@@ -3,6 +3,7 @@ package com.example.ui.state
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
 import com.example.model.AccountType
 import com.example.model.BlockedUser
@@ -12,6 +13,7 @@ import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.GuestSyncSummary
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
@@ -24,6 +26,7 @@ import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
@@ -92,7 +95,8 @@ class MarketplaceViewModel(
     private val repository: MarketplaceDataSource,
     val currentUserId: String,
     private val currentUserDisplayName: String,
-    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val guestMigrator: GuestToCloudMigrator? = null
 ) : ViewModel() {
 
     private companion object {
@@ -155,7 +159,56 @@ class MarketplaceViewModel(
         repository.observeCheckoutReceipts(currentUserId).asUiState("Failed to load checkout receipts")
 
     val escrowOrdersState: StateFlow<UiState<List<EscrowOrder>>> =
-        repository.observeEscrowOrders(currentUserId).asUiState("Failed to load escrow orders")
+        repository.observeEscrowOrders(currentUserId).asUiState("Failed to load meetup orders")
+
+    val eligibleReviewOrdersBySeller: StateFlow<Map<String, List<EscrowOrder>>> =
+        escrowOrdersState.map { state ->
+            if (state is UiState.Success) {
+                state.data
+                    .filter { it.statusEnum == EscrowStatus.RELEASED && it.buyerId == currentUserId && it.sellerId.isNotBlank() }
+                    .groupBy { it.sellerId }
+            } else {
+                emptyMap()
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    val isAdmin: StateFlow<Boolean> =
+        repository.observeIsAdmin()
+            .catch { error ->
+                Log.w(TAG, "Admin check failed", error.unwrapFirestoreOrRethrow())
+                emit(false)
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val moderationReportsState: StateFlow<UiState<List<SafetyReport>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (!admin) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeAllSafetyReports()
+                    .map<List<SafetyReport>, UiState<List<SafetyReport>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing moderation reports", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load safety reports"))
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    val moderationVerificationRequestsState: StateFlow<UiState<List<VerificationRequest>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (!admin) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeAllVerificationRequests()
+                    .map<List<VerificationRequest>, UiState<List<VerificationRequest>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing verification queue", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load verification requests"))
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
 
     val allSellersMap: StateFlow<Map<String, SellerProfile>> =
         repository.observeAllSellers()
@@ -381,10 +434,57 @@ class MarketplaceViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
+    private val _guestSyncSummary = MutableStateFlow(GuestSyncSummary())
+    val guestSyncSummary: StateFlow<GuestSyncSummary> = _guestSyncSummary.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.ensureSellerProfile(currentUserDisplayName)
             repository.touchLastSeen()
+            refreshGuestSyncSummary()
+        }
+    }
+
+    fun refreshGuestSyncSummary() {
+        val migrator = guestMigrator ?: return
+        viewModelScope.launch {
+            _guestSyncSummary.value = runCatching {
+                migrator.getPendingSummary(currentUserId)
+            }.getOrDefault(GuestSyncSummary())
+        }
+    }
+
+    fun syncGuestDataToCloud() {
+        val migrator = guestMigrator ?: return
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = migrator.migrateGuestData(currentUserId, repository)
+                res.onSuccess { result ->
+                    _guestSyncSummary.value = migrator.getPendingSummary(currentUserId)
+                    _statusBanner.value = if (result.totalSynced > 0) {
+                        buildString {
+                            append("Synced guest data to your cloud account: ")
+                            val parts = mutableListOf<String>()
+                            if (result.syncedProfile) parts += "profile"
+                            if (result.syncedListingsCount > 0) parts += "${result.syncedListingsCount} listing(s)"
+                            if (result.syncedSavedCount > 0) parts += "${result.syncedSavedCount} saved item(s)"
+                            append(parts.joinToString(", "))
+                        }
+                    } else {
+                        "Your local guest data is already synced."
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not sync guest data"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not sync guest data"
+            } finally {
+                _isBusy.value = false
+            }
         }
     }
 
@@ -622,7 +722,7 @@ class MarketplaceViewModel(
                     val resolvedCurrency = currencyCode.ifBlank { MarketplaceRegions.currencyCodeForCountry(resolvedCountry) }
                     _statusBanner.value = when {
                         promotionTier != PromotionTier.NONE && payOneTime ->
-                            "Published as ${promotionTier.badgeText} (${promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)})!"
+                            "Listing published! Paid ${promotionTier.badgeText} (${promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) logged as Pending Payment Verification."
                         promotionTier != PromotionTier.NONE ->
                             "Published as ${promotionTier.badgeText} using plan credits!"
                         else -> "Listing published to marketplace!"
@@ -759,7 +859,7 @@ class MarketplaceViewModel(
                 )
                 res.onSuccess {
                     _statusBanner.value = if (payOneTime) {
-                        "Upgraded to ${tier.badgeText} (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)})!"
+                        "One-time ${tier.badgeText} boost (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) logged as Pending Payment Verification."
                     } else {
                         "Listing boosted with ${tier.badgeText} plan credit!"
                     }
@@ -957,8 +1057,8 @@ class MarketplaceViewModel(
                     paymentMethodLabel = paymentMethodLabel
                 )
                 res.onSuccess {
-                    _statusBanner.value = if (plan.bonusCredits > 0) {
-                        "Activated ${plan.label} (${plan.localizedMonthlyLabel(currencyCode, countryCode)}) +${plan.bonusCredits} Boost Credits"
+                    _statusBanner.value = if (plan.monthlyPriceUsd > 0.0) {
+                        "${plan.label} (${plan.localizedMonthlyLabel(currencyCode, countryCode)}) logged as Pending Payment Verification. Entitlements activate after billing confirmation."
                     } else {
                         "Plan updated to ${plan.label}"
                     }
@@ -978,6 +1078,7 @@ class MarketplaceViewModel(
 
     fun submitProfileReview(
         targetUserId: String,
+        orderId: String,
         rating: Int,
         sentiment: ReviewSentiment,
         comment: String,
@@ -992,6 +1093,7 @@ class MarketplaceViewModel(
             try {
                 val res = repository.submitProfileReview(
                     targetUserId = targetUserId,
+                    orderId = orderId,
                     reviewerName = reviewerName,
                     rating = rating,
                     sentiment = sentiment,
@@ -1000,7 +1102,7 @@ class MarketplaceViewModel(
                 )
                 res.onSuccess {
                     loadSellerAndBusiness(targetUserId, _viewedBusinessPage.value?.id)
-                    _statusBanner.value = "${sentiment.label} review submitted!"
+                    _statusBanner.value = "Verified ${sentiment.label} review submitted!"
                     onSuccess()
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Could not submit review"
@@ -1009,6 +1111,60 @@ class MarketplaceViewModel(
                 throw e
             } catch (e: Exception) {
                 _statusBanner.value = e.localizedMessage ?: "Could not submit review"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun reviewSafetyReport(
+        reportId: String,
+        nextStatus: String,
+        resolutionNote: String
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.reviewSafetyReport(reportId, nextStatus, resolutionNote)
+                res.onSuccess {
+                    _statusBanner.value = "Report marked as $nextStatus"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to update safety report"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to update safety report"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun reviewVerificationRequest(
+        request: VerificationRequest,
+        approve: Boolean,
+        decisionNote: String
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.reviewVerificationRequest(request, approve, decisionNote)
+                res.onSuccess {
+                    _statusBanner.value = if (approve) {
+                        "Verification approved for ${request.userId.take(10)}"
+                    } else {
+                        "Verification request rejected"
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to process verification request"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to process verification request"
             } finally {
                 _isBusy.value = false
             }
@@ -1141,15 +1297,15 @@ class MarketplaceViewModel(
             try {
                 val res = repository.createEscrowOrder(listing, buyerName, safeZoneName)
                 res.onSuccess { orderId ->
-                    _statusBanner.value = "Escrow hold active for ${listing.title.take(36)}"
+                    _statusBanner.value = "Safe-Meetup order created for ${listing.title.take(36)} (Pay on pickup)"
                     onSuccess(orderId)
                 }.onFailure { err ->
-                    _statusBanner.value = err.localizedMessage ?: "Could not start buyer protection"
+                    _statusBanner.value = err.localizedMessage ?: "Could not create Safe-Meetup order"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _statusBanner.value = e.localizedMessage ?: "Could not start buyer protection"
+                _statusBanner.value = e.localizedMessage ?: "Could not create Safe-Meetup order"
             } finally {
                 _isBusy.value = false
             }
@@ -1167,14 +1323,14 @@ class MarketplaceViewModel(
             try {
                 val res = repository.advanceEscrowOrder(order, nextStatus, safeZoneName)
                 res.onSuccess {
-                    _statusBanner.value = "Escrow updated: ${nextStatus.label}"
+                    _statusBanner.value = "Meetup order updated: ${nextStatus.label}"
                 }.onFailure { err ->
-                    _statusBanner.value = err.localizedMessage ?: "Could not update escrow order"
+                    _statusBanner.value = err.localizedMessage ?: "Could not update meetup order"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _statusBanner.value = e.localizedMessage ?: "Could not update escrow order"
+                _statusBanner.value = e.localizedMessage ?: "Could not update meetup order"
             } finally {
                 _isBusy.value = false
             }

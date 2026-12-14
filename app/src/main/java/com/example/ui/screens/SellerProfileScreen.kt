@@ -31,10 +31,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -47,6 +50,7 @@ import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Verified
@@ -91,14 +95,17 @@ import com.example.model.BusinessPage
 import com.example.model.CheckoutReceipt
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.GuestSyncSummary
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReviewSentiment
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
@@ -152,7 +159,14 @@ fun SellerStudioScreen(
     onPromoteListing: (Listing, PromotionTier, Boolean, String) -> Unit = { _, _, _, _ -> },
     onDeleteListing: (String) -> Unit = {},
     onAdvanceEscrow: (EscrowOrder, EscrowStatus) -> Unit = { _, _ -> },
-    onUnblockUser: (String) -> Unit = {}
+    onUnblockUser: (String) -> Unit = {},
+    isAdmin: Boolean = false,
+    moderationReportsState: UiState<List<SafetyReport>> = UiState.Success(emptyList()),
+    moderationVerificationRequestsState: UiState<List<VerificationRequest>> = UiState.Success(emptyList()),
+    onReviewSafetyReport: (reportId: String, nextStatus: String, note: String) -> Unit = { _, _, _ -> },
+    onReviewVerificationRequest: (request: VerificationRequest, approve: Boolean, note: String) -> Unit = { _, _, _ -> },
+    guestSyncSummary: GuestSyncSummary = GuestSyncSummary(),
+    onSyncGuestData: () -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -277,11 +291,16 @@ fun SellerStudioScreen(
                     ) {
                         VerificationBadge(verified = profile.verified, compact = false)
                     }
+                    val studioReviews = (profileReviewsState as? UiState.Success)?.data.orEmpty()
+                    val studioReviewCount = if (studioReviews.isNotEmpty()) studioReviews.size else profile.reviewCount
+                    val studioRatingAvg = if (studioReviews.isNotEmpty()) studioReviews.map { it.rating }.average() else profile.ratingAverage
+                    val studioPositive = if (studioReviews.isNotEmpty()) studioReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE } else profile.positiveCount
+                    val studioNegative = if (studioReviews.isNotEmpty()) studioReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE } else profile.negativeCount
                     RatingBadge(
-                        ratingAverage = profile.ratingAverage,
-                        reviewCount = profile.reviewCount,
-                        positiveCount = profile.positiveCount,
-                        negativeCount = profile.negativeCount,
+                        ratingAverage = studioRatingAvg,
+                        reviewCount = studioReviewCount,
+                        positiveCount = studioPositive,
+                        negativeCount = studioNegative,
                         compact = false
                     )
                     LastSeenLabel(
@@ -943,7 +962,7 @@ fun SellerStudioScreen(
                         }
                     }
 
-                    // Buyer Protection & Escrow Orders Tracker
+                    // Safe-Meetup Orders Tracker
                     val escrowList = (escrowOrdersState as? UiState.Success)?.data.orEmpty()
                     if (escrowList.isNotEmpty()) {
                         item {
@@ -957,9 +976,11 @@ fun SellerStudioScreen(
                                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                        Text("Buyer Protection & Escrow (${escrowList.size})", style = MaterialTheme.typography.titleMedium)
+                                        Text("Safe-Meetup Orders (${escrowList.size})", style = MaterialTheme.typography.titleMedium)
                                     }
                                     escrowList.take(5).forEach { order ->
+                                        val isBuyer = order.buyerId == currentUserId
+                                        val isSeller = order.sellerId == currentUserId
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
                                             shape = RoundedCornerShape(12.dp),
@@ -1001,14 +1022,20 @@ fun SellerStudioScreen(
                                                             Text("Schedule Meetup", style = MaterialTheme.typography.labelSmall)
                                                         }
                                                     }
-                                                    if (order.buyerId == currentUserId &&
-                                                        (order.statusEnum == EscrowStatus.MEETUP_SCHEDULED || order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED)
-                                                    ) {
+                                                    if (isSeller && (order.statusEnum == EscrowStatus.ESCROW_HELD || order.statusEnum == EscrowStatus.MEETUP_SCHEDULED)) {
+                                                        Button(
+                                                            onClick = { onAdvanceEscrow(order, EscrowStatus.DELIVERED_CONFIRMED) },
+                                                            enabled = !isBusy
+                                                        ) {
+                                                            Text("Mark Handed Over", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                    if (isBuyer && order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED) {
                                                         Button(
                                                             onClick = { onAdvanceEscrow(order, EscrowStatus.RELEASED) },
                                                             enabled = !isBusy
                                                         ) {
-                                                            Text("Confirm & Release", style = MaterialTheme.typography.labelSmall)
+                                                            Text("Confirm Pickup & Complete", style = MaterialTheme.typography.labelSmall)
                                                         }
                                                     }
                                                 }
@@ -1020,7 +1047,7 @@ fun SellerStudioScreen(
                         }
                     }
 
-                    // In-App Checkout Receipts History
+                    // Billing Verification Requests & Receipts History
                     val receipts = (checkoutReceiptsState as? UiState.Success)?.data.orEmpty()
                     if (receipts.isNotEmpty()) {
                         item {
@@ -1034,7 +1061,7 @@ fun SellerStudioScreen(
                                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                        Text("In-App Checkout Receipts", style = MaterialTheme.typography.titleMedium)
+                                        Text("Billing Verification Requests (${receipts.size})", style = MaterialTheme.typography.titleMedium)
                                     }
                                     receipts.take(5).forEach { r ->
                                         Row(
@@ -1044,9 +1071,118 @@ fun SellerStudioScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(r.itemLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                                Text("${r.paymentMethodLabel} · ${r.status}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(
+                                                    "${r.paymentMethodLabel} · ${r.status.replace('_', ' ')}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                             Text(r.formattedTotal, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Authorized Moderator Queue (Visible strictly for server-verified admins)
+                    if (isAdmin) {
+                        item {
+                            val modReports = (moderationReportsState as? UiState.Success)?.data.orEmpty()
+                                .filter { it.status == "SUBMITTED" || it.status == "UNDER_REVIEW" }
+                            val modVerifs = (moderationVerificationRequestsState as? UiState.Success)?.data.orEmpty()
+                                .filter { it.status == "PENDING_REVIEW" }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.5.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(20.dp))
+                                    .testTag("admin_moderation_queue_card")
+                            ) {
+                                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                        Text(
+                                            text = "Moderator Queue (${modReports.size} reports · ${modVerifs.size} verifications)",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
+                                    }
+                                    if (modReports.isEmpty() && modVerifs.isEmpty()) {
+                                        Text(
+                                            text = "All pending safety reports and verification audits have been reviewed.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    modVerifs.take(4).forEach { req ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Verification: ${req.requestedMethod} (${req.countryCode})",
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                                Text(
+                                                    text = "User: ${req.userId.take(14)} · Note: ${req.submittedNote.ifBlank { "No note" }}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = { onReviewVerificationRequest(req, true, "Approved by moderator") },
+                                                        enabled = !isBusy
+                                                    ) {
+                                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Approve", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { onReviewVerificationRequest(req, false, "Rejected — insufficient documentation") },
+                                                        enabled = !isBusy
+                                                    ) {
+                                                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Reject", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    modReports.take(4).forEach { report ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Report (${report.targetType}): ${report.targetLabel}",
+                                                    style = MaterialTheme.typography.titleSmall
+                                                )
+                                                Text(
+                                                    text = "Reason: ${report.reason} · ${report.details.ifBlank { "No details" }}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    Button(
+                                                        onClick = { onReviewSafetyReport(report.id, "RESOLVED", "Reviewed & actioned by moderator") },
+                                                        enabled = !isBusy
+                                                    ) {
+                                                        Text("Resolve", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { onReviewSafetyReport(report.id, "DISMISSED", "No policy violation found") },
+                                                        enabled = !isBusy
+                                                    ) {
+                                                        Text("Dismiss", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1134,6 +1270,40 @@ fun SellerStudioScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
+                                }
+                                if (isCloudSignedIn && guestSyncSummary.hasPendingData) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Local Guest Data Found (${guestSyncSummary.totalPendingItems} item(s))",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Import your offline listings, saved bookmarks, and profile edits into your Google cloud account.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Button(
+                                                onClick = onSyncGuestData,
+                                                enabled = !isBusy,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("sync_guest_data_button")
+                                            ) {
+                                                Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Sync Guest Data to Cloud")
+                                            }
+                                        }
+                                    }
                                 }
                                 if (isCloudSignedIn) {
                                     OutlinedButton(
@@ -1234,7 +1404,7 @@ fun SellerStudioScreen(
         val localFee = plan.localizedMonthlyLabel(activeCurrency, activeCountry)
         AlertDialog(
             onDismissRequest = { pendingPlanCheckout = null },
-            title = { Text("In-App Plan Checkout") },
+            title = { Text("Request Plan Upgrade") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -1243,11 +1413,11 @@ fun SellerStudioScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = plan.perks,
+                        text = "${plan.perks}. Status: Pending Payment Verification — no live card charge occurs in-app; entitlements activate after billing confirmation.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text("Payment Method", style = MaterialTheme.typography.labelLarge)
+                    Text("Preferred Payment Method", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         paymentMethods.forEach { method ->
                             FilterChip(
@@ -1269,7 +1439,7 @@ fun SellerStudioScreen(
                 ) {
                     Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pay $localFee")
+                    Text("Request Plan ($localFee)")
                 }
             },
             dismissButton = {
@@ -1486,8 +1656,10 @@ fun SellerStudioScreen(
                         }
                     }
                     if (gpsProfileHint != null || (profLat != null && profLon != null)) {
+                        val publicLat = LocationPrivacyHelper.roundCoordinate(profLat)
+                        val publicLon = LocationPrivacyHelper.roundCoordinate(profLon)
                         Text(
-                            text = gpsProfileHint ?: "GPS coordinates saved (${String.format(Locale.US, "%.4f", profLat)}, ${String.format(Locale.US, "%.4f", profLon)})",
+                            text = gpsProfileHint ?: "Public area rounded to ~1.1 km (${String.format(Locale.US, "%.2f", publicLat)}, ${String.format(Locale.US, "%.2f", publicLon)}); exact GPS kept private",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -1722,8 +1894,10 @@ fun SellerStudioScreen(
                         }
                         if (bizGpsHint != null || (bizLat != null && bizLon != null)) {
                             Spacer(modifier = Modifier.height(4.dp))
+                            val publicBizLat = LocationPrivacyHelper.roundCoordinate(bizLat)
+                            val publicBizLon = LocationPrivacyHelper.roundCoordinate(bizLon)
                             Text(
-                                text = bizGpsHint ?: "GPS pin saved (${String.format(Locale.US, "%.4f", bizLat)}, ${String.format(Locale.US, "%.4f", bizLon)})",
+                                text = bizGpsHint ?: "Public service pin rounded to ~1.1 km (${String.format(Locale.US, "%.2f", publicBizLat)}, ${String.format(Locale.US, "%.2f", publicBizLon)}); exact GPS kept private",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )

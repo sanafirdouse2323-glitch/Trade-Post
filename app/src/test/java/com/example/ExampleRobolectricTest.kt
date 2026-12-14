@@ -13,7 +13,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.GuestToCloudMigrator
+import com.example.data.local.LocalMarketplaceRepository
+import com.example.data.local.TradePostDatabase
 import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.Listing
@@ -703,5 +707,165 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("listing_qr_code").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("report_listing_button").performScrollTo().assertIsDisplayed()
         assertFalse(sample.sellerId == "buyer_1")
+    }
+
+    @Test
+    fun `room MIGRATION_4_5 preserves existing rows and adds moderation and orderId columns`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        val config = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(4) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS profile_reviews (
+                            id TEXT NOT NULL PRIMARY KEY,
+                            targetUserId TEXT NOT NULL,
+                            reviewerId TEXT NOT NULL,
+                            reviewerName TEXT NOT NULL,
+                            rating INTEGER NOT NULL,
+                            sentiment TEXT NOT NULL,
+                            comment TEXT NOT NULL,
+                            listingTitle TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS safety_reports (
+                            id TEXT NOT NULL PRIMARY KEY,
+                            reporterId TEXT NOT NULL,
+                            targetType TEXT NOT NULL,
+                            targetId TEXT NOT NULL,
+                            targetLabel TEXT NOT NULL,
+                            reason TEXT NOT NULL,
+                            details TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS verification_requests (
+                            id TEXT NOT NULL PRIMARY KEY,
+                            userId TEXT NOT NULL,
+                            requestedMethod TEXT NOT NULL,
+                            submittedNote TEXT NOT NULL,
+                            countryCode TEXT NOT NULL,
+                            status TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        "INSERT INTO profile_reviews VALUES ('rev_v4', 'seller_1', 'buyer_1', 'Anna', 5, 'POSITIVE', 'Great bike!', 'Road Bike', 1700000000000)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO safety_reports VALUES ('rep_v4', 'buyer_1', 'LISTING', 'lst_1', 'Wire Test', 'OFF_PLATFORM_PAYMENT', 'Suspect link', 'SUBMITTED', 1700000000000)"
+                    )
+                    db.execSQL(
+                        "INSERT INTO verification_requests VALUES ('vr_v4', 'seller_1', 'ID_DOCUMENT', 'Passport ref', 'DE', 'PENDING_REVIEW', 1700000000000)"
+                    )
+                }
+
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val helper = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory().create(config)
+        val supportDb = helper.writableDatabase
+        TradePostDatabase.MIGRATION_4_5.migrate(supportDb)
+
+        val cursor = supportDb.query("SELECT id, comment, orderId FROM profile_reviews WHERE id = 'rev_v4'")
+        assertTrue(cursor.moveToFirst())
+        assertEquals("Great bike!", cursor.getString(1))
+        assertEquals("", cursor.getString(2))
+        cursor.close()
+
+        val repCursor = supportDb.query("SELECT id, reviewedBy, resolutionNote FROM safety_reports WHERE id = 'rep_v4'")
+        assertTrue(repCursor.moveToFirst())
+        assertEquals("", repCursor.getString(1))
+        assertEquals("", repCursor.getString(2))
+        repCursor.close()
+
+        val verCursor = supportDb.query("SELECT id, decisionNote FROM verification_requests WHERE id = 'vr_v4'")
+        assertTrue(verCursor.moveToFirst())
+        assertEquals("", verCursor.getString(1))
+        verCursor.close()
+
+        helper.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun `guest to cloud migrator transfers guest data idempotently without duplicates`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val guestRepo = LocalMarketplaceRepository(db.dao())
+        guestRepo.ensureSellerProfile("Local Neighbor")
+        guestRepo.updateSellerProfile(
+            displayName = "Berlin Cyclist",
+            bio = "Restoring commuter bikes",
+            neighborhood = "Kreuzberg, Berlin",
+            responseRate = "Replies in < 30 min",
+            countryCode = "DE",
+            countryName = "Germany",
+            state = "Berlin",
+            city = "Berlin",
+            locality = "Kreuzberg"
+        )
+        val guestProfile = guestRepo.getSellerProfileOnce(LocalMarketplaceRepository.LOCAL_GUEST_UID).getOrNull()!!
+        val createdListingId = guestRepo.createListing(
+            sellerProfile = guestProfile,
+            businessPage = null,
+            title = "Guest Vintage Saddle",
+            description = "Brooks leather saddle lightly used",
+            category = ListingCategory.PRODUCTS,
+            price = 65.0,
+            priceType = PriceType.FIXED,
+            locationName = "Kreuzberg, Berlin",
+            attributes = emptyMap(),
+            tags = listOf("cycling"),
+            promotionTier = PromotionTier.NONE,
+            currencyCode = "EUR",
+            countryCode = "DE"
+        ).getOrThrow()
+        guestRepo.toggleSaveListing(
+            Listing(id = createdListingId, title = "Guest Vintage Saddle", price = 65.0, currencyCode = "EUR"),
+            currentlySaved = false
+        )
+
+        val prefs = context.getSharedPreferences("guest_sync_test_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val migrator = GuestToCloudMigrator(db.dao(), prefs)
+        val cloudTarget = LocalMarketplaceRepository(db.dao(), localUserId = "cloud_google_uid_1")
+        cloudTarget.ensureSellerProfile("Google User")
+
+        val pendingBefore = migrator.getPendingSummary("cloud_google_uid_1")
+        assertTrue(pendingBefore.profileEdited)
+        assertEquals(1, pendingBefore.localListingsCount)
+        assertEquals(1, pendingBefore.localSavedCount)
+
+        val firstRun = migrator.migrateGuestData("cloud_google_uid_1", cloudTarget).getOrThrow()
+        assertTrue(firstRun.syncedProfile)
+        assertEquals(1, firstRun.syncedListingsCount)
+        assertEquals(1, firstRun.syncedSavedCount)
+
+        // Second run must be an idempotent no-op
+        val secondRun = migrator.migrateGuestData("cloud_google_uid_1", cloudTarget).getOrThrow()
+        assertFalse(secondRun.syncedProfile)
+        assertEquals(0, secondRun.syncedListingsCount)
+        assertEquals(0, secondRun.syncedSavedCount)
+        assertEquals(1, db.dao().getListingsBySeller("cloud_google_uid_1").size)
+        assertEquals(1, db.dao().getSavedListingsOnce("cloud_google_uid_1").size)
+
+        db.close()
     }
 }

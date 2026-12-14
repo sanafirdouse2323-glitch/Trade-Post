@@ -12,6 +12,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
@@ -294,6 +296,7 @@ data class ProfileReviewEntity(
     val targetUserId: String,
     val reviewerId: String,
     val reviewerName: String,
+    val orderId: String = "",
     val rating: Int,
     val sentiment: String,
     val comment: String,
@@ -305,6 +308,7 @@ data class ProfileReviewEntity(
         targetUserId = targetUserId,
         reviewerId = reviewerId,
         reviewerName = reviewerName,
+        orderId = orderId,
         rating = rating,
         sentiment = sentiment,
         comment = comment,
@@ -421,6 +425,9 @@ data class SafetyReportEntity(
     val reason: String,
     val details: String,
     val status: String = "OPEN",
+    val reviewedBy: String = "",
+    val resolutionNote: String = "",
+    val updatedAtMillis: Long = 0L,
     val createdAtMillis: Long
 ) {
     fun toModel(): SafetyReport = SafetyReport(
@@ -432,6 +439,9 @@ data class SafetyReportEntity(
         reason = reason,
         details = details,
         status = status,
+        reviewedBy = reviewedBy,
+        resolutionNote = resolutionNote,
+        updatedAt = if (updatedAtMillis > 0L) updatedAtMillis.toTimestamp() else null,
         createdAt = createdAtMillis.toTimestamp()
     )
 }
@@ -462,6 +472,9 @@ data class VerificationRequestEntity(
     val submittedNote: String,
     val countryCode: String,
     val status: String = "PENDING_REVIEW",
+    val reviewedBy: String = "",
+    val decisionNote: String = "",
+    val updatedAtMillis: Long = 0L,
     val createdAtMillis: Long
 ) {
     fun toModel(): VerificationRequest = VerificationRequest(
@@ -471,6 +484,9 @@ data class VerificationRequestEntity(
         submittedNote = submittedNote,
         countryCode = countryCode,
         status = status,
+        reviewedBy = reviewedBy,
+        decisionNote = decisionNote,
+        updatedAt = if (updatedAtMillis > 0L) updatedAtMillis.toTimestamp() else null,
         createdAt = createdAtMillis.toTimestamp()
     )
 }
@@ -486,7 +502,7 @@ data class CheckoutReceiptEntity(
     val currencyCode: String,
     val formattedTotal: String,
     val paymentMethodLabel: String,
-    val status: String = "COMPLETED",
+    val status: String = "PENDING_PAYMENT_VERIFICATION",
     val createdAtMillis: Long
 ) {
     fun toModel(): CheckoutReceipt = CheckoutReceipt(
@@ -579,6 +595,9 @@ interface TradePostDao {
     @Query("SELECT * FROM saved_listings WHERE userId = :userId ORDER BY savedAtMillis DESC")
     fun observeSavedListings(userId: String): Flow<List<SavedListingEntity>>
 
+    @Query("SELECT * FROM saved_listings WHERE userId = :userId ORDER BY savedAtMillis DESC")
+    suspend fun getSavedListingsOnce(userId: String): List<SavedListingEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSavedListing(saved: SavedListingEntity)
 
@@ -645,6 +664,12 @@ interface TradePostDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity)
 
+    @Query("SELECT * FROM safety_reports ORDER BY createdAtMillis DESC")
+    fun observeAllSafetyReports(): Flow<List<SafetyReportEntity>>
+
+    @Query("SELECT * FROM safety_reports WHERE id = :reportId LIMIT 1")
+    suspend fun getSafetyReportById(reportId: String): SafetyReportEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSafetyReport(report: SafetyReportEntity)
 
@@ -659,6 +684,12 @@ interface TradePostDao {
 
     @Query("SELECT * FROM verification_requests WHERE userId = :userId ORDER BY createdAtMillis DESC")
     fun observeVerificationRequests(userId: String): Flow<List<VerificationRequestEntity>>
+
+    @Query("SELECT * FROM verification_requests ORDER BY createdAtMillis DESC")
+    fun observeAllVerificationRequests(): Flow<List<VerificationRequestEntity>>
+
+    @Query("SELECT * FROM verification_requests WHERE id = :requestId LIMIT 1")
+    suspend fun getVerificationRequestById(requestId: String): VerificationRequestEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertVerificationRequest(request: VerificationRequestEntity)
@@ -695,7 +726,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -706,6 +737,132 @@ abstract class TradePostDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: TradePostDatabase? = null
 
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            table: String,
+            column: String,
+            definition: String
+        ) {
+            db.query("PRAGMA table_info(`$table`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0 && cursor.getString(nameIdx) == column) return
+                }
+            }
+            db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $definition")
+        }
+
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "seller_profiles", "countryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "seller_profiles", "countryName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "seller_profiles", "state", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "seller_profiles", "city", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "seller_profiles", "locality", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "countryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "countryName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "state", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "city", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "locality", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "currencyCode", "TEXT NOT NULL DEFAULT 'EUR'")
+                addColumnIfMissing(db, "listings", "countryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "countryName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "state", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "city", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "locality", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "listings", "photoUrls", "TEXT NOT NULL DEFAULT '[]'")
+                addColumnIfMissing(db, "listings", "safeZoneName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "buyerProtectionEnabled", "INTEGER NOT NULL DEFAULT 1")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `listing_comments` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `listingId` TEXT NOT NULL,
+                        `authorId` TEXT NOT NULL,
+                        `authorName` TEXT NOT NULL,
+                        `text` TEXT NOT NULL,
+                        `commentKind` TEXT NOT NULL DEFAULT 'QUESTION',
+                        `rating` INTEGER,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "saved_listings", "currencyCode", "TEXT NOT NULL DEFAULT 'EUR'")
+                addColumnIfMissing(db, "saved_listings", "countryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "saved_listings", "countryName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "saved_listings", "state", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "saved_listings", "city", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "saved_listings", "locality", "TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `checkout_receipts` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `userId` TEXT NOT NULL,
+                        `itemType` TEXT NOT NULL,
+                        `itemLabel` TEXT NOT NULL,
+                        `listingId` TEXT,
+                        `amount` REAL NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `formattedTotal` TEXT NOT NULL,
+                        `paymentMethodLabel` TEXT NOT NULL,
+                        `status` TEXT NOT NULL DEFAULT 'PENDING_PAYMENT_VERIFICATION',
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `escrow_orders` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `listingId` TEXT NOT NULL,
+                        `listingTitle` TEXT NOT NULL,
+                        `buyerId` TEXT NOT NULL,
+                        `buyerName` TEXT NOT NULL,
+                        `sellerId` TEXT NOT NULL,
+                        `sellerName` TEXT NOT NULL,
+                        `participantUids` TEXT NOT NULL,
+                        `amount` REAL NOT NULL,
+                        `currencyCode` TEXT NOT NULL,
+                        `formattedAmount` TEXT NOT NULL,
+                        `safeZoneName` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "profile_reviews", "orderId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "safety_reports", "reviewedBy", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "safety_reports", "resolutionNote", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "safety_reports", "updatedAtMillis", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "verification_requests", "reviewedBy", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "verification_requests", "decisionNote", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "verification_requests", "updatedAtMillis", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5
+        )
+
         fun getInstance(context: Context): TradePostDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -713,7 +870,7 @@ abstract class TradePostDatabase : RoomDatabase() {
                     TradePostDatabase::class.java,
                     "tradepost_local.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(*ALL_MIGRATIONS)
                     .build()
                     .also { INSTANCE = it }
             }

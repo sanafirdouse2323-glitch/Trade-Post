@@ -1303,7 +1303,7 @@ fun ChatThreadScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Live Spoken Voice Translator",
+                                text = "Push-to-Talk Voice Translator",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1424,7 +1424,7 @@ fun ChatThreadScreen(
                         Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Safety Alert: Keep payments inside LocalTrust",
+                                text = "Keyword & link heuristic alert — verify in person",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.Bold
@@ -1473,11 +1473,8 @@ fun ChatThreadScreen(
                                     )
                                 }
                                 val nextAction = when {
-                                    isBuyer && activeEscrowOrder.statusEnum in listOf(
-                                        EscrowStatus.ESCROW_HELD,
-                                        EscrowStatus.MEETUP_SCHEDULED,
-                                        EscrowStatus.DELIVERED_CONFIRMED
-                                    ) -> "Confirm & Release" to EscrowStatus.RELEASED
+                                    isBuyer && activeEscrowOrder.statusEnum == EscrowStatus.DELIVERED_CONFIRMED ->
+                                        "Confirm Pickup & Complete" to EscrowStatus.RELEASED
                                     !isBuyer && activeEscrowOrder.statusEnum == EscrowStatus.ESCROW_HELD ->
                                         "Schedule Meetup" to EscrowStatus.MEETUP_SCHEDULED
                                     !isBuyer && activeEscrowOrder.statusEnum == EscrowStatus.MEETUP_SCHEDULED ->

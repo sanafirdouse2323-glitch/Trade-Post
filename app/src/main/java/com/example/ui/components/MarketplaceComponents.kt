@@ -378,12 +378,12 @@ fun BuyerProtectionBadge(
         ) {
             Icon(
                 imageVector = Icons.Filled.Security,
-                contentDescription = "Buyer Protection Escrow",
+                contentDescription = "Safe Meetup Tracker",
                 tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(if (compact) 11.dp else 13.dp)
             )
             Text(
-                text = if (compact) "ESCROW" else "BUYER PROTECTION",
+                text = if (compact) "SAFE MEETUP" else "SAFE-MEETUP ORDER",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                 fontWeight = FontWeight.Bold

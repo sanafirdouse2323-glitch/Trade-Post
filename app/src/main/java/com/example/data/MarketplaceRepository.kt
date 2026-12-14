@@ -15,6 +15,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -24,6 +25,7 @@ import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
@@ -44,7 +46,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import kotlin.math.roundToInt
 
 class MarketplaceRepository(
     private val db: FirebaseFirestore,
@@ -380,6 +381,49 @@ class MarketplaceRepository(
         )
     }
 
+    override fun observeIsAdmin(): Flow<Boolean> = flow {
+        val uid = requireUserId()
+        val path = "admins/$uid"
+        emitAll(
+            db.collection("admins").document(uid)
+                .snapshots()
+                .map { snap -> snap.exists() }
+                .catch { emit(false) }
+        )
+    }
+
+    override fun observeAllSafetyReports(): Flow<List<SafetyReport>> = flow {
+        val uid = requireUserId()
+        val path = "reports"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        SafetyReport::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    override fun observeAllVerificationRequests(): Flow<List<VerificationRequest>> = flow {
+        val uid = requireUserId()
+        val path = "verificationRequests"
+        emitAll(
+            db.collection(path)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        VerificationRequest::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
     override suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?> {
         val path = "sellers/$userId"
         return try {
@@ -522,6 +566,26 @@ class MarketplaceRepository(
         }
     }
 
+    private suspend fun savePrivateExactLocation(
+        uid: String,
+        latitude: Double?,
+        longitude: Double?
+    ) {
+        if (!LocationPrivacyHelper.isValidCoordinate(latitude, longitude)) return
+        runCatching {
+            db.collection("users").document(uid).collection("private").document("location")
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "latitude" to latitude!!.coerceIn(-90.0, 90.0),
+                        "longitude" to longitude!!.coerceIn(-180.0, 180.0),
+                        "accuracyLabel" to "Exact GPS (owner-private only)",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
+    }
+
     override suspend fun updateSellerProfile(
         displayName: String,
         bio: String,
@@ -560,11 +624,12 @@ class MarketplaceRepository(
             if (state.isNotBlank()) updates["state"] = state.trim().take(80)
             if (city.isNotBlank()) updates["city"] = city.trim().take(80)
             if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
-            if (latitude != null && longitude != null) {
-                updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
+            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)?.let { (pubLat, pubLon) ->
+                updates["latitude"] = pubLat
+                updates["longitude"] = pubLon
             }
             db.collection("sellers").document(uid).update(updates).await()
+            savePrivateExactLocation(uid, latitude, longitude)
             val sellerSnap = db.collection("sellers").document(uid).get().await()
             val bizSnap = db.collection("businesses").document(uid).get().await()
             val isActiveBiz = sellerSnap.getString("accountType") == AccountType.BUSINESS.name &&
@@ -657,10 +722,7 @@ class MarketplaceRepository(
 
             ensureSellerDocExists(uid, cleanName)
             val sellerSnap = db.collection("sellers").document(uid).get().await()
-            val sellerRating = sellerSnap.getDouble("ratingAverage") ?: 0.0
-            val sellerReviewCount = sellerSnap.getLong("reviewCount") ?: 0L
-            val sellerPositive = sellerSnap.getLong("positiveCount") ?: 0L
-            val sellerNegative = sellerSnap.getLong("negativeCount") ?: 0L
+            val serverPlanTier = sellerSnap.getString("monetizationPlan") ?: MonetizationPlan.FREE.name
 
             val cleanCountryCode = countryCode.trim().uppercase().take(8)
                 .ifBlank { sellerSnap.getString("countryCode").orEmpty() }
@@ -669,11 +731,12 @@ class MarketplaceRepository(
             val cleanState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("state").orEmpty() }
             val cleanCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("city").orEmpty() }
             val cleanLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanNeighborhood else sellerSnap.getString("locality").orEmpty() }
+            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
 
             val docRef = db.collection("businesses").document(uid)
             val existing = docRef.get().await()
             if (existing.exists()) {
-                // Server-locked verified: omit verified on client update
+                // Server-locked verified, planTier, and rating aggregates: omit on client update
                 val updates = mutableMapOf<String, Any>(
                     "businessName" to cleanName,
                     "tagline" to tagline.trim().take(120),
@@ -685,7 +748,6 @@ class MarketplaceRepository(
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
                     "active" to active,
-                    "planTier" to currentPlan.name,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -694,13 +756,13 @@ class MarketplaceRepository(
                 if (cleanState.isNotEmpty()) updates["state"] = cleanState
                 if (cleanCity.isNotEmpty()) updates["city"] = cleanCity
                 if (cleanLocality.isNotEmpty()) updates["locality"] = cleanLocality
-                if (latitude != null && longitude != null) {
-                    updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                    updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
+                if (obfuscatedCoords != null) {
+                    updates["latitude"] = obfuscatedCoords.first
+                    updates["longitude"] = obfuscatedCoords.second
                 }
                 docRef.update(updates).await()
             } else {
-                // Server-locked verified: always initialize false
+                // Server-locked verified & ratings: always initialize defaults on client create
                 val payload = mutableMapOf<String, Any>(
                     "ownerId" to uid,
                     "businessName" to cleanName,
@@ -713,12 +775,12 @@ class MarketplaceRepository(
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
                     "active" to active,
-                    "planTier" to currentPlan.name,
+                    "planTier" to serverPlanTier,
                     "verified" to false,
-                    "ratingAverage" to sellerRating,
-                    "reviewCount" to sellerReviewCount,
-                    "positiveCount" to sellerPositive,
-                    "negativeCount" to sellerNegative,
+                    "ratingAverage" to 0.0,
+                    "reviewCount" to 0L,
+                    "positiveCount" to 0L,
+                    "negativeCount" to 0L,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -728,9 +790,9 @@ class MarketplaceRepository(
                 if (cleanState.isNotEmpty()) payload["state"] = cleanState
                 if (cleanCity.isNotEmpty()) payload["city"] = cleanCity
                 if (cleanLocality.isNotEmpty()) payload["locality"] = cleanLocality
-                if (latitude != null && longitude != null) {
-                    payload["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                    payload["longitude"] = longitude.coerceIn(-180.0, 180.0)
+                if (obfuscatedCoords != null) {
+                    payload["latitude"] = obfuscatedCoords.first
+                    payload["longitude"] = obfuscatedCoords.second
                 }
                 docRef.set(payload).await()
             }
@@ -741,11 +803,12 @@ class MarketplaceRepository(
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (latitude != null && longitude != null) {
-                sellerUpdates["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                sellerUpdates["longitude"] = longitude.coerceIn(-180.0, 180.0)
+            if (obfuscatedCoords != null) {
+                sellerUpdates["latitude"] = obfuscatedCoords.first
+                sellerUpdates["longitude"] = obfuscatedCoords.second
             }
             sellerRef.update(sellerUpdates).await()
+            savePrivateExactLocation(uid, latitude, longitude)
 
             val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
             val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
@@ -825,6 +888,7 @@ class MarketplaceRepository(
 
             val resolvedLat = latitude ?: sellerProfile.latitude
             val resolvedLon = longitude ?: sellerProfile.longitude
+            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(resolvedLat, resolvedLon)
             val resolvedCountryCode = countryCode.trim().uppercase().take(8).ifBlank { sellerProfile.countryCode }
             val resolvedCountryName = countryName.trim().take(60)
                 .ifBlank { MarketplaceRegions.findCountry(resolvedCountryCode)?.name ?: sellerProfile.countryName }
@@ -837,28 +901,27 @@ class MarketplaceRepository(
             val wantsPremium = promotionTier != PromotionTier.NONE
             val effectiveTier: PromotionTier
             val paymentMode: PremiumPaymentMode
-            val oneTimeAmount: Double
+            var pendingBoostAmount = 0.0
             var creditsToDeduct = 0L
 
             if (!wantsPremium) {
                 effectiveTier = PromotionTier.NONE
                 paymentMode = PremiumPaymentMode.NONE
-                oneTimeAmount = 0.0
             } else if (payOneTime) {
-                effectiveTier = promotionTier
-                paymentMode = PremiumPaymentMode.ONE_TIME_PAID
-                oneTimeAmount = promotionTier.localizedOneTimeAmount(resolvedCurrency, resolvedCountryCode)
+                // Paid boost creates a PENDING_PAYMENT_VERIFICATION intent; boost unlocks only after backend payment verification.
+                effectiveTier = PromotionTier.NONE
+                paymentMode = PremiumPaymentMode.NONE
+                pendingBoostAmount = promotionTier.localizedOneTimeAmount(resolvedCurrency, resolvedCountryCode)
             } else if (sellerProfile.promoCredits >= promotionTier.creditCost) {
                 effectiveTier = promotionTier
                 paymentMode = PremiumPaymentMode.PLAN_CREDIT
-                oneTimeAmount = 0.0
                 creditsToDeduct = promotionTier.creditCost
             } else {
                 val localLabel = promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountryCode)
                 throw IllegalArgumentException("Not enough plan boost credits. Choose Pay One-Time ($localLabel) or upgrade your plan.")
             }
 
-            // Server-locked sellerVerified: always false on client create
+            // Server-locked sellerVerified & reputation fields: always defaults on client create
             val payload = mutableMapOf<String, Any>(
                 "sellerId" to uid,
                 "sellerName" to identity.sellerName,
@@ -879,12 +942,12 @@ class MarketplaceRepository(
                 "promotionTier" to effectiveTier.name,
                 "promoted" to (effectiveTier != PromotionTier.NONE),
                 "premiumPaymentMode" to paymentMode.name,
-                "oneTimePaidAmount" to oneTimeAmount,
+                "oneTimePaidAmount" to 0.0,
                 "status" to ListingStatus.ACTIVE.name,
                 "inquiriesCount" to 0L,
                 "sellerVerified" to false,
-                "sellerRating" to sellerProfile.ratingAverage,
-                "sellerReviewCount" to sellerProfile.reviewCount.toLong(),
+                "sellerRating" to 0.0,
+                "sellerReviewCount" to 0L,
                 "sellerLastSeenAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -897,9 +960,9 @@ class MarketplaceRepository(
             if (identity.businessId != null) {
                 payload["businessId"] = identity.businessId
             }
-            if (resolvedLat != null && resolvedLon != null) {
-                payload["latitude"] = resolvedLat.coerceIn(-90.0, 90.0)
-                payload["longitude"] = resolvedLon.coerceIn(-180.0, 180.0)
+            if (obfuscatedCoords != null) {
+                payload["latitude"] = obfuscatedCoords.first
+                payload["longitude"] = obfuscatedCoords.second
             }
 
             val batch = db.batch()
@@ -912,25 +975,26 @@ class MarketplaceRepository(
                 sellerUpdates["promoCredits"] = (sellerProfile.promoCredits - creditsToDeduct).coerceAtLeast(0L)
             }
             batch.update(db.collection("sellers").document(uid), sellerUpdates)
-            if (paymentMode == PremiumPaymentMode.ONE_TIME_PAID && oneTimeAmount > 0.0) {
+            if (payOneTime && pendingBoostAmount > 0.0) {
                 val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
                 batch.set(
                     receiptRef,
                     mapOf(
                         "userId" to uid,
                         "itemType" to CheckoutItemType.PROMO_BOOST.name,
-                        "itemLabel" to "${effectiveTier.label} (${clean.title.take(48)})",
+                        "itemLabel" to "${promotionTier.label} (${clean.title.take(48)})",
                         "listingId" to docRef.id,
-                        "amount" to oneTimeAmount,
+                        "amount" to pendingBoostAmount,
                         "currencyCode" to resolvedCurrency,
-                        "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(oneTimeAmount, resolvedCurrency, resolvedCountryCode),
-                        "paymentMethodLabel" to "Google Pay · LocalTrust Checkout",
-                        "status" to "COMPLETED",
+                        "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
+                        "paymentMethodLabel" to "Google Play Billing · Pending Server Verification",
+                        "status" to "PENDING_PAYMENT_VERIFICATION",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
             batch.commit().await()
+            savePrivateExactLocation(uid, latitude, longitude)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -1009,9 +1073,9 @@ class MarketplaceRepository(
             if (state.isNotBlank()) updates["state"] = state.trim().take(80)
             if (city.isNotBlank()) updates["city"] = city.trim().take(80)
             if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
-            if (latitude != null && longitude != null) {
-                updates["latitude"] = latitude.coerceIn(-90.0, 90.0)
-                updates["longitude"] = longitude.coerceIn(-180.0, 180.0)
+            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)?.let { (pubLat, pubLon) ->
+                updates["latitude"] = pubLat
+                updates["longitude"] = pubLon
             }
             db.collection("listings").document(listingId).update(updates).await()
             Result.success(Unit)
@@ -1063,39 +1127,12 @@ class MarketplaceRepository(
             require(tier != PromotionTier.NONE) { "Select a promotion tier" }
             val resolvedCountry = countryCode.trim().uppercase().ifBlank { sellerProfile.countryCode.ifBlank { "DE" } }
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank { sellerProfile.effectiveCurrencyCode }
-            if (!payOneTime) {
-                require(sellerProfile.promoCredits >= tier.creditCost) {
-                    "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or upgrade your plan."
-                }
-            }
             ensureSellerDocExists(uid, sellerProfile.displayName)
-            val paymentMode = if (payOneTime) PremiumPaymentMode.ONE_TIME_PAID else PremiumPaymentMode.PLAN_CREDIT
-            val oneTimeAmount = if (payOneTime) tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry) else 0.0
 
-            val batch = db.batch()
-            batch.update(
-                db.collection("listings").document(listingId),
-                mapOf(
-                    "promotionTier" to tier.name,
-                    "promoted" to true,
-                    "premiumPaymentMode" to paymentMode.name,
-                    "oneTimePaidAmount" to oneTimeAmount,
-                    "sellerLastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val sellerUpdates = mutableMapOf<String, Any>(
-                "lastSeenAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!payOneTime) {
-                sellerUpdates["promoCredits"] = (sellerProfile.promoCredits - tier.creditCost).coerceAtLeast(0L)
-            }
-            batch.update(db.collection("sellers").document(uid), sellerUpdates)
-            if (payOneTime && oneTimeAmount > 0.0) {
+            if (payOneTime) {
+                val oneTimeAmount = tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry)
                 val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
-                batch.set(
-                    receiptRef,
+                receiptRef.set(
                     mapOf(
                         "userId" to uid,
                         "itemType" to CheckoutItemType.PROMO_BOOST.name,
@@ -1104,12 +1141,38 @@ class MarketplaceRepository(
                         "amount" to oneTimeAmount,
                         "currencyCode" to resolvedCurrency,
                         "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(oneTimeAmount, resolvedCurrency, resolvedCountry),
-                        "paymentMethodLabel" to paymentMethodLabel.trim().take(80).ifBlank { "Google Pay · LocalTrust Checkout" },
-                        "status" to "COMPLETED",
+                        "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { "Google Play Billing · Pending Server Verification" },
+                        "status" to "PENDING_PAYMENT_VERIFICATION",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                )
+                ).await()
+                return Result.success(Unit)
             }
+
+            require(sellerProfile.promoCredits >= tier.creditCost) {
+                "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
+            }
+
+            val batch = db.batch()
+            batch.update(
+                db.collection("listings").document(listingId),
+                mapOf(
+                    "promotionTier" to tier.name,
+                    "promoted" to true,
+                    "premiumPaymentMode" to PremiumPaymentMode.PLAN_CREDIT.name,
+                    "oneTimePaidAmount" to 0.0,
+                    "sellerLastSeenAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("sellers").document(uid),
+                mapOf(
+                    "promoCredits" to (sellerProfile.promoCredits - tier.creditCost).coerceAtLeast(0L),
+                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1146,65 +1209,52 @@ class MarketplaceRepository(
         paymentMethodLabel: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "sellers/$uid"
+        val path = "users/$uid/checkouts"
         return try {
             ensureSellerDocExists(uid, "Local Neighbor")
-            val newCredits = (currentCredits + plan.bonusCredits).coerceAtMost(1000L)
             val resolvedCountry = countryCode.trim().uppercase().ifBlank { "DE" }
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank {
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
             val localizedAmount = plan.localizedMonthlyAmount(resolvedCurrency, resolvedCountry)
 
-            val batch = db.batch()
-            batch.update(
-                db.collection("sellers").document(uid),
-                mapOf(
-                    "monetizationPlan" to plan.name,
-                    "promoCredits" to newCredits,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            if (hasBusinessPage) {
-                batch.update(
-                    db.collection("businesses").document(uid),
+            if (plan == MonetizationPlan.FREE || localizedAmount <= 0.0) {
+                db.collection("sellers").document(uid).update(
                     mapOf(
-                        "planTier" to plan.name,
                         "lastSeenAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
+                ).await()
+                return Result.success(Unit)
             }
-            if (localizedAmount > 0.0) {
-                val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
-                batch.set(
-                    receiptRef,
-                    mapOf(
-                        "userId" to uid,
-                        "itemType" to CheckoutItemType.PLAN_UPGRADE.name,
-                        "itemLabel" to "${plan.label} Monthly Plan",
-                        "amount" to localizedAmount,
-                        "currencyCode" to resolvedCurrency,
-                        "formattedTotal" to plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
-                        "paymentMethodLabel" to paymentMethodLabel.trim().take(80).ifBlank { "Google Pay · LocalTrust Checkout" },
-                        "status" to "COMPLETED",
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
+
+            // Paid subscription tiers must be verified server-side before planTier or credits unlock.
+            val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
+            receiptRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "itemType" to CheckoutItemType.PLAN_UPGRADE.name,
+                    "itemLabel" to "${plan.label} Monthly Plan",
+                    "amount" to localizedAmount,
+                    "currencyCode" to resolvedCurrency,
+                    "formattedTotal" to plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
+                    "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { "Google Play Billing · Pending Server Verification" },
+                    "status" to "PENDING_PAYMENT_VERIFICATION",
+                    "createdAt" to FieldValue.serverTimestamp()
                 )
-            }
-            batch.commit().await()
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
 
     override suspend fun submitProfileReview(
         targetUserId: String,
+        orderId: String,
         reviewerName: String,
         rating: Int,
         sentiment: ReviewSentiment,
@@ -1212,23 +1262,39 @@ class MarketplaceRepository(
         listingTitle: String
     ): Result<Unit> {
         val reviewerId = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanOrderId = orderId.trim()
         val path = "sellers/$targetUserId/reviews"
         return try {
             require(targetUserId.isNotBlank() && targetUserId != reviewerId) {
                 "You cannot review your own profile."
             }
+            require(cleanOrderId.isNotBlank()) {
+                "Complete a safe-meetup order with this seller before submitting a review."
+            }
+            val orderSnap = db.collection("orders").document(cleanOrderId).get().await()
+            require(orderSnap.exists()) { "Verified order not found." }
+            require(orderSnap.getString("status") == EscrowStatus.RELEASED.name) {
+                "You can review this seller after confirming meetup completion."
+            }
+            require(orderSnap.getString("buyerId") == reviewerId && orderSnap.getString("sellerId") == targetUserId) {
+                "Only the buyer of a completed order can review this seller."
+            }
+
             val cleanComment = comment.trim().take(400)
             require(cleanComment.length >= 3) { "Review comment must be at least 3 characters." }
             val cleanRating = rating.coerceIn(1, 5)
             val cleanReviewer = reviewerName.trim().take(60).ifBlank { "Verified Neighbor" }
             val cleanListingTitle = listingTitle.trim().take(100)
+                .ifBlank { orderSnap.getString("listingTitle").orEmpty().take(100) }
 
+            val reviewDocId = "${cleanOrderId}_$reviewerId"
             val reviewRef = db.collection("sellers").document(targetUserId)
-                .collection("reviews").document()
+                .collection("reviews").document(reviewDocId)
             val payload = mutableMapOf<String, Any>(
                 "targetUserId" to targetUserId,
                 "reviewerId" to reviewerId,
                 "reviewerName" to cleanReviewer,
+                "orderId" to cleanOrderId,
                 "rating" to cleanRating,
                 "sentiment" to sentiment.name,
                 "comment" to cleanComment,
@@ -1238,34 +1304,6 @@ class MarketplaceRepository(
                 payload["listingTitle"] = cleanListingTitle
             }
             reviewRef.set(payload).await()
-
-            val allSnap = db.collection("sellers").document(targetUserId)
-                .collection("reviews").get().await()
-            val allReviews = allSnap.toObjects(ProfileReview::class.java)
-            val total = allReviews.size
-            val pos = allReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
-            val neg = allReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE }
-            val avg = if (total == 0) 0.0 else ((allReviews.sumOf { it.rating }.toDouble() / total) * 10.0).roundToInt() / 10.0
-
-            val sellerUpdates = mapOf(
-                "ratingAverage" to avg,
-                "reviewCount" to total.toLong(),
-                "positiveCount" to pos.toLong(),
-                "negativeCount" to neg.toLong(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            val targetSellerRef = db.collection("sellers").document(targetUserId)
-            if (targetSellerRef.get().await().exists()) {
-                targetSellerRef.update(sellerUpdates).await()
-            }
-            val bizRef = db.collection("businesses").document(targetUserId)
-            try {
-                if (bizRef.get().await().exists()) {
-                    bizRef.update(sellerUpdates).await()
-                }
-            } catch (_: Exception) {
-            }
-
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1614,7 +1652,37 @@ class MarketplaceRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "orders/${order.id}"
         return try {
-            require(uid in order.participantUids) { "Only order participants can update escrow status." }
+            require(uid in order.participantUids) { "Only order participants can update meetup status." }
+            when (nextStatus) {
+                EscrowStatus.RELEASED -> {
+                    require(uid == order.buyerId) { "Only the buyer can mark a meetup order complete." }
+                    require(order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED) {
+                        "Seller must confirm item handover before the buyer marks the meetup complete."
+                    }
+                }
+                EscrowStatus.DELIVERED_CONFIRMED -> {
+                    require(uid == order.sellerId) { "Only the seller can mark handover complete." }
+                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                        "Invalid transition to handover confirmation."
+                    }
+                }
+                EscrowStatus.MEETUP_SCHEDULED -> {
+                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                        "Meetup can only be scheduled from a reserved order."
+                    }
+                }
+                EscrowStatus.CANCELLED -> {
+                    require(order.statusEnum == EscrowStatus.ESCROW_HELD) {
+                        "Only newly reserved orders can be cancelled directly."
+                    }
+                }
+                EscrowStatus.DISPUTED -> {
+                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED, EscrowStatus.DELIVERED_CONFIRMED)) {
+                        "Order is already finalized."
+                    }
+                }
+                EscrowStatus.ESCROW_HELD -> Unit
+            }
             val updates = mutableMapOf<String, Any>(
                 "status" to nextStatus.name,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1623,6 +1691,94 @@ class MarketplaceRepository(
                 updates["safeZoneName"] = safeZoneName.trim().take(120)
             }
             db.collection("orders").document(order.id).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Authorized Moderator Actions ---
+
+    override suspend fun reviewSafetyReport(
+        reportId: String,
+        nextStatus: String,
+        resolutionNote: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "reports/$reportId"
+        return try {
+            require(nextStatus in listOf("UNDER_REVIEW", "RESOLVED", "DISMISSED")) {
+                "Invalid report moderation status."
+            }
+            db.collection("reports").document(reportId).update(
+                mapOf(
+                    "status" to nextStatus,
+                    "reviewedBy" to uid,
+                    "resolutionNote" to resolutionNote.trim().take(400),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun reviewVerificationRequest(
+        request: VerificationRequest,
+        approve: Boolean,
+        decisionNote: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "verificationRequests/${request.id}"
+        return try {
+            val nextStatus = if (approve) "APPROVED" else "REJECTED"
+            val sellerRef = db.collection("sellers").document(request.userId)
+            val bizRef = db.collection("businesses").document(request.userId)
+            val sellerSnap = sellerRef.get().await()
+            val bizSnap = bizRef.get().await()
+
+            val batch = db.batch()
+            batch.update(
+                db.collection("verificationRequests").document(request.id),
+                mapOf(
+                    "status" to nextStatus,
+                    "reviewedBy" to uid,
+                    "decisionNote" to decisionNote.trim().take(400),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (approve && sellerSnap.exists()) {
+                val methodLabel = when (request.requestedMethod) {
+                    VerificationMethodOption.BUSINESS_REGISTRY.name -> "Verified Business Registry"
+                    VerificationMethodOption.COMMUNITY_VOUCH.name -> "Local Partner Audit"
+                    else -> "Moderator ID Check"
+                }
+                batch.update(
+                    sellerRef,
+                    mapOf(
+                        "verified" to true,
+                        "verificationMethod" to methodLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                if (bizSnap.exists()) {
+                    batch.update(
+                        bizRef,
+                        mapOf(
+                            "verified" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1651,10 +1807,6 @@ class MarketplaceRepository(
                 val priceType: PriceType,
                 val attrs: Map<String, String>,
                 val tags: List<String>,
-                val promoted: Boolean,
-                val tier: PromotionTier,
-                val paymentMode: PremiumPaymentMode,
-                val oneTimePaidUsd: Double,
                 val countryCode: String,
                 val state: String,
                 val city: String,
@@ -1673,10 +1825,6 @@ class MarketplaceRepository(
                     PriceType.NEGOTIABLE,
                     mapOf("condition" to "Like New", "brand" to "Berliner Holzwerk", "delivery" to "Both"),
                     listOf("oak", "workbench", "berlin", "furniture"),
-                    true,
-                    PromotionTier.FEATURED_TOP,
-                    PremiumPaymentMode.PLAN_CREDIT,
-                    0.0,
                     "DE", "Berlin", "Berlin", "Kreuzberg", "Alexanderplatz Police Post", 52.4986, 13.4034
                 ),
                 SeedSpec(
@@ -1687,10 +1835,6 @@ class MarketplaceRepository(
                     PriceType.NEGOTIABLE,
                     mapOf("fuelType" to "Manual Bike", "year" to "2023", "mileage" to "190 mi"),
                     listOf("brompton", "london", "commuter"),
-                    true,
-                    PromotionTier.SPOTLIGHT,
-                    PremiumPaymentMode.ONE_TIME_PAID,
-                    4.99,
                     "GB", "England", "London", "Shoreditch", "King's Cross St Pancras Atrium", 51.5246, -0.0780
                 ),
                 SeedSpec(
@@ -1701,10 +1845,6 @@ class MarketplaceRepository(
                     PriceType.FIXED,
                     mapOf("pricingModel" to "Fixed Quote", "availability" to "Flexible", "experience" to "10+ yrs Klang Valley"),
                     listOf("aircond", "pj", "malaysia"),
-                    false,
-                    PromotionTier.NONE,
-                    PremiumPaymentMode.NONE,
-                    0.0,
                     "MY", "Selangor", "Petaling Jaya", "SS2", "KL Sentral Transit Concourse", 3.1173, 101.6227
                 ),
                 SeedSpec(
@@ -1715,10 +1855,6 @@ class MarketplaceRepository(
                     PriceType.NEGOTIABLE,
                     mapOf("condition" to "Like New", "brand" to "Nordic Craft", "delivery" to "Local Pickup"),
                     listOf("stockholm", "birch", "desk"),
-                    false,
-                    PromotionTier.NONE,
-                    PremiumPaymentMode.NONE,
-                    0.0,
                     "SE", "Stockholm County", "Stockholm", "Södermalm", "Stockholm Central Station Safe Point", 59.3171, 18.0686
                 ),
                 SeedSpec(
@@ -1729,10 +1865,6 @@ class MarketplaceRepository(
                     PriceType.HOURLY,
                     mapOf("pricingModel" to "Hourly", "availability" to "Weekdays", "experience" to "12 yrs certified"),
                     listOf("ev-charger", "oslo", "norway"),
-                    false,
-                    PromotionTier.NONE,
-                    PremiumPaymentMode.NONE,
-                    0.0,
                     "NO", "Oslo", "Oslo", "Grünerløkka", "Oslo Sentralstasjon Hall", 59.9225, 10.7586
                 ),
                 SeedSpec(
@@ -1743,10 +1875,6 @@ class MarketplaceRepository(
                     PriceType.FIXED,
                     mapOf("condition" to "Like New", "brand" to "Finnish Birch", "delivery" to "Both"),
                     listOf("helsinki", "finland", "chair"),
-                    false,
-                    PromotionTier.NONE,
-                    PremiumPaymentMode.NONE,
-                    0.0,
                     "FI", "Uusimaa", "Helsinki", "Kallio", "Helsinki Central Library Oodi", 60.1841, 24.9503
                 )
             )
@@ -1756,10 +1884,8 @@ class MarketplaceRepository(
                 val docRef = db.collection("listings").document()
                 val country = MarketplaceRegions.findCountry(spec.countryCode)
                 val currency = country?.currencyCode ?: "EUR"
-                val localizedPaid = if (spec.oneTimePaidUsd > 0.0) {
-                    MarketplaceRegions.convertFromUsd(spec.oneTimePaidUsd, currency, spec.countryCode)
-                } else 0.0
-                // Server-locked sellerVerified: always false
+                val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(spec.lat, spec.lon)
+                // Server-locked sellerVerified, ratings & paid boosts
                 val payload = mutableMapOf<String, Any>(
                     "sellerId" to uid,
                     "sellerName" to identity.sellerName,
@@ -1782,21 +1908,23 @@ class MarketplaceRepository(
                     "safeZoneName" to spec.safeZoneName,
                     "buyerProtectionEnabled" to true,
                     "seoSlug" to toSeoSlug(spec.title),
-                    "promotionTier" to spec.tier.name,
-                    "promoted" to spec.promoted,
-                    "premiumPaymentMode" to spec.paymentMode.name,
-                    "oneTimePaidAmount" to localizedPaid,
+                    "promotionTier" to PromotionTier.NONE.name,
+                    "promoted" to false,
+                    "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                    "oneTimePaidAmount" to 0.0,
                     "status" to ListingStatus.ACTIVE.name,
                     "inquiriesCount" to 0L,
-                    "latitude" to spec.lat,
-                    "longitude" to spec.lon,
                     "sellerVerified" to false,
-                    "sellerRating" to sellerProfile.ratingAverage,
-                    "sellerReviewCount" to sellerProfile.reviewCount.toLong(),
+                    "sellerRating" to 0.0,
+                    "sellerReviewCount" to 0L,
                     "sellerLastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (obfuscated != null) {
+                    payload["latitude"] = obfuscated.first
+                    payload["longitude"] = obfuscated.second
+                }
                 if (identity.businessId != null) {
                     payload["businessId"] = identity.businessId
                 }

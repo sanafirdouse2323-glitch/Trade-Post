@@ -581,7 +581,7 @@ private fun AiMatchAndGroundTab(
                     Text("Deep Research Item Valuation", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "Researches fair resale ranges, depreciation, and counterfeit checks in $activeCurrencyCode ($activeCurrencySymbol) for $activeCountryName.",
+                    text = "AI estimate — advisory pricing range only in $activeCurrencyCode ($activeCurrencySymbol) for $activeCountryName; verify local comparable listings before transacting.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1120,10 +1120,10 @@ private fun AiAudioTranslateTab(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Live Spoken Conversation Translator", style = MaterialTheme.typography.titleMedium)
+                    Text("Push-to-Talk Voice Translator", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Capture spoken buyer or seller speech across 70+ languages and play natural spoken captions.",
+                    "Record a push-to-talk voice clip across 70+ languages and play natural spoken captions.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1168,7 +1168,7 @@ private fun AiAudioTranslateTab(
                     ) {
                         Icon(if (isRecordingLive) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isRecordingLive) "Stop & Translate" else "Record Live Speech")
+                        Text(if (isRecordingLive) "Stop & Translate" else "Record Voice Clip")
                     }
                     if (translateState is AiTaskState.Success && translateState.data.isNotBlank()) {
                         OutlinedButton(onClick = { voiceTranslator.speakTranslation(translateState.data, targetLang) }) {

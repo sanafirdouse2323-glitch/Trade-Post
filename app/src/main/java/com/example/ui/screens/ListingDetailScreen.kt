@@ -1069,13 +1069,13 @@ fun ListingDetailScreen(
         val localFee = oneTimeTier.localizedOneTimePriceLabel(listing.effectiveCurrencyCode, listing.countryCode)
         AlertDialog(
             onDismissRequest = { pendingOneTimeTier = null },
-            title = { Text("In-App Boost Checkout") },
+            title = { Text("Request Paid Boost") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Item: \"${listing.title}\"", style = MaterialTheme.typography.titleSmall)
                     Text("Tier: ${oneTimeTier.label}", style = MaterialTheme.typography.bodySmall)
-                    Text("Total due: $localFee (${listing.effectiveCurrencyCode})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    Text("Payment method: Google Pay · LocalTrust Instant Receipt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Quoted fee: $localFee (${listing.effectiveCurrencyCode})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("Status: Pending Payment Verification — no live card billing occurs in-app; boosts activate after billing confirmation.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
@@ -1086,7 +1086,7 @@ fun ListingDetailScreen(
                     },
                     modifier = Modifier.testTag("confirm_one_time_boost_button")
                 ) {
-                    Text("Pay $localFee")
+                    Text("Request Boost ($localFee)")
                 }
             },
             dismissButton = {

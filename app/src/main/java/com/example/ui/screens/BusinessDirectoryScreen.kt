@@ -79,6 +79,8 @@ import com.example.location.MapsLauncher
 import com.example.model.AccountType
 import com.example.ui.state.AiTaskState
 import com.example.model.BusinessPage
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.MarketplaceRegions
 import com.example.model.ProfileReview
@@ -495,7 +497,8 @@ fun BusinessStorefrontScreen(
     reviewsState: UiState<List<ProfileReview>> = UiState.Success(emptyList()),
     isBusy: Boolean = false,
     distanceLabel: String? = null,
-    onSubmitReview: (rating: Int, sentiment: ReviewSentiment, comment: String) -> Unit = { _, _, _ -> },
+    eligibleOrders: List<EscrowOrder> = emptyList(),
+    onSubmitReview: (orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String) -> Unit = { _, _, _, _ -> },
     sellerTrustState: AiTaskState<String> = AiTaskState.Idle,
     onRequestAiTrustSummary: (
         sellerName: String,
@@ -526,6 +529,14 @@ fun BusinessStorefrontScreen(
     val effectiveNeighborhood = businessPage?.formattedLocation ?: sellerProfile?.formattedLocation ?: sellerNeighborhoodFallback
     val effectiveDisplayTitle = businessPage?.businessName ?: sellerProfile?.displayName ?: sellerNameFallback
     val canReview = targetSellerId.isNotBlank() && targetSellerId != currentUserId
+    val liveReviews = (reviewsState as? UiState.Success)?.data.orEmpty()
+    val eligibleReviewOrder = remember(eligibleOrders, liveReviews, currentUserId) {
+        eligibleOrders.firstOrNull { order ->
+            order.statusEnum == EscrowStatus.RELEASED &&
+                order.buyerId == currentUserId &&
+                liveReviews.none { it.orderId == order.id && it.reviewerId == currentUserId }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -1110,101 +1121,120 @@ fun BusinessStorefrontScreen(
     }
 
     if (showReviewDialog) {
-        var rating by remember { mutableIntStateOf(5) }
-        var sentiment by remember { mutableStateOf(ReviewSentiment.POSITIVE) }
-        var comment by remember { mutableStateOf("") }
-        var showError by remember { mutableStateOf(false) }
-
-        val commentInvalid = comment.trim().length < 4
-
-        AlertDialog(
-            onDismissRequest = { showReviewDialog = false },
-            title = { Text("Review $effectiveDisplayTitle") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val targetOrder = eligibleReviewOrder
+        if (targetOrder == null) {
+            AlertDialog(
+                onDismissRequest = { showReviewDialog = false },
+                title = { Text("Verified Transaction Required") },
+                text = {
                     Text(
-                        text = "Tap a star rating and mark your experience as Positive or Negative.",
+                        text = "To protect marketplace trust, profile reviews require a completed Safe-Meetup order with $effectiveDisplayTitle (where you confirmed pickup & completion). Each completed order supports one verified review.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        for (star in 1..5) {
-                            IconButton(
-                                onClick = {
-                                    rating = star
-                                    sentiment = if (star >= 3) ReviewSentiment.POSITIVE else ReviewSentiment.NEGATIVE
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (star <= rating) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = "$star stars",
-                                    tint = if (star <= rating) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(30.dp)
-                                )
+                },
+                confirmButton = {
+                    TextButton(onClick = { showReviewDialog = false }) { Text("Got it") }
+                }
+            )
+        } else {
+            var rating by remember { mutableIntStateOf(5) }
+            var sentiment by remember { mutableStateOf(ReviewSentiment.POSITIVE) }
+            var comment by remember { mutableStateOf("") }
+            var showError by remember { mutableStateOf(false) }
+
+            val commentInvalid = comment.trim().length < 4
+
+            AlertDialog(
+                onDismissRequest = { showReviewDialog = false },
+                title = { Text("Review $effectiveDisplayTitle") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = "Verified order: \"${targetOrder.listingTitle}\" (${targetOrder.formattedAmount})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            for (star in 1..5) {
+                                IconButton(
+                                    onClick = {
+                                        rating = star
+                                        sentiment = if (star >= 3) ReviewSentiment.POSITIVE else ReviewSentiment.NEGATIVE
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (star <= rating) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = "$star stars",
+                                        tint = if (star <= rating) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
                             }
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = sentiment == ReviewSentiment.POSITIVE,
-                            onClick = { sentiment = ReviewSentiment.POSITIVE },
-                            leadingIcon = {
-                                Icon(Icons.Filled.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Positive") },
-                            modifier = Modifier.testTag("review_positive_chip")
-                        )
-                        FilterChip(
-                            selected = sentiment == ReviewSentiment.NEGATIVE,
-                            onClick = { sentiment = ReviewSentiment.NEGATIVE },
-                            leadingIcon = {
-                                Icon(Icons.Filled.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text("Negative") },
-                            modifier = Modifier.testTag("review_negative_chip")
-                        )
-                    }
-                    OutlinedTextField(
-                        value = comment,
-                        onValueChange = { if (it.length <= 400) comment = it },
-                        label = { Text("Your experience") },
-                        placeholder = { Text("Punctuality, item condition, communication...") },
-                        isError = showError && commentInvalid,
-                        supportingText = if (showError && commentInvalid) {
-                            { Text("Please write at least 4 characters") }
-                        } else null,
-                        minLines = 2,
-                        maxLines = 4,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("review_comment_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (commentInvalid) {
-                            showError = true
-                        } else {
-                            showReviewDialog = false
-                            onSubmitReview(rating, sentiment, comment.trim())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = sentiment == ReviewSentiment.POSITIVE,
+                                onClick = { sentiment = ReviewSentiment.POSITIVE },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ThumbUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Positive") },
+                                modifier = Modifier.testTag("review_positive_chip")
+                            )
+                            FilterChip(
+                                selected = sentiment == ReviewSentiment.NEGATIVE,
+                                onClick = { sentiment = ReviewSentiment.NEGATIVE },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ThumbDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Negative") },
+                                modifier = Modifier.testTag("review_negative_chip")
+                            )
                         }
-                    },
-                    modifier = Modifier.testTag("submit_review_button")
-                ) {
-                    Text("Submit Review")
+                        OutlinedTextField(
+                            value = comment,
+                            onValueChange = { if (it.length <= 400) comment = it },
+                            label = { Text("Your experience") },
+                            placeholder = { Text("Punctuality, item condition, communication...") },
+                            isError = showError && commentInvalid,
+                            supportingText = if (showError && commentInvalid) {
+                                { Text("Please write at least 4 characters") }
+                            } else null,
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("review_comment_input")
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (commentInvalid) {
+                                showError = true
+                            } else {
+                                showReviewDialog = false
+                                onSubmitReview(targetOrder.id, rating, sentiment, comment.trim())
+                            }
+                        },
+                        modifier = Modifier.testTag("submit_review_button")
+                    ) {
+                        Text("Submit Verified Review")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReviewDialog = false }) { Text("Cancel") }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showReviewDialog = false }) { Text("Cancel") }
-            }
-        )
+            )
+        }
     }
 }
 

@@ -14,6 +14,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -254,15 +255,20 @@ class ExampleUnitTest {
             longitude = -122.41
         ) { createdPaidId = it }
 
-        assertEquals(2L, vm.mySellerProfile.value?.promoCredits) // untouched for one-time payment
+        assertEquals(2L, vm.mySellerProfile.value?.promoCredits) // untouched for one-time payment request
         val paidListing = (vm.myListingsState.value as UiState.Success).data.first { it.id == createdPaidId }
-        assertEquals(PremiumPaymentMode.ONE_TIME_PAID, paidListing.premiumPaymentModeEnum)
-        assertEquals(9.99, paidListing.oneTimePaidAmount, 0.001)
+        assertEquals(PremiumPaymentMode.NONE, paidListing.premiumPaymentModeEnum)
+        assertEquals(PromotionTier.NONE, paidListing.promotionTierEnum)
+        assertFalse(paidListing.promoted)
+        val pendingBoostReceipt = (vm.checkoutReceiptsState.value as UiState.Success).data.last()
+        assertEquals("PENDING_PAYMENT_VERIFICATION", pendingBoostReceipt.status)
 
-        // 4. Monetization plan upgrade & Business page creation
+        // 4. Paid plan request logs pending billing intent without self-upgrading; Business page creation works
         vm.selectMonetizationPlan(MonetizationPlan.PRO_BUSINESS)
-        assertEquals(MonetizationPlan.PRO_BUSINESS, vm.mySellerProfile.value?.planEnum)
-        assertEquals(7L, vm.mySellerProfile.value?.promoCredits) // 2 + 5 bonus
+        assertEquals(MonetizationPlan.FREE, vm.mySellerProfile.value?.planEnum)
+        assertEquals(2L, vm.mySellerProfile.value?.promoCredits)
+        val pendingPlanReceipt = (vm.checkoutReceiptsState.value as UiState.Success).data.last()
+        assertEquals("PENDING_PAYMENT_VERIFICATION", pendingPlanReceipt.status)
 
         vm.saveBusinessPage(
             businessName = "Craft Corner",
@@ -287,20 +293,46 @@ class ExampleUnitTest {
         assertEquals(1, verReqs.size)
         assertEquals("PENDING_REVIEW", verReqs.first().status)
 
-        // 6. Reviews (Positive & Negative) on external profile
+        // 6. Transaction-backed Reviews require RELEASED Safe-Meetup orders
+        val externalListing = repo.observeActiveListings().first().first { it.sellerId == "other_seller" }
+        var orderId1 = ""
+        vm.createEscrowOrder(externalListing, "Downtown Police Lobby") { orderId1 = it }
+        assertTrue(orderId1.isNotBlank())
+
+        // Cannot skip DELIVERED_CONFIRMED -> RELEASED
+        val earlyOrder = (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId1 }
+        vm.advanceEscrowOrder(earlyOrder, EscrowStatus.RELEASED)
+        assertEquals(EscrowStatus.ESCROW_HELD, (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId1 }.statusEnum)
+
+        // Cannot submit review before order reaches RELEASED
         vm.loadSellerAndBusiness("other_seller", null)
-        vm.submitProfileReview("other_seller", 5, ReviewSentiment.POSITIVE, "Prompt meetup and great item!")
-        vm.submitProfileReview("other_seller", 2, ReviewSentiment.NEGATIVE, "Was late to pickup window.")
+        vm.submitProfileReview("other_seller", orderId1, 5, ReviewSentiment.POSITIVE, "Too early review")
+        assertEquals(0, (vm.viewedProfileReviewsState.value as UiState.Success).data.size)
+
+        // Advance sequentially: ESCROW_HELD -> MEETUP_SCHEDULED -> DELIVERED_CONFIRMED -> RELEASED
+        vm.advanceEscrowOrder(earlyOrder, EscrowStatus.MEETUP_SCHEDULED)
+        val scheduledOrder = (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId1 }
+        repo.forceOrderStatusForTest(scheduledOrder.id, EscrowStatus.DELIVERED_CONFIRMED)
+        val deliveredOrder = (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId1 }
+        vm.advanceEscrowOrder(deliveredOrder, EscrowStatus.RELEASED)
+        assertEquals(EscrowStatus.RELEASED, (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId1 }.statusEnum)
+
+        vm.submitProfileReview("other_seller", orderId1, 5, ReviewSentiment.POSITIVE, "Prompt meetup and great item!")
+        // Second review on same order is blocked; a second completed order enables a second review
+        vm.submitProfileReview("other_seller", orderId1, 1, ReviewSentiment.NEGATIVE, "Duplicate order review!")
+        var orderId2 = ""
+        vm.createEscrowOrder(externalListing, "Downtown Police Lobby") { orderId2 = it }
+        repo.forceOrderStatusForTest(orderId2, EscrowStatus.DELIVERED_CONFIRMED)
+        vm.advanceEscrowOrder(
+            (vm.escrowOrdersState.value as UiState.Success).data.first { it.id == orderId2 },
+            EscrowStatus.RELEASED
+        )
+        vm.submitProfileReview("other_seller", orderId2, 2, ReviewSentiment.NEGATIVE, "Was late to pickup window.")
+
         val reviews = (vm.viewedProfileReviewsState.value as UiState.Success).data
         assertEquals(2, reviews.size)
-        val otherSeller = repo.getSellerProfileOnce("other_seller").getOrNull()!!
-        assertEquals(2, otherSeller.reviewCount)
-        assertEquals(1, otherSeller.positiveCount)
-        assertEquals(1, otherSeller.negativeCount)
-        assertEquals(3.5, otherSeller.ratingAverage, 0.05)
 
         // 7. Bookmarks & Messaging & Sold/Delete
-        val externalListing = repo.observeActiveListings().first().first { it.sellerId == "other_seller" }
         vm.toggleSaveListing(externalListing)
         assertTrue(externalListing.id in vm.savedListingIds.value)
 
@@ -357,8 +389,19 @@ class ExampleUnitTest {
         assertFalse(vm.isBusy.value)
         assertEquals("Inquiry blocked", vm.statusBanner.value)
 
-        vm.submitProfileReview("other_seller", 5, ReviewSentiment.POSITIVE, "Nice")
+        vm.submitProfileReview("other_seller", "ord_test", 5, ReviewSentiment.POSITIVE, "Nice")
         assertFalse(vm.isBusy.value)
+    }
+
+    @Test
+    fun locationPrivacyHelper_roundsToTwoDecimalsForNeighborhoodPrivacy() {
+        val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(52.538842, 13.424417)!!
+        assertEquals(52.54, obfuscated.first, 0.0001)
+        assertEquals(13.42, obfuscated.second, 0.0001)
+        assertNull(LocationPrivacyHelper.obfuscateToNeighborhood(95.0, 10.0))
+        assertNull(LocationPrivacyHelper.obfuscateToNeighborhood(10.0, 185.0))
+        assertNull(LocationPrivacyHelper.roundCoordinate(Double.NaN))
+        assertNull(LocationPrivacyHelper.roundCoordinate(Double.POSITIVE_INFINITY))
     }
 
     @Test
@@ -781,11 +824,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
-        val mode = when {
-            promotionTier == PromotionTier.NONE -> PremiumPaymentMode.NONE
-            payOneTime -> PremiumPaymentMode.ONE_TIME_PAID
-            else -> PremiumPaymentMode.PLAN_CREDIT
-        }
+        val boostedTier = if (promotionTier != PromotionTier.NONE && !payOneTime) promotionTier else PromotionTier.NONE
+        val mode = if (boostedTier != PromotionTier.NONE) PremiumPaymentMode.PLAN_CREDIT else PremiumPaymentMode.NONE
+        val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
         listings.update {
             it + Listing(
                 id = newId,
@@ -808,18 +849,33 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 photoUrls = photoUrls,
                 safeZoneName = safeZoneName,
                 buyerProtectionEnabled = buyerProtectionEnabled,
-                promotionTier = promotionTier.name,
-                promoted = promotionTier != PromotionTier.NONE,
+                promotionTier = boostedTier.name,
+                promoted = boostedTier != PromotionTier.NONE,
                 premiumPaymentMode = mode.name,
-                oneTimePaidAmount = if (payOneTime) promotionTier.oneTimePriceUsd else 0.0,
-                latitude = latitude,
-                longitude = longitude
+                oneTimePaidAmount = 0.0,
+                latitude = obfuscatedCoords?.first,
+                longitude = obfuscatedCoords?.second
             )
+        }
+        if (promotionTier != PromotionTier.NONE && payOneTime) {
+            checkoutReceipts.update {
+                it + CheckoutReceipt(
+                    id = "rcpt_${idSeq++}",
+                    userId = uid,
+                    itemType = "ONE_TIME_BOOST",
+                    itemLabel = "${promotionTier.label} Boost Request ($title)",
+                    amount = promotionTier.localizedOneTimeAmount(currencyCode, countryCode),
+                    currencyCode = currencyCode.ifBlank { "USD" },
+                    formattedTotal = promotionTier.localizedOneTimePriceLabel(currencyCode, countryCode),
+                    paymentMethodLabel = "Pending Billing Verification",
+                    status = "PENDING_PAYMENT_VERIFICATION"
+                )
+            }
         }
         if (mode == PremiumPaymentMode.PLAN_CREDIT) {
             sellers.update { list ->
                 list.map {
-                    if (it.userId == uid) it.copy(promoCredits = (it.promoCredits - promotionTier.creditCost).coerceAtLeast(0L))
+                    if (it.userId == uid) it.copy(promoCredits = (it.promoCredits - boostedTier.creditCost).coerceAtLeast(0L))
                     else it
                 }
             }
@@ -884,11 +940,14 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         countryCode: String,
         paymentMethodLabel: String
     ): Result<Unit> {
-        sellers.update { list ->
-            list.map {
-                if (it.userId == uid) it.copy(monetizationPlan = plan.name, promoCredits = it.promoCredits + plan.bonusCredits)
-                else it
+        if (plan.monthlyPriceUsd <= 0.0) {
+            sellers.update { list ->
+                list.map {
+                    if (it.userId == uid) it.copy(monetizationPlan = plan.name)
+                    else it
+                }
             }
+            return Result.success(Unit)
         }
         checkoutReceipts.update {
             it + CheckoutReceipt(
@@ -898,7 +957,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 amount = plan.localizedMonthlyAmount(currencyCode, countryCode),
                 currencyCode = currencyCode,
                 formattedTotal = plan.localizedMonthlyLabel(currencyCode, countryCode),
-                paymentMethodLabel = paymentMethodLabel
+                paymentMethodLabel = paymentMethodLabel,
+                status = "PENDING_PAYMENT_VERIFICATION"
             )
         }
         return Result.success(Unit)
@@ -906,6 +966,7 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
 
     override suspend fun submitProfileReview(
         targetUserId: String,
+        orderId: String,
         reviewerName: String,
         rating: Int,
         sentiment: ReviewSentiment,
@@ -913,27 +974,27 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         listingTitle: String
     ): Result<Unit> {
         if (throwOnReview) throw IllegalStateException("Unexpected review failure")
+        val order = escrowOrders.value.firstOrNull { it.id == orderId }
+            ?: return Result.failure(IllegalArgumentException("Completed order required"))
+        if (order.buyerId != uid || order.sellerId != targetUserId || order.statusEnum != EscrowStatus.RELEASED) {
+            return Result.failure(IllegalStateException("Order must be completed before reviewing"))
+        }
+        val reviewId = "${orderId}_$uid"
+        if (reviews.value.any { it.id == reviewId }) {
+            return Result.failure(IllegalStateException("Already reviewed this order"))
+        }
         val rev = ProfileReview(
-            id = "rev_${idSeq++}",
+            id = reviewId,
             targetUserId = targetUserId,
             reviewerId = uid,
             reviewerName = reviewerName,
+            orderId = orderId,
             rating = rating,
             sentiment = sentiment.name,
             comment = comment,
             listingTitle = listingTitle
         )
         reviews.update { it + rev }
-        val targetReviews = reviews.value.filter { it.targetUserId == targetUserId }
-        val avg = ((targetReviews.sumOf { it.rating }.toDouble() / targetReviews.size) * 10.0).roundToInt() / 10.0
-        val pos = targetReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
-        val neg = targetReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE }
-        sellers.update { list ->
-            list.map {
-                if (it.userId == targetUserId) it.copy(ratingAverage = avg, reviewCount = targetReviews.size, positiveCount = pos, negativeCount = neg)
-                else it
-            }
-        }
         return Result.success(Unit)
     }
 
@@ -1061,7 +1122,16 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         return Result.success(id)
     }
 
+    fun forceOrderStatusForTest(orderId: String, status: EscrowStatus) {
+        escrowOrders.update { list ->
+            list.map { if (it.id == orderId) it.copy(status = status.name) else it }
+        }
+    }
+
     override suspend fun advanceEscrowOrder(order: EscrowOrder, nextStatus: EscrowStatus, safeZoneName: String?): Result<Unit> {
+        if (nextStatus == EscrowStatus.RELEASED && order.statusEnum != EscrowStatus.DELIVERED_CONFIRMED) {
+            return Result.failure(IllegalStateException("Handover must be confirmed before completion"))
+        }
         escrowOrders.update { list ->
             list.map {
                 if (it.id == order.id) it.copy(status = nextStatus.name, safeZoneName = safeZoneName ?: it.safeZoneName)

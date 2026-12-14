@@ -1023,9 +1023,9 @@ fun PostListingScreen(
                         ) {
                             Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Column {
-                                Text("Enable In-App Escrow Protection", style = MaterialTheme.typography.titleSmall)
+                                Text("Safe-Meetup Order Tracking", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "Hold funds in LocalTrust escrow until buyer confirms item inspection",
+                                    text = "Coordinate public safe-zone handover & pay-on-pickup status tracking",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1294,10 +1294,10 @@ fun PostListingScreen(
         val localizedFee = selectedTier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)
         AlertDialog(
             onDismissRequest = { showOneTimeCheckoutDialog = false },
-            title = { Text("Confirm One-Time Premium Listing") },
+            title = { Text("Publish & Request Paid Boost") },
             text = {
                 Text(
-                    "Upgrade \"${title.trim()}\" to ${selectedTier.label} for a one-time payment of $localizedFee ($activeCurrencyCode). No monthly subscription required."
+                    "Publish \"${title.trim()}\" and log a ${selectedTier.label} boost request ($localizedFee $activeCurrencyCode) as Pending Payment Verification. Paid boosts activate once billing is confirmed."
                 )
             },
             confirmButton = {
@@ -1325,7 +1325,7 @@ fun PostListingScreen(
                     },
                     modifier = Modifier.testTag("confirm_one_time_publish_button")
                 ) {
-                    Text("Pay $localizedFee & Publish")
+                    Text("Request Boost ($localizedFee) & Publish")
                 }
             },
             dismissButton = {

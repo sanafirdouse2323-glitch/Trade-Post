@@ -182,12 +182,44 @@ enum class CheckoutItemType(val label: String) {
 }
 
 enum class EscrowStatus(val label: String, val stepIndex: Int) {
-    ESCROW_HELD("Escrow Protected · Held", 0),
-    MEETUP_SCHEDULED("Safe Meetup Scheduled", 1),
+    ESCROW_HELD("Safe Meetup Reserved", 0),
+    MEETUP_SCHEDULED("Meetup Scheduled", 1),
     DELIVERED_CONFIRMED("Handover Marked Complete", 2),
-    RELEASED("Buyer Confirmed · Released", 3),
-    DISPUTED("Dispute Under Review", 2),
-    CANCELLED("Cancelled & Refunded", 0)
+    RELEASED("Buyer Confirmed · Completed", 3),
+    DISPUTED("Dispute Flagged", 2),
+    CANCELLED("Cancelled", 0)
+}
+
+object LocationPrivacyHelper {
+    private const val PRECISION_FACTOR = 100.0 // ~1.11 km neighborhood precision
+
+    fun isValidCoordinate(lat: Double?, lon: Double?): Boolean {
+        if (lat == null || lon == null) return false
+        return !lat.isNaN() && !lon.isNaN() && lat in -90.0..90.0 && lon in -180.0..180.0
+    }
+
+    fun roundCoordinate(value: Double?): Double? {
+        if (value == null || !value.isFinite()) return null
+        return kotlin.math.round(value * PRECISION_FACTOR) / PRECISION_FACTOR
+    }
+
+    fun obfuscateToNeighborhood(lat: Double?, lon: Double?): Pair<Double, Double>? {
+        if (!isValidCoordinate(lat, lon)) return null
+        val roundedLat = roundCoordinate(lat)!!.coerceIn(-90.0, 90.0)
+        val roundedLon = roundCoordinate(lon)!!.coerceIn(-180.0, 180.0)
+        return roundedLat to roundedLon
+    }
+}
+
+data class GuestSyncSummary(
+    val profileEdited: Boolean = false,
+    val localListingsCount: Int = 0,
+    val localSavedCount: Int = 0
+) {
+    val totalPendingItems: Int
+        get() = (if (profileEdited) 1 else 0) + localListingsCount + localSavedCount
+    val hasPendingData: Boolean
+        get() = totalPendingItems > 0
 }
 
 data class SafeMeetupZone(
@@ -555,6 +587,7 @@ data class ProfileReview(
     val targetUserId: String = "",
     val reviewerId: String = "",
     val reviewerName: String = "",
+    val orderId: String = "",
     val rating: Int = 5,
     val sentiment: String = ReviewSentiment.POSITIVE.name,
     val comment: String = "",
@@ -649,6 +682,9 @@ data class SafetyReport(
     val reason: String = ReportReason.SCAM_PHISHING.name,
     val details: String = "",
     val status: String = "OPEN",
+    val reviewedBy: String = "",
+    val resolutionNote: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -672,6 +708,9 @@ data class VerificationRequest(
     val submittedNote: String = "",
     val countryCode: String = "",
     val status: String = "PENDING_REVIEW",
+    val reviewedBy: String = "",
+    val decisionNote: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
@@ -687,7 +726,7 @@ data class CheckoutReceipt(
     val currencyCode: String = "EUR",
     val formattedTotal: String = "",
     val paymentMethodLabel: String = "",
-    val status: String = "COMPLETED",
+    val status: String = "PENDING_PAYMENT_VERIFICATION",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 

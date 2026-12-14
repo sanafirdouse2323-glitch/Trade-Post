@@ -18,12 +18,14 @@ import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
 import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 interface MarketplaceDataSource {
     fun observeActiveListings(): Flow<List<Listing>>
@@ -42,6 +44,9 @@ interface MarketplaceDataSource {
     fun observeVerificationRequests(userId: String): Flow<List<VerificationRequest>>
     fun observeCheckoutReceipts(userId: String): Flow<List<CheckoutReceipt>>
     fun observeEscrowOrders(userId: String): Flow<List<EscrowOrder>>
+    fun observeIsAdmin(): Flow<Boolean> = flowOf(false)
+    fun observeAllSafetyReports(): Flow<List<SafetyReport>> = flowOf(emptyList())
+    fun observeAllVerificationRequests(): Flow<List<VerificationRequest>> = flowOf(emptyList())
 
     suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?>
     suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?>
@@ -164,6 +169,7 @@ interface MarketplaceDataSource {
 
     suspend fun submitProfileReview(
         targetUserId: String,
+        orderId: String,
         reviewerName: String,
         rating: Int,
         sentiment: ReviewSentiment,
@@ -222,6 +228,18 @@ interface MarketplaceDataSource {
         nextStatus: EscrowStatus,
         safeZoneName: String? = null
     ): Result<Unit>
+
+    suspend fun reviewSafetyReport(
+        reportId: String,
+        nextStatus: String,
+        resolutionNote: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Moderator privileges required."))
+
+    suspend fun reviewVerificationRequest(
+        request: VerificationRequest,
+        approve: Boolean,
+        decisionNote: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Moderator privileges required."))
 
     suspend fun seedStarterCatalog(
         sellerProfile: SellerProfile,

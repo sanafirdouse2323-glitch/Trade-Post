@@ -14,6 +14,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -1361,6 +1362,7 @@ class LocalMarketplaceRepository(
             val now = System.currentTimeMillis()
             val current = getOrCreateLocalProfile(cleanName)
             val resolvedCountry = MarketplaceRegions.findCountry(countryCode)
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
             val updatedProfile = current.copy(
                 displayName = cleanName,
                 bio = bio.trim().take(300),
@@ -1371,8 +1373,8 @@ class LocalMarketplaceRepository(
                 city = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else current.city },
                 locality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanHood else current.locality },
                 responseRate = responseRate.trim().take(50).ifBlank { "Usually replies quickly" },
-                latitude = latitude ?: current.latitude,
-                longitude = longitude ?: current.longitude,
+                latitude = obfuscated?.first ?: current.latitude,
+                longitude = obfuscated?.second ?: current.longitude,
                 lastSeenAtMillis = now,
                 updatedAtMillis = now
             )
@@ -1455,6 +1457,7 @@ class LocalMarketplaceRepository(
             val resolvedState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else existing?.state ?: profile.state }
             val resolvedCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else existing?.city ?: profile.city }
             val resolvedLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanHood else existing?.locality ?: profile.locality }
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
 
             dao.upsertBusinessPage(
                 BusinessPageEntity(
@@ -1475,14 +1478,14 @@ class LocalMarketplaceRepository(
                     seoSlug = toSeoSlug(cleanName),
                     serviceTags = cleanTags,
                     active = active,
-                    planTier = currentPlan.name,
+                    planTier = existing?.planTier ?: profile.monetizationPlan,
                     verified = existing?.verified ?: false,
                     ratingAverage = profile.ratingAverage,
                     reviewCount = profile.reviewCount,
                     positiveCount = profile.positiveCount,
                     negativeCount = profile.negativeCount,
-                    latitude = latitude ?: existing?.latitude ?: profile.latitude,
-                    longitude = longitude ?: existing?.longitude ?: profile.longitude,
+                    latitude = obfuscated?.first ?: existing?.latitude ?: profile.latitude,
+                    longitude = obfuscated?.second ?: existing?.longitude ?: profile.longitude,
                     lastSeenAtMillis = now,
                     createdAtMillis = existing?.createdAtMillis ?: now,
                     updatedAtMillis = now
@@ -1492,8 +1495,8 @@ class LocalMarketplaceRepository(
             dao.upsertSellerProfile(
                 profile.copy(
                     accountType = if (active) AccountType.BUSINESS.name else AccountType.PERSONAL.name,
-                    latitude = latitude ?: profile.latitude,
-                    longitude = longitude ?: profile.longitude,
+                    latitude = obfuscated?.first ?: profile.latitude,
+                    longitude = obfuscated?.second ?: profile.longitude,
                     lastSeenAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -1563,29 +1566,28 @@ class LocalMarketplaceRepository(
 
             val effectiveTier: PromotionTier
             val paymentMode: PremiumPaymentMode
-            val oneTimeAmount: Double
+            var pendingBoostAmount = 0.0
             when {
                 promotionTier == PromotionTier.NONE -> {
                     effectiveTier = PromotionTier.NONE
                     paymentMode = PremiumPaymentMode.NONE
-                    oneTimeAmount = 0.0
                 }
                 payOneTime -> {
-                    effectiveTier = promotionTier
-                    paymentMode = PremiumPaymentMode.ONE_TIME_PAID
-                    oneTimeAmount = promotionTier.localizedOneTimeAmount(resolvedCurrency, resolvedCountryCode)
+                    effectiveTier = PromotionTier.NONE
+                    paymentMode = PremiumPaymentMode.NONE
+                    pendingBoostAmount = promotionTier.localizedOneTimeAmount(resolvedCurrency, resolvedCountryCode)
                 }
                 profile.promoCredits >= promotionTier.creditCost -> {
                     effectiveTier = promotionTier
                     paymentMode = PremiumPaymentMode.PLAN_CREDIT
-                    oneTimeAmount = 0.0
                 }
                 else -> {
                     val localLabel = promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountryCode)
-                    error("Not enough plan boost credits. Choose Pay One-Time ($localLabel) or upgrade your plan.")
+                    error("Not enough plan boost credits. Choose Pay One-Time ($localLabel) or request a plan upgrade.")
                 }
             }
 
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
             val now = System.currentTimeMillis()
             val newId = "local_${UUID.randomUUID().toString().take(12)}"
             dao.upsertListing(
@@ -1616,11 +1618,11 @@ class LocalMarketplaceRepository(
                     promotionTier = effectiveTier.name,
                     promoted = effectiveTier != PromotionTier.NONE,
                     premiumPaymentMode = paymentMode.name,
-                    oneTimePaidAmount = oneTimeAmount,
+                    oneTimePaidAmount = 0.0,
                     status = ListingStatus.ACTIVE.name,
                     inquiriesCount = 0L,
-                    latitude = latitude ?: profile.latitude,
-                    longitude = longitude ?: profile.longitude,
+                    latitude = obfuscated?.first ?: profile.latitude,
+                    longitude = obfuscated?.second ?: profile.longitude,
                     sellerVerified = false,
                     sellerRating = profile.ratingAverage,
                     sellerReviewCount = profile.reviewCount,
@@ -1641,18 +1643,19 @@ class LocalMarketplaceRepository(
                     updatedAtMillis = now
                 )
             )
-            if (paymentMode == PremiumPaymentMode.ONE_TIME_PAID && oneTimeAmount > 0.0) {
+            if (payOneTime && pendingBoostAmount > 0.0) {
                 dao.insertCheckoutReceipt(
                     CheckoutReceiptEntity(
                         id = "chk_${UUID.randomUUID().toString().take(12)}",
                         userId = localUserId,
                         itemType = CheckoutItemType.PROMO_BOOST.name,
-                        itemLabel = "${effectiveTier.label} (${clean.title.take(48)})",
+                        itemLabel = "${promotionTier.label} (${clean.title.take(48)})",
                         listingId = newId,
-                        amount = oneTimeAmount,
+                        amount = pendingBoostAmount,
                         currencyCode = resolvedCurrency,
-                        formattedTotal = MarketplaceRegions.formatCurrencyAmount(oneTimeAmount, resolvedCurrency, resolvedCountryCode),
-                        paymentMethodLabel = "Google Pay · LocalTrust Checkout",
+                        formattedTotal = MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
+                        paymentMethodLabel = "Google Play Billing · Pending Server Verification",
+                        status = "PENDING_PAYMENT_VERIFICATION",
                         createdAtMillis = now
                     )
                 )
@@ -1696,6 +1699,7 @@ class LocalMarketplaceRepository(
                     if (countryCode.isNotBlank()) MarketplaceRegions.currencyCodeForCountry(resolvedCountryCode)
                     else existing.currencyCode
                 }
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
             val now = System.currentTimeMillis()
             dao.upsertListing(
                 existing.copy(
@@ -1718,8 +1722,8 @@ class LocalMarketplaceRepository(
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     seoSlug = clean.seoSlug,
                     status = status.name,
-                    latitude = latitude ?: existing.latitude,
-                    longitude = longitude ?: existing.longitude,
+                    latitude = obfuscated?.first ?: existing.latitude,
+                    longitude = obfuscated?.second ?: existing.longitude,
                     sellerLastSeenAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -1761,32 +1765,10 @@ class LocalMarketplaceRepository(
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank {
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
-            if (!payOneTime) {
-                require(profile.promoCredits >= tier.creditCost) {
-                    "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or switch plans."
-                }
-            }
-            val existing = dao.getListingById(listingId) ?: error("Listing not found")
             val now = System.currentTimeMillis()
-            val mode = if (payOneTime) PremiumPaymentMode.ONE_TIME_PAID else PremiumPaymentMode.PLAN_CREDIT
-            val paid = if (payOneTime) tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry) else 0.0
-            dao.upsertListing(
-                existing.copy(
-                    promotionTier = tier.name,
-                    promoted = true,
-                    premiumPaymentMode = mode.name,
-                    oneTimePaidAmount = paid,
-                    updatedAtMillis = now
-                )
-            )
-            dao.upsertSellerProfile(
-                profile.copy(
-                    promoCredits = if (!payOneTime) (profile.promoCredits - tier.creditCost).coerceAtLeast(0L) else profile.promoCredits,
-                    lastSeenAtMillis = now,
-                    updatedAtMillis = now
-                )
-            )
-            if (payOneTime && paid > 0.0) {
+
+            if (payOneTime) {
+                val paid = tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry)
                 dao.insertCheckoutReceipt(
                     CheckoutReceiptEntity(
                         id = "chk_${UUID.randomUUID().toString().take(12)}",
@@ -1797,11 +1779,34 @@ class LocalMarketplaceRepository(
                         amount = paid,
                         currencyCode = resolvedCurrency,
                         formattedTotal = MarketplaceRegions.formatCurrencyAmount(paid, resolvedCurrency, resolvedCountry),
-                        paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Pay · LocalTrust Checkout" },
+                        paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Play Billing · Pending Server Verification" },
+                        status = "PENDING_PAYMENT_VERIFICATION",
                         createdAtMillis = now
                     )
                 )
+                return@runCatching
             }
+
+            require(profile.promoCredits >= tier.creditCost) {
+                "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
+            }
+            val existing = dao.getListingById(listingId) ?: error("Listing not found")
+            dao.upsertListing(
+                existing.copy(
+                    promotionTier = tier.name,
+                    promoted = true,
+                    premiumPaymentMode = PremiumPaymentMode.PLAN_CREDIT.name,
+                    oneTimePaidAmount = 0.0,
+                    updatedAtMillis = now
+                )
+            )
+            dao.upsertSellerProfile(
+                profile.copy(
+                    promoCredits = (profile.promoCredits - tier.creditCost).coerceAtLeast(0L),
+                    lastSeenAtMillis = now,
+                    updatedAtMillis = now
+                )
+            )
         }
     }
 
@@ -1826,53 +1831,43 @@ class LocalMarketplaceRepository(
         runCatching {
             val profile = getOrCreateLocalProfile()
             val now = System.currentTimeMillis()
-            val newCredits = (profile.promoCredits + plan.bonusCredits).coerceAtMost(1000L)
             val resolvedCountry = countryCode.trim().uppercase().ifBlank { profile.countryCode.ifBlank { "DE" } }
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank {
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
             val localizedAmount = plan.localizedMonthlyAmount(resolvedCurrency, resolvedCountry)
 
-            dao.upsertSellerProfile(
-                profile.copy(
-                    monetizationPlan = plan.name,
-                    promoCredits = newCredits,
-                    lastSeenAtMillis = now,
-                    updatedAtMillis = now
+            if (plan == MonetizationPlan.FREE || localizedAmount <= 0.0) {
+                dao.upsertSellerProfile(
+                    profile.copy(
+                        lastSeenAtMillis = now,
+                        updatedAtMillis = now
+                    )
+                )
+                return@runCatching
+            }
+
+            dao.insertCheckoutReceipt(
+                CheckoutReceiptEntity(
+                    id = "chk_${UUID.randomUUID().toString().take(12)}",
+                    userId = localUserId,
+                    itemType = CheckoutItemType.PLAN_UPGRADE.name,
+                    itemLabel = "${plan.label} Monthly Plan",
+                    listingId = null,
+                    amount = localizedAmount,
+                    currencyCode = resolvedCurrency,
+                    formattedTotal = plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
+                    paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Play Billing · Pending Server Verification" },
+                    status = "PENDING_PAYMENT_VERIFICATION",
+                    createdAtMillis = now
                 )
             )
-            if (hasBusinessPage) {
-                dao.getBusinessPage(localUserId)?.let { biz ->
-                    dao.upsertBusinessPage(
-                        biz.copy(
-                            planTier = plan.name,
-                            lastSeenAtMillis = now,
-                            updatedAtMillis = now
-                        )
-                    )
-                }
-            }
-            if (localizedAmount > 0.0) {
-                dao.insertCheckoutReceipt(
-                    CheckoutReceiptEntity(
-                        id = "chk_${UUID.randomUUID().toString().take(12)}",
-                        userId = localUserId,
-                        itemType = CheckoutItemType.PLAN_UPGRADE.name,
-                        itemLabel = "${plan.label} Monthly Plan",
-                        listingId = null,
-                        amount = localizedAmount,
-                        currencyCode = resolvedCurrency,
-                        formattedTotal = plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
-                        paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Pay · LocalTrust Checkout" },
-                        createdAtMillis = now
-                    )
-                )
-            }
         }
     }
 
     override suspend fun submitProfileReview(
         targetUserId: String,
+        orderId: String,
         reviewerName: String,
         rating: Int,
         sentiment: ReviewSentiment,
@@ -1881,6 +1876,18 @@ class LocalMarketplaceRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(targetUserId != localUserId) { "You cannot review your own profile." }
+            val cleanOrderId = orderId.trim()
+            require(cleanOrderId.isNotBlank()) {
+                "Complete a safe-meetup order with this seller before submitting a review."
+            }
+            val orderEntity = dao.getEscrowOrderById(cleanOrderId)
+                ?: error("Completed order not found for this review.")
+            require(orderEntity.status == EscrowStatus.RELEASED.name) {
+                "You can review this seller after confirming meetup completion."
+            }
+            require(orderEntity.buyerId == localUserId && orderEntity.sellerId == targetUserId) {
+                "Only the buyer of a completed order can review this seller."
+            }
             val cleanComment = comment.trim().take(400)
             require(cleanComment.length >= 3) { "Review comment must be at least 3 characters" }
             val clampedRating = rating.coerceIn(1, 5)
@@ -1889,61 +1896,18 @@ class LocalMarketplaceRepository(
 
             dao.insertReview(
                 ProfileReviewEntity(
-                    id = "rev_${UUID.randomUUID().toString().take(12)}",
+                    id = "${cleanOrderId}_$localUserId",
                     targetUserId = targetUserId,
                     reviewerId = localUserId,
                     reviewerName = cleanReviewer,
+                    orderId = cleanOrderId,
                     rating = clampedRating,
                     sentiment = sentiment.name,
                     comment = cleanComment,
-                    listingTitle = listingTitle.trim().take(100),
+                    listingTitle = listingTitle.trim().take(100).ifBlank { orderEntity.listingTitle },
                     createdAtMillis = now
                 )
             )
-
-            val allReviews = dao.getReviewsForUserOnce(targetUserId)
-            val totalCount = allReviews.size
-            val posCount = allReviews.count { it.sentiment == ReviewSentiment.POSITIVE.name }
-            val negCount = allReviews.count { it.sentiment == ReviewSentiment.NEGATIVE.name }
-            val avg = if (totalCount > 0) {
-                ((allReviews.sumOf { it.rating }.toDouble() / totalCount) * 10.0).roundToInt() / 10.0
-            } else 0.0
-
-            dao.getSellerProfile(targetUserId)?.let { targetSeller ->
-                dao.upsertSellerProfile(
-                    targetSeller.copy(
-                        ratingAverage = avg,
-                        reviewCount = totalCount,
-                        positiveCount = posCount,
-                        negativeCount = negCount,
-                        updatedAtMillis = now
-                    )
-                )
-            }
-
-            dao.getBusinessPage(targetUserId)?.let { targetBiz ->
-                dao.upsertBusinessPage(
-                    targetBiz.copy(
-                        ratingAverage = avg,
-                        reviewCount = totalCount,
-                        positiveCount = posCount,
-                        negativeCount = negCount,
-                        updatedAtMillis = now
-                    )
-                )
-            }
-
-            val targetListings = dao.getListingsBySeller(targetUserId)
-            if (targetListings.isNotEmpty()) {
-                dao.upsertListings(
-                    targetListings.map {
-                        it.copy(
-                            sellerRating = avg,
-                            sellerReviewCount = totalCount
-                        )
-                    }
-                )
-            }
         }
     }
 
@@ -2182,7 +2146,38 @@ class LocalMarketplaceRepository(
         safeZoneName: String?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val existing = dao.getEscrowOrderById(order.id) ?: error("Escrow order not found")
+            val existing = dao.getEscrowOrderById(order.id) ?: error("Meetup order not found")
+            val currentStatus = com.example.model.safeEnum(existing.status, EscrowStatus.ESCROW_HELD)
+            when (nextStatus) {
+                EscrowStatus.RELEASED -> {
+                    require(localUserId == existing.buyerId) { "Only the buyer can confirm meetup completion." }
+                    require(currentStatus == EscrowStatus.DELIVERED_CONFIRMED) {
+                        "Seller must confirm item handover before completion."
+                    }
+                }
+                EscrowStatus.DELIVERED_CONFIRMED -> {
+                    require(localUserId == existing.sellerId) { "Only the seller can mark handover complete." }
+                    require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                        "Invalid transition to handover confirmation."
+                    }
+                }
+                EscrowStatus.MEETUP_SCHEDULED -> {
+                    require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                        "Meetup can only be scheduled from a reserved order."
+                    }
+                }
+                EscrowStatus.CANCELLED -> {
+                    require(currentStatus == EscrowStatus.ESCROW_HELD) {
+                        "Only newly reserved orders can be cancelled."
+                    }
+                }
+                EscrowStatus.DISPUTED -> {
+                    require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED, EscrowStatus.DELIVERED_CONFIRMED)) {
+                        "Order is already finalized."
+                    }
+                }
+                EscrowStatus.ESCROW_HELD -> Unit
+            }
             dao.upsertEscrowOrder(
                 existing.copy(
                     status = nextStatus.name,
@@ -2228,7 +2223,8 @@ class LocalMarketplaceRepository(
             )
             val entities = starterItems.mapIndexed { idx, spec ->
                 val country = MarketplaceRegions.findCountry(spec.countryCode)
-                ListingEntity(
+                    val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(spec.lat, spec.lon)
+                    ListingEntity(
                     id = "local_seed_${now}_$idx",
                     sellerId = localUserId,
                     sellerName = sellerName,
@@ -2255,8 +2251,8 @@ class LocalMarketplaceRepository(
                     oneTimePaidAmount = 0.0,
                     status = ListingStatus.ACTIVE.name,
                     inquiriesCount = 0L,
-                    latitude = spec.lat,
-                    longitude = spec.lon,
+                    latitude = obfuscated?.first,
+                    longitude = obfuscated?.second,
                     sellerVerified = profile.verified,
                     sellerRating = profile.ratingAverage,
                     sellerReviewCount = profile.reviewCount,

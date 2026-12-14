@@ -67,6 +67,7 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
+import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
 import com.example.data.MarketplaceRepository
 import com.example.data.local.LocalMarketplaceRepository
@@ -137,16 +138,19 @@ fun TradePostApp(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
+                val dbDao = TradePostDatabase.getInstance(app).dao()
                 val repo: MarketplaceDataSource = if (isCloudSignedIn) {
                     val databaseId = app.getString(R.string.firestore_database_id)
                     MarketplaceRepository(FirebaseFirestore.getInstance(databaseId))
                 } else {
-                    LocalMarketplaceRepository(TradePostDatabase.getInstance(app).dao())
+                    LocalMarketplaceRepository(dbDao)
                 }
+                val migrator = if (isCloudSignedIn) GuestToCloudMigrator(app, dbDao) else null
                 MarketplaceViewModel(
                     repository = repo,
                     currentUserId = currentUserId,
-                    currentUserDisplayName = currentUserDisplayName
+                    currentUserDisplayName = currentUserDisplayName,
+                    guestMigrator = migrator
                 )
             }
         }
@@ -181,6 +185,11 @@ fun TradePostApp(
     val verificationRequestsState by viewModel.verificationRequestsState.collectAsStateWithLifecycle()
     val checkoutReceiptsState by viewModel.checkoutReceiptsState.collectAsStateWithLifecycle()
     val escrowOrdersState by viewModel.escrowOrdersState.collectAsStateWithLifecycle()
+    val eligibleReviewOrdersBySeller by viewModel.eligibleReviewOrdersBySeller.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val moderationReportsState by viewModel.moderationReportsState.collectAsStateWithLifecycle()
+    val moderationVerificationRequestsState by viewModel.moderationVerificationRequestsState.collectAsStateWithLifecycle()
+    val guestSyncSummary by viewModel.guestSyncSummary.collectAsStateWithLifecycle()
     val viewedListingCommentsState by viewModel.viewedListingCommentsState.collectAsStateWithLifecycle()
 
     val aiViewModel: AiViewModel = viewModel()
@@ -545,7 +554,14 @@ fun TradePostApp(
                             onAdvanceEscrow = { order, nextStatus ->
                                 viewModel.advanceEscrowOrder(order, nextStatus)
                             },
-                            onUnblockUser = viewModel::unblockUser
+                            onUnblockUser = viewModel::unblockUser,
+                            isAdmin = isAdmin,
+                            moderationReportsState = moderationReportsState,
+                            moderationVerificationRequestsState = moderationVerificationRequestsState,
+                            onReviewSafetyReport = viewModel::reviewSafetyReport,
+                            onReviewVerificationRequest = viewModel::reviewVerificationRequest,
+                            guestSyncSummary = guestSyncSummary,
+                            onSyncGuestData = viewModel::syncGuestDataToCloud
                         )
                     }
 
@@ -875,9 +891,11 @@ fun TradePostApp(
                                 targetLon,
                                 matchedSeller?.countryCode ?: matchedBiz?.countryCode
                             ),
-                            onSubmitReview = { rating, sentiment, comment ->
+                            eligibleOrders = eligibleReviewOrdersBySeller[sellerId].orEmpty(),
+                            onSubmitReview = { orderId, rating, sentiment, comment ->
                                 viewModel.submitProfileReview(
                                     targetUserId = sellerId,
+                                    orderId = orderId,
                                     rating = rating,
                                     sentiment = sentiment,
                                     comment = comment

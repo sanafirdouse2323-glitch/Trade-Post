@@ -34,19 +34,20 @@
     },
     "ProfileReview": {
       "title": "ProfileReview",
-      "description": "Individual positive or negative rating & review on a seller or business profile.",
+      "description": "Individual positive or negative rating & review on a seller or business profile tied to a completed order.",
       "type": "object",
       "properties": {
         "targetUserId": { "type": "string" },
         "reviewerId": { "type": "string" },
         "reviewerName": { "type": "string" },
+        "orderId": { "type": "string" },
         "rating": { "type": "integer" },
         "sentiment": { "type": "string", "enum": ["POSITIVE", "NEGATIVE"] },
         "comment": { "type": "string" },
         "listingTitle": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["targetUserId", "reviewerId", "reviewerName", "rating", "sentiment", "comment", "createdAt"]
+      "required": ["targetUserId", "reviewerId", "reviewerName", "orderId", "rating", "sentiment", "comment", "createdAt"]
     },
     "BusinessPage": {
       "title": "BusinessPage",
@@ -204,7 +205,7 @@
     },
     "SafetyReport": {
       "title": "SafetyReport",
-      "description": "Abuse, phishing, counterfeit, or scam report submitted by a signed-in user.",
+      "description": "Abuse, phishing, counterfeit, or scam report submitted by a signed-in user and triaged by authorized moderators.",
       "type": "object",
       "properties": {
         "reporterId": { "type": "string" },
@@ -213,7 +214,10 @@
         "targetLabel": { "type": "string" },
         "reason": { "type": "string", "enum": ["SCAM_PHISHING", "COUNTERFEIT", "PROHIBITED_ITEM", "HARASSMENT", "OFF_PLATFORM_PAYMENT", "MISLEADING"] },
         "details": { "type": "string" },
-        "status": { "type": "string", "enum": ["OPEN"] },
+        "status": { "type": "string", "enum": ["OPEN", "UNDER_REVIEW", "RESOLVED", "DISMISSED"] },
+        "reviewedBy": { "type": "string" },
+        "resolutionNote": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
@@ -233,21 +237,24 @@
     },
     "VerificationRequest": {
       "title": "VerificationRequest",
-      "description": "Independent identity or business verification submission held in PENDING_REVIEW until backend reviewer approval.",
+      "description": "Independent identity or business verification submission held in PENDING_REVIEW until authorized moderator review.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "requestedMethod": { "type": "string", "enum": ["ID_DOCUMENT", "BUSINESS_REGISTRY", "COMMUNITY_VOUCH"] },
         "submittedNote": { "type": "string" },
         "countryCode": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING_REVIEW"] },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "REJECTED"] },
+        "reviewedBy": { "type": "string" },
+        "decisionNote": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "requestedMethod", "submittedNote", "countryCode", "status", "createdAt"]
     },
     "CheckoutReceipt": {
       "title": "CheckoutReceipt",
-      "description": "Immutable localized checkout receipt for subscription upgrades and premium listing boosts.",
+      "description": "Immutable billing payment-intent or receipt record for subscription upgrades and premium listing boosts.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -258,7 +265,7 @@
         "currencyCode": { "type": "string" },
         "formattedTotal": { "type": "string" },
         "paymentMethodLabel": { "type": "string" },
-        "status": { "type": "string", "enum": ["COMPLETED"] },
+        "status": { "type": "string", "enum": ["PENDING_PAYMENT_VERIFICATION", "VERIFIED", "REJECTED", "COMPLETED"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "itemType", "itemLabel", "amount", "currencyCode", "formattedTotal", "paymentMethodLabel", "status", "createdAt"]
@@ -284,24 +291,49 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["listingId", "listingTitle", "buyerId", "buyerName", "sellerId", "sellerName", "participantUids", "amount", "currencyCode", "formattedAmount", "safeZoneName", "status", "createdAt", "updatedAt"]
+    },
+    "PrivateUserLocation": {
+      "title": "PrivateUserLocation",
+      "description": "Owner-only exact GPS location stored privately so public profiles and listings only expose ~1.1 km neighborhood coordinates.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "accuracyLabel": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "updatedAt"]
+    },
+    "AdminModerator": {
+      "title": "AdminModerator",
+      "description": "Server-provisioned moderator marker document keyed by admin UID.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string" }
+      }
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminModerator" },
+      "description": "Authorized moderators evaluated via exists() in security rules; never readable or writable by clients."
+    },
     "/sellers/{userId}": {
       "schema": { "$ref": "#/entities/SellerProfile" },
-      "description": "Public seller and business-owner profiles keyed by UID (verified is server-locked)."
+      "description": "Public seller and business-owner profiles keyed by UID (verified, plans, and rating aggregates are protected)."
     },
     "/sellers/{userId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/ProfileReview" },
-      "description": "Ratings and positive/negative reviews on individual or business profiles."
+      "description": "Transaction-verified ratings and positive/negative reviews tied to completed meetup orders."
     },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/BusinessPage" },
-      "description": "Dedicated company storefront pages for professional sellers (verified is server-locked)."
+      "description": "Dedicated company storefront pages for professional sellers (verified, planTier, and rating aggregates are protected)."
     },
     "/listings/{listingId}": {
       "schema": { "$ref": "#/entities/Listing" },
-      "description": "Classified listings across all categories with photos, safe meetup zones, custom attributes, GPS coordinates, and localized promotions."
+      "description": "Classified listings across all categories with photos, safe meetup zones, custom attributes, obfuscated GPS coordinates, and promotions."
     },
     "/listings/{listingId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/ListingComment" },
@@ -317,7 +349,11 @@
     },
     "/users/{userId}/checkouts/{checkoutId}": {
       "schema": { "$ref": "#/entities/CheckoutReceipt" },
-      "description": "Per-user localized checkout receipts for plan upgrades and listing promotions."
+      "description": "Per-user localized billing payment-intent records for plan upgrades and listing promotions."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateUserLocation" },
+      "description": "Owner-only private user preferences and exact GPS coordinates."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
@@ -329,15 +365,15 @@
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/SafetyReport" },
-      "description": "Safety, scam, and abuse reports submitted by users."
+      "description": "Safety, scam, and abuse reports submitted by users and triaged by authorized moderators."
     },
     "/verificationRequests/{requestId}": {
       "schema": { "$ref": "#/entities/VerificationRequest" },
-      "description": "Pending seller verification submissions reviewed out-of-band."
+      "description": "Pending seller verification submissions reviewed by authorized moderators."
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/EscrowOrder" },
-      "description": "Buyer-protected escrow orders tracking meetup, delivery confirmation, and fund release."
+      "description": "Safe-meetup order tracker records tracking scheduled meetup, handover confirmation, and buyer completion."
     }
   }
 }
