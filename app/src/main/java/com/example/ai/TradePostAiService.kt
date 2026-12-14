@@ -38,8 +38,10 @@ private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val IMAGE_MODEL_NAME = "gemini-nano-banana-2.1"
 
 private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FAST_LITE_TIMEOUT_MS = 15_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val IMAGE_TIMEOUT_MS = 60_000L
+private const val MAX_CHAT_HISTORY_TURNS = 10
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -210,14 +212,7 @@ class TradePostAiService {
         }
     }
 
-    private val primarySearchMatchModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = PRIMARY_MODEL_NAME,
-            generationConfig = searchMatchConfig(ThinkingLevel.LOW)
-        )
-    }
-
-    private val fallbackSearchMatchModel by lazy {
+    private val fastSearchMatchModel by lazy {
         Firebase.ai.generativeModel(
             modelName = FALLBACK_MODEL_NAME,
             generationConfig = searchMatchConfig(ThinkingLevel.MINIMAL)
@@ -323,7 +318,7 @@ class TradePostAiService {
         marketplaceSnapshot: String,
         onStreamingText: (String) -> Unit
     ): String {
-        val sdkHistory = historyTurns.map { (isUser, msg) ->
+        val sdkHistory = historyTurns.takeLast(MAX_CHAT_HISTORY_TURNS).map { (isUser, msg) ->
             content(if (isUser) "user" else "model") { text(msg) }
         }
         val contextualPrompt = if (marketplaceSnapshot.isNotBlank()) {
@@ -438,9 +433,9 @@ class TradePostAiService {
             $catalogLines
         """.trimIndent()
 
-        val jsonText = runWithFallback(primarySearchMatchModel, fallbackSearchMatchModel) { model ->
+        val jsonText = withTimeout(FAST_LITE_TIMEOUT_MS) {
             val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
+            fastSearchMatchModel.generateContentStream(prompt).collect { chunk ->
                 buffer.append(chunk.text.orEmpty())
             }
             buffer.toString()
@@ -695,6 +690,18 @@ class TradePostAiService {
         }
         return response.text?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Seller trust summary returned an empty response.")
+    }
+
+    suspend fun translateSingleMessage(
+        text: String,
+        targetLanguage: String
+    ): String {
+        val prompt = "Translate this short marketplace chat message naturally into $targetLanguage, keeping prices and times exact. Return only the translation:\n\n$text"
+        val response = withTimeout(FAST_LITE_TIMEOUT_MS) {
+            fastTrustModel.generateContent(prompt)
+        }
+        return response.text?.trim()?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Translation returned empty.")
     }
 
     suspend fun generateOrEditListingImage(

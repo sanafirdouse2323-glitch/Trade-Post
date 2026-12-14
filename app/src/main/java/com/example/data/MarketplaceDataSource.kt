@@ -27,9 +27,12 @@ import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 interface MarketplaceDataSource {
     fun observeActiveListings(): Flow<List<Listing>>
+    fun observeActiveListingsPaged(limit: Int): Flow<List<Listing>> =
+        observeActiveListings().map { it.take(limit) }
     fun observeMyListings(sellerId: String): Flow<List<Listing>>
     fun observeSavedListings(userId: String): Flow<List<SavedListing>>
     fun observeActiveBusinesses(): Flow<List<BusinessPage>>
@@ -91,7 +94,9 @@ interface MarketplaceDataSource {
         countryName: String = "",
         state: String = "",
         city: String = "",
-        locality: String = ""
+        locality: String = "",
+        bannerUrl: String = "",
+        logoUrl: String = ""
     ): Result<Unit>
 
     suspend fun createListing(
@@ -145,6 +150,8 @@ interface MarketplaceDataSource {
     ): Result<Unit>
 
     suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit>
+    suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> = Result.success(Unit)
+    suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> = Result.success(emptyList())
 
     suspend fun promoteListing(
         listingId: String,

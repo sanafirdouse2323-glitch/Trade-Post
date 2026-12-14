@@ -24,11 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -131,7 +133,10 @@ fun ListingDetailScreen(
     onSubmitReport: (reason: ReportReason, details: String) -> Unit = { _, _ -> },
     onBlockSeller: (reason: String) -> Unit = {},
     onRequestEscrow: (safeZoneName: String) -> Unit = {},
-    onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit = { _, _ -> }
+    onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit = { _, _ -> },
+    galleryPhotos: List<String> = emptyList(),
+    onAskAiValuation: () -> Unit = {},
+    onAskAiMeetup: () -> Unit = {}
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -307,9 +312,10 @@ fun ListingDetailScreen(
                 onSelectCategoryJump = onSelectCategoryJump
             )
 
-            // 2. Product Photo Gallery with Previous/Next Navigation
+            // 2. Product Photo Gallery with HorizontalPager & Fullscreen Zoom
             ListingPhotoGalleryCard(
                 listing = listing,
+                galleryPhotos = galleryPhotos,
                 onRequestPhotosInChat = {
                     if (existingConversationId != null) {
                         onOpenExistingChat(existingConversationId)
@@ -428,6 +434,32 @@ fun ListingDetailScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = onAskAiValuation,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_ai_valuation_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI Fair Price?", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onAskAiMeetup,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_ai_meetup_button")
+                        ) {
+                            Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Safe Spots", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
 

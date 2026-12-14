@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,16 +31,20 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
@@ -82,11 +87,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
 import com.example.location.LocationHelper
 import com.example.location.MapsLauncher
 import com.example.model.AccountType
@@ -166,7 +174,10 @@ fun SellerStudioScreen(
     onReviewSafetyReport: (reportId: String, nextStatus: String, note: String) -> Unit = { _, _, _ -> },
     onReviewVerificationRequest: (request: VerificationRequest, approve: Boolean, note: String) -> Unit = { _, _, _ -> },
     guestSyncSummary: GuestSyncSummary = GuestSyncSummary(),
-    onSyncGuestData: () -> Unit = {}
+    onSyncGuestData: () -> Unit = {},
+    onDropListingPrice: (Listing) -> Unit = {},
+    onDuplicateListing: (Listing) -> Unit = {},
+    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)? = null
 ) {
     val studioContext = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -458,6 +469,46 @@ fun SellerStudioScreen(
                                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            if (item.statusEnum == ListingStatus.ACTIVE || item.statusEnum == ListingStatus.RESERVED) {
+                                                val isReserved = item.statusEnum == ListingStatus.RESERVED
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onToggleListingStatus(
+                                                            item.id,
+                                                            if (isReserved) ListingStatus.ACTIVE else ListingStatus.RESERVED
+                                                        )
+                                                    },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier.testTag("studio_reserve_button_${item.id}")
+                                                ) {
+                                                    Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(if (isReserved) "Release" else "Reserve", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            if (item.price > 0.0 && item.statusEnum != ListingStatus.SOLD) {
+                                                OutlinedButton(
+                                                    onClick = { onDropListingPrice(item) },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    modifier = Modifier.testTag("studio_price_drop_button_${item.id}")
+                                                ) {
+                                                    Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Drop -10%", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onDuplicateListing(item) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("studio_duplicate_button_${item.id}")
+                                            ) {
+                                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Duplicate", style = MaterialTheme.typography.labelSmall)
                                             }
                                             if (item.statusEnum != ListingStatus.SOLD) {
                                                 OutlinedButton(
@@ -1796,7 +1847,39 @@ fun SellerStudioScreen(
             mutableStateOf(businessPage?.serviceTags?.joinToString(", ") ?: "local-pro, fast-quote")
         }
         var isActive by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.active ?: true) }
+        var bannerUrl by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.bannerUrl ?: "") }
+        var logoUrl by remember(showBusinessEditorDialog) { mutableStateOf(businessPage?.logoUrl ?: "") }
+        var bizMediaError by remember { mutableStateOf<String?>(null) }
         var showBizErrors by remember { mutableStateOf(false) }
+
+        val bannerPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri)
+                        .onSuccess {
+                            bannerUrl = it
+                            bizMediaError = null
+                        }
+                        .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load banner photo" }
+                }
+            }
+        }
+        val logoPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    MediaPickerUtils.encodeCoverThumbnailDataUri(context, uri)
+                        .onSuccess {
+                            logoUrl = it
+                            bizMediaError = null
+                        }
+                        .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load logo photo" }
+                }
+            }
+        }
 
         val bizNameInvalid = bizName.trim().length < 2
         val bizHoodInvalid = bizNeighborhood.trim().isEmpty()
@@ -1941,6 +2024,88 @@ fun SellerStudioScreen(
                         }
                     }
                     item {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Storefront Branding (Banner & Logo)", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("biz_pick_banner_button")
+                                ) {
+                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (bannerUrl.isBlank()) "Banner" else "Change Banner", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("biz_pick_logo_button")
+                                ) {
+                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (logoUrl.isBlank()) "Logo" else "Change Logo", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (bannerUrl.isNotBlank() || logoUrl.isNotBlank()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (logoUrl.isNotBlank()) {
+                                        Box(modifier = Modifier.size(44.dp)) {
+                                            AsyncImage(
+                                                model = MediaPickerUtils.decodeDisplayModel(logoUrl),
+                                                contentDescription = "Business logo preview",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                            )
+                                        }
+                                    }
+                                    if (bannerUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = MediaPickerUtils.decodeDisplayModel(bannerUrl),
+                                            contentDescription = "Business banner preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            bannerUrl = ""
+                                            logoUrl = ""
+                                        }
+                                    ) {
+                                        Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            if (!bizMediaError.isNullOrBlank()) {
+                                Text(
+                                    text = bizMediaError.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                    item {
                         Text(
                             text = "SEO Link: https://localtrust.app/b/${toSeoSlug(bizName.ifBlank { "my-studio" })}",
                             style = MaterialTheme.typography.labelSmall,
@@ -1957,20 +2122,39 @@ fun SellerStudioScreen(
                         } else {
                             val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
                             showBusinessEditorDialog = false
-                            onSaveBusinessPage(
-                                bizName,
-                                tagline,
-                                desc,
-                                catFocus,
-                                bizNeighborhood,
-                                hours,
-                                handle,
-                                tags,
-                                isActive,
-                                bizLat,
-                                bizLon,
-                                bizRegion
-                            )
+                            if (onSaveBusinessPageFull != null) {
+                                onSaveBusinessPageFull(
+                                    bizName,
+                                    tagline,
+                                    desc,
+                                    catFocus,
+                                    bizNeighborhood,
+                                    hours,
+                                    handle,
+                                    tags,
+                                    isActive,
+                                    bizLat,
+                                    bizLon,
+                                    bizRegion,
+                                    bannerUrl,
+                                    logoUrl
+                                )
+                            } else {
+                                onSaveBusinessPage(
+                                    bizName,
+                                    tagline,
+                                    desc,
+                                    catFocus,
+                                    bizNeighborhood,
+                                    hours,
+                                    handle,
+                                    tags,
+                                    isActive,
+                                    bizLat,
+                                    bizLon,
+                                    bizRegion
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.testTag("save_business_page_button")

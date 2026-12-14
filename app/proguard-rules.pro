@@ -12,10 +12,17 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep model classes intact for Firestore toObject() reflection & @PropertyName/@Keep
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+-keep class com.example.model.** { *; }
+-keepclassmembers class com.example.model.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep enum values intact for safeEnum serialization
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Preserve line numbers for clean release stack traces
+-keepattributes SourceFile,LineNumberTable
+

@@ -79,6 +79,7 @@ enum class PriceType(val label: String) {
 
 enum class ListingStatus(val label: String) {
     ACTIVE("Active"),
+    RESERVED("Reserved · Pending Pickup"),
     PAUSED("Paused"),
     SOLD("Sold")
 }
@@ -240,27 +241,53 @@ object ScamSafetyDetector {
         "gift card" to "Asks for payment via gift cards",
         "itunes card" to "Asks for gift card codes",
         "steam card" to "Asks for gift card codes",
+        "google play card" to "Asks for gift card codes",
         "crypto" to "Requests cryptocurrency off-platform",
         "bitcoin" to "Requests cryptocurrency off-platform",
         "usdt" to "Requests cryptocurrency off-platform",
+        "seed phrase" to "Requests crypto wallet recovery phrase",
         "whatsapp" to "Tries to move conversation off LocalTrust to WhatsApp",
+        "wa.me" to "Tries to move conversation off LocalTrust via WhatsApp link",
         "telegram" to "Tries to move conversation off LocalTrust to Telegram",
+        "t.me/" to "Tries to move conversation off LocalTrust via Telegram link",
         "verification code" to "Asks for a 2FA/OTP verification code",
         "otp" to "Asks for a one-time passcode",
         "pay a deposit first" to "Requests upfront deposit before inspection",
+        "deposit first" to "Requests upfront deposit before inspection",
         "advance fee" to "Requests advance fee",
-        "bit.ly/" to "Contains shortened external URL",
-        "tinyurl.com" to "Contains shortened external URL"
+        "bit.ly" to "Contains shortened external URL",
+        "tinyurl" to "Contains shortened external URL"
     )
+
+    private fun normalizeObfuscation(raw: String): String {
+        return raw.lowercase(Locale.US)
+            .replace('@', 'a')
+            .replace('0', 'o')
+            .replace('1', 'i')
+            .replace('3', 'e')
+            .replace('$', 's')
+            .replace(Regex("""(?<=\b[a-z])\s+(?=[a-z]\b)"""), "")
+    }
 
     fun detectWarnings(text: String): List<String> {
         if (text.isBlank()) return emptyList()
         val lower = text.lowercase(Locale.US)
+        val normalized = normalizeObfuscation(text)
         val hits = mutableListOf<String>()
         for ((pattern, warning) in highRiskPatterns) {
-            if (pattern in lower && warning !in hits) {
+            if ((pattern in lower || pattern in normalized) && warning !in hits) {
                 hits += warning
             }
+        }
+        val spacedShortLink = Regex("""\b(bit\s*\.\s*ly|t\s*\.\s*me|wa\s*\.\s*me|tinyurl\s*\.\s*com)\b""", RegexOption.IGNORE_CASE)
+        if (spacedShortLink.containsMatchIn(lower)) {
+            val msg = "Contains obfuscated external messaging or shortened link"
+            if (msg !in hits) hits += msg
+        }
+        val ibanOrCryptoRegex = Regex("""\b(bc1[a-z0-9]{20,}|0x[a-f0-9]{32,}|T[A-Za-z0-9]{33})\b""")
+        if (ibanOrCryptoRegex.containsMatchIn(text)) {
+            val msg = "Contains cryptocurrency wallet address — never pay off-platform"
+            if (msg !in hits) hits += msg
         }
         val urlMatches = Regex("""https?://[^\s]+""", RegexOption.IGNORE_CASE).findAll(text)
         for (match in urlMatches) {
@@ -271,6 +298,43 @@ object ScamSafetyDetector {
             }
         }
         return hits
+    }
+}
+
+object CategoryInspectionChecklist {
+    fun checklistFor(category: ListingCategory, level1Category: String = ""): List<String> {
+        return when {
+            level1Category.equals("Electronics", ignoreCase = true) -> listOf(
+                "Power on device & test screen, speakers, Wi-Fi, and charging port",
+                "Verify battery health & confirm no activation/iCloud/FRP lock",
+                "Match serial number / IMEI with original receipt if provided"
+            )
+            category == ListingCategory.VEHICLES -> listOf(
+                "Match VIN or frame serial number against registration papers",
+                "Test brakes, tires, lights, and cold-start engine/motor",
+                "Complete meetup & test ride only in daylight at Safe Zone"
+            )
+            category == ListingCategory.HOUSING -> listOf(
+                "Inspect property in person before paying any reservation deposit",
+                "Verify landlord/agent ID and written lease/utility terms",
+                "Confirm key handover & inventory list before signing"
+            )
+            category == ListingCategory.SERVICES -> listOf(
+                "Confirm exact scope, hourly vs fixed total, and parts cost in chat",
+                "Check portfolio photos, licenses, or business registry badge",
+                "Release Safe-Meetup milestone only after agreed work inspection"
+            )
+            category == ListingCategory.COMMUNITY -> listOf(
+                "Confirm exact public meetup landmark and arrival window in chat",
+                "Inspect free/swap items cleanly before parting ways",
+                "Keep all coordination inside LocalTrust messages"
+            )
+            else -> listOf(
+                "Inspect physical condition, joints/seams, and included accessories",
+                "Test mechanical or powered parts together before confirming handover",
+                "Complete handover scan & Safe-Meetup confirmation on the spot"
+            )
+        }
     }
 }
 
@@ -459,6 +523,8 @@ data class BusinessPage(
     val websiteOrHandle: String = "",
     val seoSlug: String = "",
     val serviceTags: List<String> = emptyList(),
+    val bannerUrl: String = "",
+    val logoUrl: String = "",
     val active: Boolean = true,
     val planTier: String = MonetizationPlan.PRO_BUSINESS.name,
     val verified: Boolean = false,

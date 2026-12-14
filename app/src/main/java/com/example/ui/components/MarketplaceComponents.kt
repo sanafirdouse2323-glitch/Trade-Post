@@ -501,14 +501,18 @@ fun ListingCard(
                     }
 
                     if (listing.statusEnum != ListingStatus.ACTIVE) {
+                        val isReserved = listing.statusEnum == ListingStatus.RESERVED
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
+                            else MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(50)
                         ) {
                             Text(
                                 text = listing.statusEnum.label.uppercase(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isReserved) FontWeight.Bold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }

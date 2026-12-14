@@ -2,8 +2,12 @@ package com.example.util
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,8 +23,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
+import java.io.File
+import java.io.FileOutputStream
 import java.io.StringReader
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -191,6 +198,117 @@ object SvgStudioUtils {
             })
         }.onFailure {
             onError(it.localizedMessage ?: "No share target available for SVG export.")
+        }
+    }
+
+    fun renderFlyerWithQrToPngUri(
+        context: Context,
+        parsedSvg: ParsedSvgDocument,
+        qrUrl: String,
+        fileNamePrefix: String = "localtrust_flyer"
+    ): Result<Uri> = runCatching {
+        val outWidth = 800
+        val outHeight = 450
+        val bitmap = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(android.graphics.Color.parseColor("#1E293B"))
+
+        val scaleX = outWidth / parsedSvg.viewBoxWidth.coerceAtLeast(1f)
+        val scaleY = outHeight / parsedSvg.viewBoxHeight.coerceAtLeast(1f)
+        val scale = minOf(scaleX, scaleY)
+        val dx = (outWidth - parsedSvg.viewBoxWidth * scale) / 2f
+        val dy = (outHeight - parsedSvg.viewBoxHeight * scale) / 2f
+
+        val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        for (layer in parsedSvg.layers) {
+            val colorInt = runCatching { android.graphics.Color.parseColor(layer.fillHex) }
+                .getOrDefault(android.graphics.Color.parseColor("#0F766E"))
+            when (layer.tag) {
+                "rect" -> {
+                    shapePaint.color = colorInt
+                    val rect = RectF(
+                        dx + layer.x * scale,
+                        dy + layer.y * scale,
+                        dx + (layer.x + layer.width) * scale,
+                        dy + (layer.y + layer.height) * scale
+                    )
+                    val radius = layer.radius * scale
+                    canvas.drawRoundRect(rect, radius, radius, shapePaint)
+                }
+                "circle" -> {
+                    shapePaint.color = colorInt
+                    canvas.drawCircle(
+                        dx + layer.x * scale,
+                        dy + layer.y * scale,
+                        layer.radius * scale,
+                        shapePaint
+                    )
+                }
+                "text" -> {
+                    textPaint.color = colorInt
+                    textPaint.textSize = (layer.fontSize * scale).coerceAtLeast(14f)
+                    canvas.drawText(
+                        layer.textContent,
+                        dx + layer.x * scale,
+                        dy + layer.y * scale,
+                        textPaint
+                    )
+                }
+            }
+        }
+
+        val matrix = QrCodeEncoder.encode(qrUrl)
+        val qrBoxSize = 112f
+        val qrLeft = outWidth - qrBoxSize - 24f
+        val qrTop = outHeight - qrBoxSize - 24f
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        canvas.drawRoundRect(
+            RectF(qrLeft - 8f, qrTop - 8f, qrLeft + qrBoxSize + 8f, qrTop + qrBoxSize + 8f),
+            12f,
+            12f,
+            bgPaint
+        )
+        val modules = matrix.size.coerceAtLeast(1)
+        val moduleSize = qrBoxSize / modules.toFloat()
+        val modulePaint = Paint().apply { color = android.graphics.Color.parseColor("#111827") }
+        for (r in 0 until modules) {
+            for (c in 0 until modules) {
+                if (matrix[r][c]) {
+                    val left = qrLeft + c * moduleSize
+                    val top = qrTop + r * moduleSize
+                    canvas.drawRect(left, top, left + moduleSize + 0.3f, top + moduleSize + 0.3f, modulePaint)
+                }
+            }
+        }
+
+        val dir = File(context.cacheDir, "shared_flyers").apply { mkdirs() }
+        val safeName = fileNamePrefix.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "flyer" }
+        val outFile = File(dir, "${safeName}_${System.currentTimeMillis()}.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        bitmap.recycle()
+
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+    }
+
+    fun shareFlyerPng(context: Context, uri: Uri, title: String, onError: (String) -> Unit = {}) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_SUBJECT, "LocalTrust Flyer: $title")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share Flyer + QR PNG").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }.onFailure {
+            onError(it.localizedMessage ?: "No share target available for PNG flyer.")
         }
     }
 

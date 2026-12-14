@@ -2,29 +2,32 @@ package com.example.ai
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.media.AudioFormat
-import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class RecordedAudioClip(
+    val bytes: ByteArray,
+    val mimeType: String = "audio/mp4",
+    val fileName: String = "live_voice.m4a"
+)
+
 /**
- * Captures 16 kHz mono PCM microphone audio as an inline WAV payload for Gemini live translation
- * and speaks translated captions via Android TextToSpeech.
+ * Captures speech-grade hardware-encoded AAC/M4A audio (~4 KB/sec, capped at 30 seconds)
+ * for fast Gemini Live translation and speaks translated captions via Android TextToSpeech.
  */
 class LiveVoiceTranslator(context: Context) {
 
     private val appContext = context.applicationContext
     private val recording = AtomicBoolean(false)
-    private var audioRecord: AudioRecord? = null
-    private val pcmStream = ByteArrayOutputStream()
-    private var captureThread: Thread? = null
+    private var mediaRecorder: MediaRecorder? = null
+    private var outputFile: File? = null
+    private var recordingStartedAtMs: Long = 0L
 
     @Volatile
     private var ttsReady = false
@@ -39,72 +42,96 @@ class LiveVoiceTranslator(context: Context) {
     @SuppressLint("MissingPermission")
     fun startRecording(): Result<Unit> = runCatching {
         if (recording.get()) return@runCatching
-        val sampleRate = 16_000
-        val channelConfig = AudioFormat.CHANNEL_IN_MONO
-        val encoding = AudioFormat.ENCODING_PCM_16BIT
-        val minBuf = AudioRecord.getMinBufferSize(sampleRate, channelConfig, encoding)
-            .coerceAtLeast(sampleRate / 2)
+        cleanupRecorder(deleteTemp = true)
 
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            sampleRate,
-            channelConfig,
-            encoding,
-            minBuf * 2
-        )
-        check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            "Microphone hardware unavailable on this device."
+        val tempFile = File.createTempFile("lt_voice_", ".m4a", appContext.cacheDir)
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(appContext)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
         }
-        pcmStream.reset()
-        audioRecord = recorder
-        recording.set(true)
-        recorder.startRecording()
 
-        captureThread = Thread {
-            val buffer = ByteArray(minBuf)
-            while (recording.get()) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    synchronized(pcmStream) {
-                        pcmStream.write(buffer, 0, read)
-                    }
-                }
+        try {
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioChannels(1)
+                setAudioSamplingRate(16_000)
+                setAudioEncodingBitRate(32_000)
+                setMaxDuration(30_000)
+                setOutputFile(tempFile.absolutePath)
+                prepare()
+                start()
             }
-        }.apply {
-            name = "LocalTrustMicCapture"
-            start()
+            mediaRecorder = recorder
+            outputFile = tempFile
+            recordingStartedAtMs = System.currentTimeMillis()
+            recording.set(true)
+        } catch (e: Exception) {
+            runCatching { recorder.release() }
+            runCatching { tempFile.delete() }
+            mediaRecorder = null
+            outputFile = null
+            recording.set(false)
+            throw IllegalStateException("Microphone hardware unavailable on this device.", e)
         }
     }
 
-    suspend fun stopRecordingAsWav(): Result<ByteArray> = withContext(Dispatchers.IO) {
+    suspend fun stopRecordingAsM4a(): Result<RecordedAudioClip> = withContext(Dispatchers.IO) {
         runCatching {
-            recording.set(false)
-            captureThread?.join(800L)
-            captureThread = null
+            val wasRecording = recording.getAndSet(false)
+            val elapsedMs = System.currentTimeMillis() - recordingStartedAtMs
+            val recorder = mediaRecorder
+            val file = outputFile
+            mediaRecorder = null
+            outputFile = null
+
             try {
-                audioRecord?.stop()
-            } catch (_: Exception) {
+                if (wasRecording && recorder != null) {
+                    runCatching { recorder.stop() }
+                }
             } finally {
-                audioRecord?.release()
-                audioRecord = null
+                runCatching { recorder?.release() }
             }
-            val pcmBytes = synchronized(pcmStream) { pcmStream.toByteArray() }
-            require(pcmBytes.size >= 1600) { "Recording was too short. Hold and speak for at least 1 second." }
-            wrapPcmAsWav(pcmBytes, sampleRate = 16_000, channels = 1, bitsPerSample = 16)
+
+            try {
+                require(wasRecording && elapsedMs >= 650L && file != null && file.exists()) {
+                    "Recording was too short. Hold and speak for at least 1 second."
+                }
+                val m4aBytes = file.readBytes()
+                require(m4aBytes.size >= 512) {
+                    "Recording was too short. Hold and speak for at least 1 second."
+                }
+                RecordedAudioClip(
+                    bytes = m4aBytes,
+                    mimeType = "audio/mp4",
+                    fileName = "live_voice.m4a"
+                )
+            } finally {
+                runCatching { file?.delete() }
+            }
         }
     }
 
     fun cancelRecording() {
         recording.set(false)
-        try {
-            audioRecord?.stop()
-        } catch (_: Exception) {
-        } finally {
-            audioRecord?.release()
-            audioRecord = null
+        cleanupRecorder(deleteTemp = true)
+    }
+
+    private fun cleanupRecorder(deleteTemp: Boolean) {
+        val recorder = mediaRecorder
+        mediaRecorder = null
+        if (recorder != null) {
+            runCatching { recorder.stop() }
+            runCatching { recorder.release() }
         }
-        captureThread = null
+        val file = outputFile
+        if (deleteTemp && file != null) {
+            runCatching { file.delete() }
+        }
+        outputFile = null
     }
 
     fun speakTranslation(text: String, targetLanguage: String) {
@@ -148,32 +175,5 @@ class LiveVoiceTranslator(context: Context) {
             "arabic" -> Locale.forLanguageTag("ar-SA")
             else -> Locale.getDefault()
         }
-    }
-
-    private fun wrapPcmAsWav(
-        pcmData: ByteArray,
-        sampleRate: Int,
-        channels: Int,
-        bitsPerSample: Int
-    ): ByteArray {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val blockAlign = channels * bitsPerSample / 8
-        val totalDataLen = pcmData.size + 36
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(totalDataLen)
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16)
-            putShort(1.toShort())
-            putShort(channels.toShort())
-            putInt(sampleRate)
-            putInt(byteRate)
-            putShort(blockAlign.toShort())
-            putShort(bitsPerSample.toShort())
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(pcmData.size)
-        }.array()
-        return header + pcmData
     }
 }

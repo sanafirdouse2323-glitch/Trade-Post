@@ -50,6 +50,9 @@ class LocalMarketplaceRepository(
     override fun observeActiveListings(): Flow<List<Listing>> =
         dao.observeActiveListings().map { rows -> rows.map { it.toModel() } }
 
+    override fun observeActiveListingsPaged(limit: Int): Flow<List<Listing>> =
+        dao.observeActiveListingsPaged(limit.coerceIn(10, 200)).map { rows -> rows.map { it.toModel() } }
+
     override fun observeMyListings(sellerId: String): Flow<List<Listing>> =
         dao.observeMyListings(sellerId).map { rows -> rows.map { it.toModel() } }
 
@@ -1441,7 +1444,9 @@ class LocalMarketplaceRepository(
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        bannerUrl: String,
+        logoUrl: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = businessName.trim().take(80)
@@ -1449,6 +1454,8 @@ class LocalMarketplaceRepository(
             val cleanHood = neighborhood.trim().take(80)
             require(cleanHood.isNotEmpty()) { "Location / Locality is required" }
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
+            val cleanBanner = bannerUrl.trim().take(140_000)
+            val cleanLogo = logoUrl.trim().take(140_000)
             val now = System.currentTimeMillis()
             val existing = dao.getBusinessPage(localUserId)
             val profile = getOrCreateLocalProfile(cleanName)
@@ -1479,6 +1486,8 @@ class LocalMarketplaceRepository(
                     websiteOrHandle = websiteOrHandle.trim().take(120),
                     seoSlug = toSeoSlug(cleanName),
                     serviceTags = cleanTags,
+                    bannerUrl = cleanBanner,
+                    logoUrl = cleanLogo,
                     active = active,
                     planTier = existing?.planTier ?: profile.monetizationPlan,
                     verified = existing?.verified ?: false,
@@ -1613,7 +1622,7 @@ class LocalMarketplaceRepository(
                     locality = resolvedLocality,
                     attributes = clean.attributes,
                     tags = clean.tags,
-                    photoUrls = cleanPhotos,
+                    photoUrls = cleanPhotos.take(1),
                     safeZoneName = safeZoneName.trim().take(120),
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     seoSlug = clean.seoSlug,
@@ -1633,6 +1642,15 @@ class LocalMarketplaceRepository(
                     updatedAtMillis = now
                 )
             )
+            if (cleanPhotos.isNotEmpty()) {
+                dao.upsertListingMedia(
+                    ListingMediaEntity(
+                        listingId = newId,
+                        photoUrls = cleanPhotos,
+                        updatedAtMillis = now
+                    )
+                )
+            }
 
             dao.upsertSellerProfile(
                 profile.copy(
@@ -1719,7 +1737,7 @@ class LocalMarketplaceRepository(
                     locality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) clean.locationName else existing.locality },
                     attributes = clean.attributes,
                     tags = clean.tags,
-                    photoUrls = cleanPhotos,
+                    photoUrls = cleanPhotos.take(1),
                     safeZoneName = safeZoneName.trim().take(120),
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     seoSlug = clean.seoSlug,
@@ -1730,6 +1748,17 @@ class LocalMarketplaceRepository(
                     updatedAtMillis = now
                 )
             )
+            if (cleanPhotos.isNotEmpty()) {
+                dao.upsertListingMedia(
+                    ListingMediaEntity(
+                        listingId = listingId,
+                        photoUrls = cleanPhotos,
+                        updatedAtMillis = now
+                    )
+                )
+            } else {
+                dao.deleteListingMedia(listingId)
+            }
         }
     }
 
@@ -1748,6 +1777,28 @@ class LocalMarketplaceRepository(
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
+            }
+        }
+
+    override suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                dao.upsertListing(
+                    existing.copy(
+                        price = newPrice.coerceIn(0.0, 10_000_000.0),
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+    override suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val media = dao.getListingMedia(listingId)?.photoUrls.orEmpty()
+                if (media.isNotEmpty()) media
+                else dao.getListingById(listingId)?.photoUrls.orEmpty()
             }
         }
 
@@ -1817,6 +1868,7 @@ class LocalMarketplaceRepository(
 
     override suspend fun deleteListing(listingId: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            dao.deleteListingMedia(listingId)
             dao.deleteListingById(listingId)
             dao.deleteSavedListing(localUserId, listingId)
         }

@@ -69,6 +69,8 @@
         "websiteOrHandle": { "type": "string" },
         "seoSlug": { "type": "string" },
         "serviceTags": { "type": "array" },
+        "bannerUrl": { "type": "string" },
+        "logoUrl": { "type": "string" },
         "active": { "type": "boolean" },
         "planTier": { "type": "string", "enum": ["FREE", "PRO_BUSINESS", "LOCAL_PARTNER"] },
         "verified": { "type": "boolean" },
@@ -115,7 +117,7 @@
         "promoted": { "type": "boolean" },
         "premiumPaymentMode": { "type": "string", "enum": ["NONE", "PLAN_CREDIT", "ONE_TIME_PAID"] },
         "oneTimePaidAmount": { "type": "number" },
-        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "SOLD"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESERVED", "PAUSED", "SOLD"] },
         "inquiriesCount": { "type": "integer" },
         "latitude": { "type": "number" },
         "longitude": { "type": "number" },
@@ -142,6 +144,17 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["listingId", "authorId", "authorName", "text", "commentKind", "createdAt"]
+    },
+    "ListingMedia": {
+      "title": "ListingMedia",
+      "description": "Lazy-loaded full-resolution gallery WebP photo array for a listing, keeping feed documents lightweight.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "photoUrls": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "photoUrls", "updatedAt"]
     },
     "SavedListing": {
       "title": "SavedListing",
@@ -338,6 +351,10 @@
     "/listings/{listingId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/ListingComment" },
       "description": "Buyer Q&A comments and listing reviews."
+    },
+    "/listings/{listingId}/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/ListingMedia" },
+      "description": "Lazy-loaded gallery photo payload stored off the main listing feed document."
     },
     "/users/{userId}/saved/{listingId}": {
       "schema": { "$ref": "#/entities/SavedListing" },

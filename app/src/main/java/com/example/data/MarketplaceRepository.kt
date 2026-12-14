@@ -82,12 +82,17 @@ class MarketplaceRepository(
 
     // --- Real-time Streams ---
 
-    override fun observeActiveListings(): Flow<List<Listing>> = flow {
+    override fun observeActiveListings(): Flow<List<Listing>> =
+        observeActiveListingsPaged(limit = 50)
+
+    override fun observeActiveListingsPaged(limit: Int): Flow<List<Listing>> = flow {
         val uid = requireUserId()
         val path = "listings"
+        val boundedLimit = limit.coerceIn(10, 200).toLong()
         emitAll(
             db.collection(path)
-                .whereEqualTo("status", ListingStatus.ACTIVE.name)
+                .whereIn("status", listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name))
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -157,6 +162,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereIn("accountType", listOf(AccountType.PERSONAL.name, AccountType.BUSINESS.name))
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -710,7 +716,9 @@ class MarketplaceRepository(
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        bannerUrl: String,
+        logoUrl: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "businesses/$uid"
@@ -720,6 +728,8 @@ class MarketplaceRepository(
             val cleanNeighborhood = neighborhood.trim().take(80)
             require(cleanNeighborhood.isNotEmpty()) { "Location / Locality is required" }
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
+            val cleanBanner = bannerUrl.trim().take(140_000)
+            val cleanLogo = logoUrl.trim().take(140_000)
             val slug = toSeoSlug(cleanName)
 
             ensureSellerDocExists(uid, cleanName)
@@ -749,6 +759,8 @@ class MarketplaceRepository(
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
+                    "bannerUrl" to cleanBanner,
+                    "logoUrl" to cleanLogo,
                     "active" to active,
                     "lastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -776,6 +788,8 @@ class MarketplaceRepository(
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
+                    "bannerUrl" to cleanBanner,
+                    "logoUrl" to cleanLogo,
                     "active" to active,
                     "planTier" to serverPlanTier,
                     "verified" to false,
@@ -937,7 +951,7 @@ class MarketplaceRepository(
                 "locationName" to clean.locationName,
                 "attributes" to clean.attributes,
                 "tags" to clean.tags,
-                "photoUrls" to cleanPhotos,
+                "photoUrls" to cleanPhotos.take(1),
                 "safeZoneName" to cleanSafeZone,
                 "buyerProtectionEnabled" to buyerProtectionEnabled,
                 "seoSlug" to clean.seoSlug,
@@ -996,6 +1010,17 @@ class MarketplaceRepository(
                 )
             }
             batch.commit().await()
+            if (cleanPhotos.isNotEmpty()) {
+                runCatching {
+                    docRef.collection("media").document("gallery").set(
+                        mapOf(
+                            "listingId" to docRef.id,
+                            "photoUrls" to cleanPhotos,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
             savePrivateExactLocation(uid, latitude, longitude)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -1056,7 +1081,7 @@ class MarketplaceRepository(
                 "locationName" to clean.locationName,
                 "attributes" to clean.attributes,
                 "tags" to clean.tags,
-                "photoUrls" to cleanPhotos,
+                "photoUrls" to cleanPhotos.take(1),
                 "safeZoneName" to safeZoneName.trim().take(120),
                 "buyerProtectionEnabled" to buyerProtectionEnabled,
                 "seoSlug" to clean.seoSlug,
@@ -1079,7 +1104,22 @@ class MarketplaceRepository(
                 updates["latitude"] = pubLat
                 updates["longitude"] = pubLon
             }
-            db.collection("listings").document(listingId).update(updates).await()
+            val listingRef = db.collection("listings").document(listingId)
+            listingRef.update(updates).await()
+            val mediaRef = listingRef.collection("media").document("gallery")
+            runCatching {
+                if (cleanPhotos.isNotEmpty()) {
+                    mediaRef.set(
+                        mapOf(
+                            "listingId" to listingId,
+                            "photoUrls" to cleanPhotos,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    mediaRef.delete().await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1110,6 +1150,51 @@ class MarketplaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> {
+        val path = "listings/$listingId"
+        return try {
+            requireUserId()
+            require(listingId.isNotBlank()) { "Listing ID required" }
+            val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
+            db.collection("listings").document(listingId).update(
+                mapOf(
+                    "price" to cleanPrice,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> {
+        val path = "listings/$listingId/media/gallery"
+        return try {
+            requireUserId()
+            if (listingId.isBlank()) return Result.success(emptyList())
+            val snap = db.collection("listings").document(listingId)
+                .collection("media").document("gallery")
+                .get().await()
+            val photos = if (snap.exists()) {
+                (snap.get("photoUrls") as? List<*>)
+                    ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    .orEmpty()
+            } else {
+                emptyList()
+            }
+            Result.success(photos)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }
@@ -1192,7 +1277,9 @@ class MarketplaceRepository(
         val path = "listings/$listingId"
         return try {
             requireUserId()
-            db.collection("listings").document(listingId).delete().await()
+            val listingRef = db.collection("listings").document(listingId)
+            runCatching { listingRef.collection("media").document("gallery").delete().await() }
+            listingRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

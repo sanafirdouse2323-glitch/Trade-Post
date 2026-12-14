@@ -141,6 +141,8 @@ data class BusinessPageEntity(
     val websiteOrHandle: String,
     val seoSlug: String,
     val serviceTags: List<String>,
+    val bannerUrl: String = "",
+    val logoUrl: String = "",
     val active: Boolean,
     val planTier: String,
     val verified: Boolean = false,
@@ -171,6 +173,8 @@ data class BusinessPageEntity(
         websiteOrHandle = websiteOrHandle,
         seoSlug = seoSlug,
         serviceTags = serviceTags,
+        bannerUrl = bannerUrl,
+        logoUrl = logoUrl,
         active = active,
         planTier = planTier,
         verified = verified,
@@ -266,6 +270,13 @@ data class ListingEntity(
         updatedAt = updatedAtMillis.toTimestamp()
     )
 }
+
+@Entity(tableName = "listing_media")
+data class ListingMediaEntity(
+    @PrimaryKey val listingId: String,
+    val photoUrls: List<String> = emptyList(),
+    val updatedAtMillis: Long = 0L
+)
 
 @Entity(tableName = "listing_comments")
 data class ListingCommentEntity(
@@ -559,8 +570,11 @@ data class EscrowOrderEntity(
 
 @Dao
 interface TradePostDao {
-    @Query("SELECT * FROM listings WHERE status = 'ACTIVE' ORDER BY createdAtMillis DESC")
+    @Query("SELECT * FROM listings WHERE status IN ('ACTIVE', 'RESERVED') ORDER BY createdAtMillis DESC")
     fun observeActiveListings(): Flow<List<ListingEntity>>
+
+    @Query("SELECT * FROM listings WHERE status IN ('ACTIVE', 'RESERVED') ORDER BY createdAtMillis DESC LIMIT :limit")
+    fun observeActiveListingsPaged(limit: Int): Flow<List<ListingEntity>>
 
     @Query("SELECT * FROM listings WHERE sellerId = :sellerId ORDER BY createdAtMillis DESC")
     fun observeMyListings(sellerId: String): Flow<List<ListingEntity>>
@@ -582,6 +596,15 @@ interface TradePostDao {
 
     @Query("DELETE FROM listings WHERE id = :listingId")
     suspend fun deleteListingById(listingId: String)
+
+    @Query("SELECT * FROM listing_media WHERE listingId = :listingId LIMIT 1")
+    suspend fun getListingMedia(listingId: String): ListingMediaEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertListingMedia(media: ListingMediaEntity)
+
+    @Query("DELETE FROM listing_media WHERE listingId = :listingId")
+    suspend fun deleteListingMedia(listingId: String)
 
     @Query("SELECT * FROM listing_comments WHERE listingId = :listingId ORDER BY createdAtMillis DESC")
     fun observeListingComments(listingId: String): Flow<List<ListingCommentEntity>>
@@ -715,6 +738,7 @@ interface TradePostDao {
         SellerProfileEntity::class,
         BusinessPageEntity::class,
         ListingEntity::class,
+        ListingMediaEntity::class,
         ListingCommentEntity::class,
         ProfileReviewEntity::class,
         SavedListingEntity::class,
@@ -726,7 +750,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -856,11 +880,28 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "business_pages", "bannerUrl", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "logoUrl", "TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `listing_media` (
+                        `listingId` TEXT NOT NULL PRIMARY KEY,
+                        `photoUrls` TEXT NOT NULL DEFAULT '[]',
+                        `updatedAtMillis` INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
-            MIGRATION_4_5
+            MIGRATION_4_5,
+            MIGRATION_5_6
         )
 
         fun getInstance(context: Context): TradePostDatabase {

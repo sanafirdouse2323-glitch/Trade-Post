@@ -5,6 +5,7 @@ import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CategoryInspectionChecklist
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
@@ -27,6 +28,7 @@ import com.example.model.ReportReason
 import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
 import com.example.model.SavedListing
+import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
 import com.example.model.VerificationRequest
@@ -172,7 +174,7 @@ class ExampleUnitTest {
     @Test
     fun viewModel_endToEndMarketplaceFlows_workReliably() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
 
         // Keep active collectors running so StateFlows evaluate immediately
         val collectors = listOf(
@@ -371,7 +373,7 @@ class ExampleUnitTest {
             failStartInquiry = true
             throwOnReview = true
         }
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
 
         vm.createListing(
             title = "Test Item",
@@ -409,7 +411,7 @@ class ExampleUnitTest {
     @Test
     fun viewModel_clearActiveConversation_onlyClearsMatchingId() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
         val convCollector = backgroundScope.launch { vm.activeConversationState.collect {} }
 
         val listing1 = Listing(id = "ext_1", sellerId = "other_seller", sellerName = "Other Neighbor", title = "Oak Desk")
@@ -433,7 +435,7 @@ class ExampleUnitTest {
     @Test
     fun viewModel_sendMessage_invokesOnSuccessOnlyWhenSendSucceeds() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
         val conv = Conversation(id = "c1", listingId = "ext_1", sellerId = "other_seller", buyerId = "local_member")
 
         repo.failSendMessage = true
@@ -450,7 +452,7 @@ class ExampleUnitTest {
     @Test
     fun viewModel_regionalFiltering_filtersByCountryStateCityAndLocality() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
         val collector = backgroundScope.launch { vm.filteredListingsState.collect {} }
 
         var deId = ""
@@ -661,7 +663,7 @@ class ExampleUnitTest {
     @Test
     fun viewModel_cascadingCategoryFiltering_filtersThroughAllFourLevels() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
-        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
         val collector = backgroundScope.launch { vm.filteredListingsState.collect {} }
 
         val terraceSel = CategorySelection(
@@ -757,6 +759,51 @@ class ExampleUnitTest {
 
         collector.cancel()
     }
+
+    @Test
+    fun scamSafetyDetector_catchesObfuscatedContactAndLinks() {
+        val spacedChat = "Msg me on w h a t s a p p +49 170 5550199"
+        val telegramChat = "Add me on t e l e g r a m for escrow link bit . ly / pay99"
+        val cleanChat = "Can we meet tomorrow at 3pm near Alexanderplatz Police Station?"
+
+        assertTrue(ScamSafetyDetector.detectWarnings(spacedChat).isNotEmpty())
+        assertTrue(ScamSafetyDetector.detectWarnings(telegramChat).isNotEmpty())
+        assertTrue(ScamSafetyDetector.detectWarnings(cleanChat).isEmpty())
+    }
+
+    @Test
+    fun categoryInspectionChecklist_returnsSpecificGuidancePerCategory() {
+        val electronics = CategoryInspectionChecklist.checklistFor(ListingCategory.PRODUCTS, "Electronics")
+        val vehicles = CategoryInspectionChecklist.checklistFor(ListingCategory.VEHICLES, "Autos")
+        val housing = CategoryInspectionChecklist.checklistFor(ListingCategory.HOUSING, "Property")
+
+        assertTrue(electronics.any { it.contains("IMEI") || it.contains("battery") })
+        assertTrue(vehicles.any { it.contains("VIN") })
+        assertTrue(housing.any { it.contains("landlord") || it.contains("property") })
+    }
+
+    @Test
+    fun viewModel_paginationAndReservedVisibility_loadsMoreListingsAndShowsReserved() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource().apply {
+            addBulkListingsForTest(count = 28)
+        }
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val collector = backgroundScope.launch { vm.filteredListingsState.collect {} }
+        val moreCollector = backgroundScope.launch { vm.hasMoreListings.collect {} }
+
+        val firstPage = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(25, firstPage.size)
+        assertTrue(vm.hasMoreListings.value)
+
+        vm.loadMoreListings()
+        val secondPage = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(32, secondPage.size) // 3 initial + 28 bulk + 1 reserved = 32
+        assertTrue(secondPage.any { it.statusEnum == ListingStatus.RESERVED })
+        assertFalse(vm.hasMoreListings.value)
+
+        collector.cancel()
+        moreCollector.cancel()
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -837,7 +884,36 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     private var idSeq = 1
 
     override fun observeActiveListings(): Flow<List<Listing>> =
-        listings.map { list -> list.filter { it.statusEnum == ListingStatus.ACTIVE } }
+        listings.map { list ->
+            list.filter { it.statusEnum == ListingStatus.ACTIVE || it.statusEnum == ListingStatus.RESERVED }
+        }
+
+    fun addBulkListingsForTest(count: Int) {
+        val extra = (1..count).map { idx ->
+            Listing(
+                id = "bulk_$idx",
+                sellerId = "other_seller",
+                sellerName = "Other Neighbor",
+                title = "Bulk Item $idx",
+                description = "Community test item $idx",
+                category = ListingCategory.PRODUCTS.name,
+                price = 25.0 + idx,
+                locationName = "Mitte",
+                status = ListingStatus.ACTIVE.name
+            )
+        } + Listing(
+            id = "bulk_reserved",
+            sellerId = "other_seller",
+            sellerName = "Other Neighbor",
+            title = "Reserved Espresso Grinder",
+            description = "Held pending safe meetup",
+            category = ListingCategory.PRODUCTS.name,
+            price = 180.0,
+            locationName = "Mitte",
+            status = ListingStatus.RESERVED.name
+        )
+        listings.update { it + extra }
+    }
 
     override fun observeMyListings(sellerId: String): Flow<List<Listing>> =
         listings.map { list -> list.filter { it.sellerId == sellerId } }
@@ -972,7 +1048,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        bannerUrl: String,
+        logoUrl: String
     ): Result<Unit> {
         val page = BusinessPage(
             id = uid,
@@ -991,6 +1069,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
             websiteOrHandle = websiteOrHandle,
             seoSlug = toSeoSlug(businessName),
             serviceTags = serviceTags,
+            bannerUrl = bannerUrl,
+            logoUrl = logoUrl,
             active = active,
             planTier = currentPlan.name,
             latitude = latitude,

@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocationOn
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,14 +65,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,9 +86,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
+import com.example.model.CategoryInspectionChecklist
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
@@ -92,6 +106,7 @@ import com.example.ui.components.categoryIcon
 import com.example.ui.components.categoryTint
 import com.example.ui.state.UiState
 import com.example.util.QrCodeImage
+import kotlinx.coroutines.launch
 
 @Composable
 fun ListingSearchAndCategoryBar(
@@ -165,12 +180,13 @@ fun ListingSearchAndCategoryBar(
 @Composable
 fun ListingPhotoGalleryCard(
     listing: Listing,
+    galleryPhotos: List<String> = emptyList(),
     onRequestPhotosInChat: () -> Unit
 ) {
-    val photos = listing.photoUrls
-    var selectedIdx by remember(listing.id, photos.size) { mutableIntStateOf(0) }
-    val clampedIdx = selectedIdx.coerceIn(0, (photos.size - 1).coerceAtLeast(0))
+    val photos = galleryPhotos.ifEmpty { listing.photoUrls }
     val tint = categoryTint(listing.categoryEnum)
+    val scope = rememberCoroutineScope()
+    var showZoomDialog by remember(listing.id) { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -213,19 +229,28 @@ fun ListingPhotoGalleryCard(
                     }
                 }
             } else {
+                val pagerState = rememberPagerState(initialPage = 0, pageCount = { photos.size })
+                val currentIdx = pagerState.currentPage.coerceIn(0, photos.lastIndex)
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(230.dp)
+                        .height(238.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { showZoomDialog = true }
                 ) {
-                    AsyncImage(
-                        model = MediaPickerUtils.decodeDisplayModel(photos[clampedIdx]),
-                        contentDescription = "${listing.title} photo ${clampedIdx + 1} of ${photos.size}",
-                        contentScale = ContentScale.Crop,
+                    HorizontalPager(
+                        state = pagerState,
                         modifier = Modifier.fillMaxSize()
-                    )
+                    ) { page ->
+                        AsyncImage(
+                            model = MediaPickerUtils.decodeDisplayModel(photos[page]),
+                            contentDescription = "${listing.title} photo ${page + 1} of ${photos.size}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     if (photos.size > 1) {
                         Surface(
@@ -237,7 +262,8 @@ fun ListingPhotoGalleryCard(
                         ) {
                             IconButton(
                                 onClick = {
-                                    selectedIdx = if (clampedIdx == 0) photos.lastIndex else clampedIdx - 1
+                                    val prev = if (currentIdx == 0) photos.lastIndex else currentIdx - 1
+                                    scope.launch { pagerState.animateScrollToPage(prev) }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -260,7 +286,8 @@ fun ListingPhotoGalleryCard(
                         ) {
                             IconButton(
                                 onClick = {
-                                    selectedIdx = if (clampedIdx == photos.lastIndex) 0 else clampedIdx + 1
+                                    val next = if (currentIdx == photos.lastIndex) 0 else currentIdx + 1
+                                    scope.launch { pagerState.animateScrollToPage(next) }
                                 },
                                 modifier = Modifier
                                     .size(48.dp)
@@ -279,11 +306,37 @@ fun ListingPhotoGalleryCard(
                         color = Color(0xB81C1917),
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.ZoomIn,
+                                contentDescription = "Tap to zoom photo",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Zoom",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = Color(0xB81C1917),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "${clampedIdx + 1} / ${photos.size}",
+                            text = "${currentIdx + 1} / ${photos.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
@@ -295,7 +348,7 @@ fun ListingPhotoGalleryCard(
                 if (photos.size > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(photos) { idx, photo ->
-                            val isSelected = idx == clampedIdx
+                            val isSelected = idx == currentIdx
                             AsyncImage(
                                 model = MediaPickerUtils.decodeDisplayModel(photo),
                                 contentDescription = "Thumbnail ${idx + 1}",
@@ -308,9 +361,118 @@ fun ListingPhotoGalleryCard(
                                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                         shape = RoundedCornerShape(10.dp)
                                     )
-                                    .clickable { selectedIdx = idx }
+                                    .clickable {
+                                        scope.launch { pagerState.animateScrollToPage(idx) }
+                                    }
                             )
                         }
+                    }
+                }
+
+                if (showZoomDialog) {
+                    FullscreenGalleryZoomDialog(
+                        photos = photos,
+                        initialPage = currentIdx,
+                        title = listing.title,
+                        onDismiss = { showZoomDialog = false }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenGalleryZoomDialog(
+    photos: List<String>,
+    initialPage: Int,
+    title: String,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        var scale by remember { mutableFloatStateOf(1f) }
+        var panOffset by remember { mutableStateOf(Offset.Zero) }
+        val zoomPagerState = rememberPagerState(
+            initialPage = initialPage.coerceIn(0, (photos.size - 1).coerceAtLeast(0)),
+            pageCount = { photos.size }
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF00B0B0B))
+        ) {
+            HorizontalPager(
+                state = zoomPagerState,
+                userScrollEnabled = scale <= 1.05f,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(page) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.2f) {
+                                        scale = 1f
+                                        panOffset = Offset.Zero
+                                    } else {
+                                        scale = 2.4f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(page) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                scale = nextScale
+                                panOffset = if (nextScale > 1.05f) {
+                                    panOffset + pan
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
+                        }
+                ) {
+                    AsyncImage(
+                        model = MediaPickerUtils.decodeDisplayModel(photos[page]),
+                        contentDescription = "$title fullscreen photo ${page + 1}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = panOffset.x,
+                                translationY = panOffset.y
+                            )
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(16.dp)
+            ) {
+                Surface(color = Color(0x991C1917), shape = RoundedCornerShape(50)) {
+                    Text(
+                        text = "${zoomPagerState.currentPage + 1} / ${photos.size} · Pinch or double-tap to zoom",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                Surface(color = Color(0x991C1917), shape = CircleShape) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close fullscreen photo", tint = Color.White)
                     }
                 }
             }
@@ -452,6 +614,52 @@ fun ListingLocationAndSafeZoneCard(
                     Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Directions")
+                }
+            }
+
+            val checklist = remember(listing.categoryEnum, listing.categorySelection.level1) {
+                CategoryInspectionChecklist.checklistFor(
+                    category = listing.categoryEnum,
+                    level1Category = listing.categorySelection.level1
+                )
+            }
+            if (checklist.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("category_inspection_checklist")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Meetup Inspection Checklist",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        checklist.forEach { bullet ->
+                            Text(
+                                text = "• $bullet",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
                 }
             }
         }

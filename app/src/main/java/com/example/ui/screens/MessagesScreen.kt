@@ -819,7 +819,11 @@ fun ChatThreadScreen(
     onTranslateAudio: (audioBytes: ByteArray, mimeType: String, targetLang: String) -> Unit = { _, _, _ -> },
     onAdvanceEscrow: (EscrowOrder, EscrowStatus) -> Unit = { _, _ -> },
     onReportChat: (ReportReason, String) -> Unit = { _, _ -> },
-    onBlockUser: (String) -> Unit = {}
+    onBlockUser: (String) -> Unit = {},
+    translatedMessages: Map<String, String> = emptyMap(),
+    translatingMessageIds: Set<String> = emptySet(),
+    onTranslateMessageBubble: ((messageId: String, text: String, targetLang: String) -> Unit)? = null,
+    onUpdateListingStatus: ((ListingStatus) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1074,6 +1078,117 @@ fun ChatThreadScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val draftWarnings = remember(messageText) {
+                        ScamSafetyDetector.detectWarnings(messageText)
+                    }
+                    if (draftWarnings.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("draft_scam_warning_banner")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.Warning, contentDescription = "Draft warning", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = "Caution: ${draftWarnings.first()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (isBuyer && listing != null && listing.price > 0.0 && listing.statusEnum != ListingStatus.SOLD) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(0.90 to "-10%", 0.85 to "-15%").forEach { (factor, label) ->
+                                val discounted = kotlin.math.round(listing.price * factor * 100.0) / 100.0
+                                val formattedDisc = MarketplaceRegions.formatCurrencyAmount(
+                                    amount = discounted,
+                                    currencyCode = resolvedCurrencyCode,
+                                    countryCode = listing.countryCode
+                                )
+                                SuggestionChip(
+                                    onClick = {
+                                        showOfferInput = true
+                                        offerText = formatEditablePrice(discounted)
+                                        if (messageText.isBlank()) {
+                                            messageText = "Would you accept $formattedDisc?"
+                                        }
+                                    },
+                                    enabled = !isSending,
+                                    label = { Text("Offer $label ($formattedDisc)", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("quick_offer_${label.filter { it.isDigit() }}")
+                                )
+                            }
+                        }
+                    } else if (!isBuyer && listing != null && listing.statusEnum != ListingStatus.SOLD) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            conversation.offerAmount?.let { activeOffer ->
+                                val formattedOffer = MarketplaceRegions.formatCurrencyAmount(
+                                    amount = activeOffer,
+                                    currencyCode = resolvedCurrencyCode,
+                                    countryCode = listing.countryCode
+                                )
+                                item(key = "seller_accept_offer") {
+                                    SuggestionChip(
+                                        onClick = {
+                                            val acceptMsg = "I accept your offer of $formattedOffer! Let's meet up."
+                                            if (onSendWithResult != null) {
+                                                onSendWithResult(acceptMsg, activeOffer, {})
+                                            } else {
+                                                onSendMessage(acceptMsg, activeOffer)
+                                            }
+                                        },
+                                        enabled = !isSending,
+                                        icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                        label = { Text("Accept $formattedOffer", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                                item(key = "seller_counter_offer") {
+                                    SuggestionChip(
+                                        onClick = {
+                                            showOfferInput = true
+                                            offerText = formatEditablePrice(activeOffer)
+                                            messageText = "Thanks for the offer! Could we meet at "
+                                        },
+                                        enabled = !isSending,
+                                        label = { Text("Counter Offer", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                            if (onUpdateListingStatus != null) {
+                                if (listing.statusEnum != ListingStatus.RESERVED) {
+                                    item(key = "seller_mark_reserved") {
+                                        SuggestionChip(
+                                            onClick = { onUpdateListingStatus(ListingStatus.RESERVED) },
+                                            label = { Text("Mark Reserved", style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("chat_mark_reserved_chip")
+                                        )
+                                    }
+                                }
+                                item(key = "seller_mark_sold") {
+                                    SuggestionChip(
+                                        onClick = { onUpdateListingStatus(ListingStatus.SOLD) },
+                                        label = { Text("Mark Sold", style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.testTag("chat_mark_sold_chip")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(quickReplies) { reply ->
                             SuggestionChip(
@@ -1225,6 +1340,16 @@ fun ChatThreadScreen(
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                     )
                                 }
+                            } else if (listing?.statusEnum == ListingStatus.RESERVED) {
+                                Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
+                                    Text(
+                                        text = "RESERVED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
                         FlowRow(
@@ -1336,10 +1461,10 @@ fun ChatThreadScreen(
                                     if (isRecordingVoice) {
                                         isRecordingVoice = false
                                         scope.launch {
-                                            voiceTranslator.stopRecordingAsWav()
-                                                .onSuccess { wav ->
+                                            voiceTranslator.stopRecordingAsM4a()
+                                                .onSuccess { clip ->
                                                     voiceError = null
-                                                    onTranslateAudio(wav, "audio/wav", selectedTargetLang)
+                                                    onTranslateAudio(clip.bytes, clip.mimeType, selectedTargetLang)
                                                 }
                                                 .onFailure { err ->
                                                     voiceError = err.localizedMessage
@@ -1634,11 +1759,67 @@ fun ChatThreadScreen(
                                                 )
                                             }
                                         }
+                                        val translationKey = "${msg.id}|$selectedTargetLang"
+                                        val inlineTranslated = translatedMessages[translationKey]
+                                        val isTranslatingThis = msg.id in translatingMessageIds
                                         Text(
                                             text = msg.text,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                         )
+                                        if (!isMine && isTranslatingThis) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(top = 4.dp)
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                                                Text(
+                                                    text = "Translating to $selectedTargetLang...",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        } else if (!isMine && !inlineTranslated.isNullOrBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp)
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "$selectedTargetLang translation",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.secondary,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                        Text(
+                                                            text = inlineTranslated,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                    }
+                                                    IconButton(
+                                                        onClick = { voiceTranslator.speakTranslation(inlineTranslated, selectedTargetLang) },
+                                                        modifier = Modifier.size(32.dp)
+                                                    ) {
+                                                        Icon(
+                                                            Icons.AutoMirrored.Filled.VolumeUp,
+                                                            contentDescription = "Speak translated message",
+                                                            tint = MaterialTheme.colorScheme.secondary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1656,15 +1837,23 @@ fun ChatThreadScreen(
                                             if (!isMine) {
                                                 TextButton(
                                                     onClick = {
-                                                        onClearTranslateState()
-                                                        messageToTranslate = msg.text
-                                                        onTranslateText(msg.text, selectedTargetLang)
+                                                        if (onTranslateMessageBubble != null) {
+                                                            onTranslateMessageBubble(msg.id, msg.text, selectedTargetLang)
+                                                            onClearTranslateState()
+                                                        } else {
+                                                            onClearTranslateState()
+                                                            messageToTranslate = msg.text
+                                                            onTranslateText(msg.text, selectedTargetLang)
+                                                        }
                                                     },
                                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
                                                 ) {
                                                     Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(14.dp))
                                                     Spacer(modifier = Modifier.size(4.dp))
-                                                    Text("Translate", style = MaterialTheme.typography.labelSmall)
+                                                    Text(
+                                                        text = if (inlineTranslated.isNullOrBlank()) "Translate" else "Translated",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
                                                 }
                                             }
                                         }

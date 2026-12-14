@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
@@ -83,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.toSeoSlug
 import androidx.core.content.ContextCompat
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
@@ -1025,16 +1027,51 @@ private fun AiDocsAndStudioTab(
                                 }
                             }
                         }
+                        var pngShareError by remember(doc) { mutableStateOf<String?>(null) }
                         OutlinedButton(
                             onClick = {
                                 val exported = SvgStudioUtils.buildSvgFromLayers(doc)
-                                SvgStudioUtils.shareSvgSource(context, exported, flyerHeadline)
+                                SvgStudioUtils.shareSvgSource(context, exported, flyerHeadline) { err ->
+                                    pngShareError = err
+                                }
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Export / Share Layered SVG")
+                        }
+                        Button(
+                            onClick = {
+                                val qrUrl = "https://localtrust.app/b/${toSeoSlug(flyerHeadline.ifBlank { "localtrust-deal" })}"
+                                SvgStudioUtils.renderFlyerWithQrToPngUri(
+                                    context = context,
+                                    parsedSvg = doc,
+                                    qrUrl = qrUrl,
+                                    fileNamePrefix = toSeoSlug(flyerHeadline).ifBlank { "localtrust_flyer" }
+                                ).onSuccess { uri ->
+                                    pngShareError = null
+                                    SvgStudioUtils.shareFlyerPng(context, uri, flyerHeadline) { err ->
+                                        pngShareError = err
+                                    }
+                                }.onFailure { err ->
+                                    pngShareError = err.localizedMessage ?: "Failed to render PNG flyer."
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("share_flyer_png_button")
+                        ) {
+                            Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share Flyer + QR PNG")
+                        }
+                        if (!pngShareError.isNullOrBlank()) {
+                            Text(
+                                text = pngShareError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                     else -> Unit
@@ -1133,15 +1170,15 @@ private fun AiAudioTranslateTab(
                             if (isRecordingLive) {
                                 isRecordingLive = false
                                 scope.launch {
-                                    voiceTranslator.stopRecordingAsWav()
-                                        .onSuccess { wav ->
+                                    voiceTranslator.stopRecordingAsM4a()
+                                        .onSuccess { clip ->
                                             micError = null
                                             onTranscribeOrTranslate(
                                                 "",
                                                 LoadedDocumentBytes(
-                                                    bytes = wav,
-                                                    mimeType = "audio/wav",
-                                                    displayName = "live_voice.wav"
+                                                    bytes = clip.bytes,
+                                                    mimeType = clip.mimeType,
+                                                    displayName = clip.fileName
                                                 ),
                                                 targetLang
                                             )

@@ -1027,3 +1027,149 @@ test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized
     })
   );
 });
+
+// --- 9. Multi-Index Array Validation, RESERVED Status, and Lazy Media Subcollection ---
+
+test("Array validation checks indices 1..4/7, RESERVED listing transitions work, and /listings/{id}/media is owner-write protected", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+
+  // Reject listing with valid index 0 but oversized photoUrls[1]
+  const oversizedStr = "a".repeat(140005);
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_bad_photo_idx1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Bad Second Photo",
+      description: "Valid index 0 but oversized index 1.",
+      category: "PRODUCTS",
+      price: 60.0,
+      priceType: "FIXED",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: ["ok", "ok2"],
+      photoUrls: ["data:image/webp;base64,valid0", oversizedStr],
+      seoSlug: "bad-second-photo",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Reject listing with valid tag[0] but oversized tag[1]
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_bad_tag_idx1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Bad Second Tag",
+      description: "Valid tag 0 but oversized tag 1.",
+      category: "PRODUCTS",
+      price: 60.0,
+      priceType: "FIXED",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: ["ok", "tag_exceeding_forty_characters_length_limit_check"],
+      seoSlug: "bad-second-tag",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Create valid listing and transition ACTIVE -> RESERVED
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_res_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Studio Monitor Pair",
+      description: "Clean nearfield monitors for pickup.",
+      category: "PRODUCTS",
+      price: 290.0,
+      priceType: "FIXED",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: ["audio", "studio"],
+      photoUrls: ["data:image/webp;base64,coverthumb"],
+      seoSlug: "studio-monitor-pair",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_res_1").update({
+      status: "RESERVED",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Buyers can still view a RESERVED listing
+  await assertSucceeds(bobDb.collection("listings").doc("listing_res_1").get());
+
+  // Listing owner can store gallery photos under /listings/{id}/media/gallery
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
+      listingId: "listing_res_1",
+      photoUrls: ["data:image/webp;base64,fullres1", "data:image/webp;base64,fullres2"],
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Signed-in buyer can read gallery media, cannot overwrite or delete it
+  await assertSucceeds(
+    bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").get()
+  );
+  await assertFails(
+    bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
+      listingId: "listing_res_1",
+      photoUrls: ["data:image/webp;base64,tampered"],
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").delete()
+  );
+
+  // Full 5-photo + 8-tag update stays well under expression limits and validates index[4]
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_res_1").update({
+      photoUrls: [
+        "data:image/webp;base64,p0",
+        "data:image/webp;base64,p1",
+        "data:image/webp;base64,p2",
+        "data:image/webp;base64,p3",
+        "data:image/webp;base64,p4"
+      ],
+      tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_res_1").update({
+      photoUrls: [
+        "data:image/webp;base64,p0",
+        "data:image/webp;base64,p1",
+        "data:image/webp;base64,p2",
+        "data:image/webp;base64,p3",
+        oversizedStr
+      ],
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+

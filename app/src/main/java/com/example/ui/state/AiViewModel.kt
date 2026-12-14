@@ -21,6 +21,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "AiViewModel"
+private const val CACHE_TTL_MS = 5 * 60 * 1000L
+private const val MAX_CACHE_ENTRIES = 20
+
+private data class TimedCacheEntry<T>(
+    val value: T,
+    val timestampMs: Long = System.currentTimeMillis()
+) {
+    fun isFresh(nowMs: Long = System.currentTimeMillis()): Boolean = (nowMs - timestampMs) < CACHE_TTL_MS
+}
 
 sealed interface AiTaskState<out T> {
     data object Idle : AiTaskState<Nothing>
@@ -39,6 +48,12 @@ data class AiChatBubble(
 class AiViewModel : ViewModel() {
 
     private val aiService by lazy { TradePostAiService() }
+    private val trustCache = object : LinkedHashMap<String, TimedCacheEntry<String>>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<String>>?) = size > MAX_CACHE_ENTRIES
+    }
+    private val valuationCache = object : LinkedHashMap<String, TimedCacheEntry<GroundedAnswer>>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<GroundedAnswer>>?) = size > MAX_CACHE_ENTRIES
+    }
 
     private val _chatMessages = MutableStateFlow<List<AiChatBubble>>(emptyList())
     val chatMessages: StateFlow<List<AiChatBubble>> = _chatMessages.asStateFlow()
@@ -86,6 +101,12 @@ class AiViewModel : ViewModel() {
 
     private val _sellerTrustState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
     val sellerTrustState: StateFlow<AiTaskState<String>> = _sellerTrustState.asStateFlow()
+
+    private val _translatedMessages = MutableStateFlow<Map<String, String>>(emptyMap())
+    val translatedMessages: StateFlow<Map<String, String>> = _translatedMessages.asStateFlow()
+
+    private val _translatingMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    val translatingMessageIds: StateFlow<Set<String>> = _translatingMessageIds.asStateFlow()
 
     fun sendChatMessage(userMessage: String, activeListings: List<Listing>) {
         val trimmed = userMessage.trim()
@@ -202,6 +223,14 @@ class AiViewModel : ViewModel() {
             _valuationState.value = AiTaskState.Error("Enter an item name or model to research.")
             return
         }
+        val cacheKey = "${trimmed.lowercase()}|${countryName.lowercase()}|${currencyCode.uppercase()}"
+        synchronized(valuationCache) {
+            val cached = valuationCache[cacheKey]
+            if (cached != null && cached.isFresh()) {
+                _valuationState.value = AiTaskState.Success(cached.value)
+                return
+            }
+        }
         viewModelScope.launch {
             _valuationState.value = AiTaskState.Loading
             try {
@@ -211,6 +240,9 @@ class AiViewModel : ViewModel() {
                     currencyCode = currencyCode,
                     currencySymbol = currencySymbol
                 )
+                synchronized(valuationCache) {
+                    valuationCache[cacheKey] = TimedCacheEntry(report)
+                }
                 _valuationState.value = AiTaskState.Success(report)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Valuation research timed out", e)
@@ -454,6 +486,14 @@ class AiViewModel : ViewModel() {
         negativeCount: Int,
         reviewComments: List<String>
     ) {
+        val cacheKey = "$sellerName|$accountTypeLabel|$verified|$positiveCount|$negativeCount|${reviewComments.take(10).hashCode()}"
+        synchronized(trustCache) {
+            val cached = trustCache[cacheKey]
+            if (cached != null && cached.isFresh()) {
+                _sellerTrustState.value = AiTaskState.Success(cached.value)
+                return
+            }
+        }
         viewModelScope.launch {
             _sellerTrustState.value = AiTaskState.Loading
             try {
@@ -465,6 +505,9 @@ class AiViewModel : ViewModel() {
                     negativeCount = negativeCount,
                     reviewComments = reviewComments
                 )
+                synchronized(trustCache) {
+                    trustCache[cacheKey] = TimedCacheEntry(summary)
+                }
                 _sellerTrustState.value = AiTaskState.Success(summary)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Seller trust summary timed out", e)
@@ -480,5 +523,27 @@ class AiViewModel : ViewModel() {
 
     fun clearSellerTrustSummary() {
         _sellerTrustState.value = AiTaskState.Idle
+    }
+
+    fun translateMessageBubble(
+        messageId: String,
+        text: String,
+        targetLanguage: String
+    ) {
+        val key = "$messageId|$targetLanguage"
+        if (_translatedMessages.value.containsKey(key) || messageId in _translatingMessageIds.value) return
+        viewModelScope.launch {
+            _translatingMessageIds.update { it + messageId }
+            try {
+                val translated = aiService.translateSingleMessage(text, targetLanguage)
+                _translatedMessages.update { it + (key to translated) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Inline message translation failed", e)
+            } finally {
+                _translatingMessageIds.update { it - messageId }
+            }
+        }
     }
 }

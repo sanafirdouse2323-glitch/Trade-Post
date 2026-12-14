@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.AccountType
 import com.example.ui.state.AiTaskState
@@ -82,6 +84,7 @@ import com.example.model.BusinessPage
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.ProfileReview
 import com.example.model.ReviewSentiment
@@ -89,6 +92,7 @@ import com.example.model.SellerProfile
 import com.example.model.formatDistance
 import com.example.model.formatLastSeen
 import com.example.model.haversineDistanceKm
+import com.example.model.toSeoSlug
 import com.example.ui.components.BusinessBadge
 import com.example.ui.components.DistancePill
 import com.example.ui.components.LastSeenLabel
@@ -98,6 +102,8 @@ import com.example.ui.components.RegionFilterBar
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.components.categoryIcon
+import com.example.util.SvgStudioUtils
+import java.util.Calendar
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
 import java.util.Locale
@@ -371,11 +377,20 @@ fun BusinessDirectoryScreen(
                                                 .background(MaterialTheme.colorScheme.secondaryContainer),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = categoryIcon(biz.categoryEnum),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
+                                            if (biz.logoUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = MediaPickerUtils.decodeDisplayModel(biz.logoUrl),
+                                                    contentDescription = "${biz.businessName} logo",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = categoryIcon(biz.categoryEnum),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
@@ -574,8 +589,11 @@ fun BusinessStorefrontScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
                 ) {
+                    val heroModel: Any = businessPage?.bannerUrl?.takeIf { it.isNotBlank() }?.let {
+                        MediaPickerUtils.decodeDisplayModel(it)
+                    } ?: if (isBusinessAccount) R.drawable.img_business_banner else R.drawable.img_hero_marketplace
                     AsyncImage(
-                        model = if (isBusinessAccount) R.drawable.img_business_banner else R.drawable.img_hero_marketplace,
+                        model = heroModel,
                         contentDescription = "Storefront banner",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -590,6 +608,20 @@ fun BusinessStorefrontScreen(
                                 )
                             )
                     )
+                    val bizLogo = businessPage?.logoUrl?.takeIf { it.isNotBlank() }
+                    if (bizLogo != null) {
+                        AsyncImage(
+                            model = MediaPickerUtils.decodeDisplayModel(bizLogo),
+                            contentDescription = "${effectiveDisplayTitle} logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(14.dp)
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                        )
+                    }
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -706,9 +738,12 @@ fun BusinessStorefrontScreen(
                                 DistancePill(distanceLabel = distanceLabel)
                             }
                             if (businessPage != null && businessPage.hoursText.isNotBlank()) {
+                                val openNow = remember(businessPage.hoursText) {
+                                    isOpenNowStatus(businessPage.hoursText)
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         Icons.Filled.AccessTime,
@@ -717,6 +752,21 @@ fun BusinessStorefrontScreen(
                                         tint = MaterialTheme.colorScheme.secondary
                                     )
                                     Text(businessPage.hoursText, style = MaterialTheme.typography.labelMedium)
+                                    if (openNow != null) {
+                                        Surface(
+                                            color = if (openNow) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier.testTag("storefront_open_status_badge")
+                                        ) {
+                                            Text(
+                                                text = if (openNow) "Open Now" else "Closed",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (openNow) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -759,19 +809,65 @@ fun BusinessStorefrontScreen(
 
                         val targetLat = sellerProfile?.latitude ?: businessPage?.latitude ?: sellerListings.firstOrNull()?.latitude
                         val targetLon = sellerProfile?.longitude ?: businessPage?.longitude ?: sellerListings.firstOrNull()?.longitude
-                        OutlinedButton(
-                            onClick = {
-                                MapsLauncher.openLocationInGoogleMaps(
-                                    context = context,
-                                    latitude = targetLat,
-                                    longitude = targetLon,
-                                    label = "$effectiveDisplayTitle $effectiveNeighborhood"
-                                )
-                            }
+                        var flyerError by remember { mutableStateOf<String?>(null) }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open in Google Maps")
+                            OutlinedButton(
+                                onClick = {
+                                    MapsLauncher.openLocationInGoogleMaps(
+                                        context = context,
+                                        latitude = targetLat,
+                                        longitude = targetLon,
+                                        label = "$effectiveDisplayTitle $effectiveNeighborhood"
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open in Google Maps")
+                            }
+                            if (businessPage != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val doc = SvgStudioUtils.parseSvg(
+                                            SvgStudioUtils.defaultTemplateSvg(
+                                                title = effectiveDisplayTitle,
+                                                subtitle = businessPage.tagline.ifBlank { effectiveNeighborhood },
+                                                priceLabel = "${sellerListings.size} Active Deals",
+                                                locationLabel = effectiveNeighborhood
+                                            )
+                                        )
+                                        val qrUrl = "https://localtrust.app/b/${businessPage.seoSlug.ifBlank { toSeoSlug(effectiveDisplayTitle) }}"
+                                        SvgStudioUtils.renderFlyerWithQrToPngUri(
+                                            context = context,
+                                            parsedSvg = doc,
+                                            qrUrl = qrUrl,
+                                            fileNamePrefix = businessPage.seoSlug.ifBlank { "storefront_flyer" }
+                                        ).onSuccess { uri ->
+                                            flyerError = null
+                                            SvgStudioUtils.shareFlyerPng(context, uri, effectiveDisplayTitle) { err ->
+                                                flyerError = err
+                                            }
+                                        }.onFailure { err ->
+                                            flyerError = err.localizedMessage ?: "Unable to share storefront flyer."
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("storefront_share_flyer_button")
+                                ) {
+                                    Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share Storefront Flyer")
+                                }
+                            }
+                        }
+                        if (!flyerError.isNullOrBlank()) {
+                            Text(
+                                text = flyerError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
                 }
@@ -987,6 +1083,19 @@ fun BusinessStorefrontScreen(
                         slug = businessPage.seoSlug,
                         title = "${businessPage.businessName} · ${businessPage.neighborhood}",
                         tags = businessPage.serviceTags
+                    )
+                }
+            }
+
+            val featuredCatalog = sellerListings
+                .filter { it.promoted || it.statusEnum == ListingStatus.ACTIVE }
+                .take(5)
+            if (featuredCatalog.isNotEmpty()) {
+                item {
+                    HorizontalListingsShowcaseRow(
+                        title = "Featured Showcase",
+                        listings = featuredCatalog,
+                        onListingClick = onListingClick
                     )
                 }
             }
@@ -1335,5 +1444,51 @@ fun ProfileReviewCard(
                 )
             }
         }
+    }
+}
+
+private fun isOpenNowStatus(hoursText: String): Boolean? {
+    val clean = hoursText.trim().lowercase(Locale.ROOT)
+    if (clean.isEmpty()) return null
+    if (clean.contains("24/7") || clean.contains("24 hours") || clean.contains("open 24")) {
+        return true
+    }
+    if (clean.contains("closed today") || clean.contains("temporarily closed")) {
+        return false
+    }
+    val match = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\s*[-–—to]+\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?")
+        .find(clean) ?: return null
+
+    fun toMinutes(hourRaw: Int, minRaw: Int, amPm: String?, defaultPmIfSmall: Boolean = false): Int? {
+        if (hourRaw !in 0..24 || minRaw !in 0..59) return null
+        val h24 = when (amPm) {
+            "am" -> if (hourRaw == 12) 0 else hourRaw
+            "pm" -> if (hourRaw == 12) 12 else (hourRaw + 12).coerceAtMost(24)
+            else -> if (defaultPmIfSmall && hourRaw in 1..11) hourRaw + 12 else hourRaw
+        }
+        return h24 * 60 + minRaw
+    }
+
+    val startHour = match.groupValues[1].toIntOrNull() ?: return null
+    val startMin = match.groupValues[2].toIntOrNull() ?: 0
+    val startMeridiem = match.groupValues[3].takeIf { it.isNotBlank() }
+    val endHour = match.groupValues[4].toIntOrNull() ?: return null
+    val endMin = match.groupValues[5].toIntOrNull() ?: 0
+    val endMeridiem = match.groupValues[6].takeIf { it.isNotBlank() }
+
+    val startTotal = toMinutes(startHour, startMin, startMeridiem) ?: return null
+    val endTotal = toMinutes(
+        endHour,
+        endMin,
+        endMeridiem,
+        defaultPmIfSmall = endMeridiem == null && startMeridiem == null && endHour <= startHour && endHour in 1..11
+    ) ?: return null
+
+    val now = Calendar.getInstance()
+    val currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
+    return if (endTotal >= startTotal) {
+        currentMinutes in startTotal until endTotal
+    } else {
+        currentMinutes >= startTotal || currentMinutes < endTotal
     }
 }

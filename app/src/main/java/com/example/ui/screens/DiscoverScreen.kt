@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MyLocation
@@ -44,12 +46,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -125,7 +129,12 @@ fun DiscoverScreen(
     onSelectCategoryL3: (String?) -> Unit = {},
     onSelectCategoryL4: (String?) -> Unit = {},
     onSelectCategoryPath: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
-    onClearCategoryHierarchy: () -> Unit = { onSelectCategory(null) }
+    onClearCategoryHierarchy: () -> Unit = { onSelectCategory(null) },
+    savedSearches: List<String> = emptyList(),
+    hasMoreListings: Boolean = false,
+    onLoadMore: () -> Unit = {},
+    onSaveSearch: (String) -> Unit = {},
+    onRemoveSavedSearch: (String) -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -378,92 +387,143 @@ fun DiscoverScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Prominent Country / State / City / Locality Picker
-            RegionFilterBar(
-                selectedCountryCode = filterState.selectedCountryCode,
-                selectedState = filterState.selectedState,
-                selectedCity = filterState.selectedCity,
-                selectedLocality = filterState.selectedLocality,
-                onSelectCountry = onSelectCountry,
-                onSelectState = onSelectState,
-                onSelectCity = onSelectCity,
-                onSelectLocality = onSelectLocality,
-                onClearLocation = onClearLocation
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 4-Level Cascading Mudah.my Category Picker & Quick Pills
-            CategoryFilterBar(
-                selectedL1 = filterState.selectedCategoryL1,
-                selectedL2 = filterState.selectedCategoryL2,
-                selectedL3 = filterState.selectedCategoryL3,
-                selectedL4 = filterState.selectedCategoryL4,
-                onSelectL1 = onSelectCategoryL1,
-                onSelectL2 = onSelectCategoryL2,
-                onSelectL3 = onSelectCategoryL3,
-                onSelectL4 = onSelectCategoryL4,
-                onSelectPath = onSelectCategoryPath,
-                onClearCategory = onClearCategoryHierarchy
-            )
-
-            // Category-specific Custom Attribute Filter Strip
-            AnimatedVisibility(visible = filterState.selectedCategory != null) {
-                val category = filterState.selectedCategory
-                if (category != null) {
-                    val chipFields = category.customFields.filter { it.options.isNotEmpty() }
-                    if (chipFields.isNotEmpty()) {
-                        Column(modifier = Modifier.padding(top = 6.dp)) {
-                            Text(
-                                text = "${category.label} attributes",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+            val trimmedQuery = filterState.query.trim()
+            val canSaveCurrentQuery = trimmedQuery.length >= 2 &&
+                savedSearches.none { it.equals(trimmedQuery, ignoreCase = true) }
+            if (canSaveCurrentQuery || savedSearches.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (canSaveCurrentQuery) {
+                        item(key = "save_query_chip") {
+                            SuggestionChip(
+                                onClick = { onSaveSearch(trimmedQuery) },
+                                icon = {
+                                    Icon(
+                                        Icons.Filled.BookmarkAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = { Text("Save \"$trimmedQuery\"", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("save_search_chip")
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                chipFields.forEach { field ->
-                                    items(field.options) { option ->
-                                        val isActive = filterState.attributeFilters[field.key] == option
-                                        FilterChip(
-                                            selected = isActive,
-                                            onClick = { onToggleAttribute(field.key, option) },
-                                            label = { Text("${field.label}: $option", style = MaterialTheme.typography.labelSmall) },
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        )
-                                    }
+                        }
+                    }
+                    items(savedSearches, key = { "saved_$it" }) { term ->
+                        val isSelected = trimmedQuery.equals(term, ignoreCase = true)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            )
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clickable { onSearchChange(term) }
+                                        .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp)
+                                        .testTag("saved_search_chip_${term.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = term,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .clickable { onRemoveSavedSearch(term) }
+                                        .padding(start = 4.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
+                                        .testTag("remove_saved_search_${term.lowercase()}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove saved search $term",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+
         }
 
         // Main Feed Content
         when (listingsState) {
             is UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                Column(modifier = Modifier.fillMaxSize()) {
+                    DiscoverFilterBars(
+                        filterState = filterState,
+                        onSelectCountry = onSelectCountry,
+                        onSelectState = onSelectState,
+                        onSelectCity = onSelectCity,
+                        onSelectLocality = onSelectLocality,
+                        onClearLocation = onClearLocation,
+                        onSelectCategoryL1 = onSelectCategoryL1,
+                        onSelectCategoryL2 = onSelectCategoryL2,
+                        onSelectCategoryL3 = onSelectCategoryL3,
+                        onSelectCategoryL4 = onSelectCategoryL4,
+                        onSelectCategoryPath = onSelectCategoryPath,
+                        onClearCategoryHierarchy = onClearCategoryHierarchy,
+                        onToggleAttribute = onToggleAttribute
+                    )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
                 }
             }
 
             is UiState.Error -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = listingsState.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
+                Column(modifier = Modifier.fillMaxSize()) {
+                    DiscoverFilterBars(
+                        filterState = filterState,
+                        onSelectCountry = onSelectCountry,
+                        onSelectState = onSelectState,
+                        onSelectCity = onSelectCity,
+                        onSelectLocality = onSelectLocality,
+                        onClearLocation = onClearLocation,
+                        onSelectCategoryL1 = onSelectCategoryL1,
+                        onSelectCategoryL2 = onSelectCategoryL2,
+                        onSelectCategoryL3 = onSelectCategoryL3,
+                        onSelectCategoryL4 = onSelectCategoryL4,
+                        onSelectCategoryPath = onSelectCategoryPath,
+                        onClearCategoryHierarchy = onClearCategoryHierarchy,
+                        onToggleAttribute = onToggleAttribute
                     )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = listingsState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             }
 
@@ -471,24 +531,47 @@ fun DiscoverScreen(
                 val listings = listingsState.data
                 val promoted = listings.filter { it.promoted }
 
-                if (listings.isEmpty()) {
-                    EmptyDiscoverState(
-                        hasActiveFilters = filterState.query.isNotBlank() ||
-                            filterState.selectedCategory != null ||
-                            filterState.hasCategoryHierarchyFilter ||
-                            filterState.hasLocationFilter ||
-                            activeFilterCount > 0,
-                        isBusy = isBusy,
-                        onClearFilters = onClearFilters,
-                        onPostListingClick = onPostListingClick,
-                        onSeedStarterClick = onSeedStarterClick
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("discover_listings_list")
+                ) {
+                    item(key = "discover_filter_bars", contentType = "filter_bars") {
+                        DiscoverFilterBars(
+                            filterState = filterState,
+                            onSelectCountry = onSelectCountry,
+                            onSelectState = onSelectState,
+                            onSelectCity = onSelectCity,
+                            onSelectLocality = onSelectLocality,
+                            onClearLocation = onClearLocation,
+                            onSelectCategoryL1 = onSelectCategoryL1,
+                            onSelectCategoryL2 = onSelectCategoryL2,
+                            onSelectCategoryL3 = onSelectCategoryL3,
+                            onSelectCategoryL4 = onSelectCategoryL4,
+                            onSelectCategoryPath = onSelectCategoryPath,
+                            onClearCategoryHierarchy = onClearCategoryHierarchy,
+                            onToggleAttribute = onToggleAttribute,
+                            horizontalPadding = 0.dp
+                        )
+                    }
+
+                    if (listings.isEmpty()) {
+                        item(key = "empty_discover_state", contentType = "empty_state") {
+                            EmptyDiscoverState(
+                                hasActiveFilters = filterState.query.isNotBlank() ||
+                                    filterState.selectedCategory != null ||
+                                    filterState.hasCategoryHierarchyFilter ||
+                                    filterState.hasLocationFilter ||
+                                    activeFilterCount > 0,
+                                isBusy = isBusy,
+                                onClearFilters = onClearFilters,
+                                onPostListingClick = onPostListingClick,
+                                onSeedStarterClick = onSeedStarterClick
+                            )
+                        }
+                    } else {
                         val hasNarrowingFilter = filterState.maxPrice != null ||
                             filterState.onlyBusinessSellers ||
                             filterState.onlySaved ||
@@ -567,7 +650,11 @@ fun DiscoverScreen(
                             }
                         }
 
-                        items(listings, key = { it.id }) { listing ->
+                        items(
+                            items = listings,
+                            key = { it.id },
+                            contentType = { "listing_card" }
+                        ) { listing ->
                             ListingCard(
                                 listing = listing,
                                 isSaved = listing.id in savedIds,
@@ -578,6 +665,21 @@ fun DiscoverScreen(
                                 onToggleSave = { onToggleSave(listing) },
                                 modifier = Modifier.testTag("listing_card_${listing.id}")
                             )
+                        }
+
+                        if (hasMoreListings) {
+                            item(key = "load_more_footer", contentType = "load_more") {
+                                OutlinedButton(
+                                    onClick = onLoadMore,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp)
+                                        .testTag("load_more_listings_button")
+                                ) {
+                                    Text("Load More Listings", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
                         }
                     }
                 }
@@ -790,6 +892,90 @@ fun DiscoverScreen(
 }
 
 @Composable
+private fun DiscoverFilterBars(
+    filterState: DiscoverFilterState,
+    onSelectCountry: (String?) -> Unit,
+    onSelectState: (String?) -> Unit,
+    onSelectCity: (String?) -> Unit,
+    onSelectLocality: (String?) -> Unit,
+    onClearLocation: () -> Unit,
+    onSelectCategoryL1: (String?) -> Unit,
+    onSelectCategoryL2: (String?) -> Unit,
+    onSelectCategoryL3: (String?) -> Unit,
+    onSelectCategoryL4: (String?) -> Unit,
+    onSelectCategoryPath: (String?, String?, String?, String?) -> Unit,
+    onClearCategoryHierarchy: () -> Unit,
+    onToggleAttribute: (String, String) -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+    ) {
+        RegionFilterBar(
+            selectedCountryCode = filterState.selectedCountryCode,
+            selectedState = filterState.selectedState,
+            selectedCity = filterState.selectedCity,
+            selectedLocality = filterState.selectedLocality,
+            onSelectCountry = onSelectCountry,
+            onSelectState = onSelectState,
+            onSelectCity = onSelectCity,
+            onSelectLocality = onSelectLocality,
+            onClearLocation = onClearLocation
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        CategoryFilterBar(
+            selectedL1 = filterState.selectedCategoryL1,
+            selectedL2 = filterState.selectedCategoryL2,
+            selectedL3 = filterState.selectedCategoryL3,
+            selectedL4 = filterState.selectedCategoryL4,
+            onSelectL1 = onSelectCategoryL1,
+            onSelectL2 = onSelectCategoryL2,
+            onSelectL3 = onSelectCategoryL3,
+            onSelectL4 = onSelectCategoryL4,
+            onSelectPath = onSelectCategoryPath,
+            onClearCategory = onClearCategoryHierarchy
+        )
+
+        AnimatedVisibility(visible = filterState.selectedCategory != null) {
+            val category = filterState.selectedCategory
+            if (category != null) {
+                val chipFields = category.customFields.filter { it.options.isNotEmpty() }
+                if (chipFields.isNotEmpty()) {
+                    Column(modifier = Modifier.padding(top = 6.dp)) {
+                        Text(
+                            text = "${category.label} attributes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chipFields.forEach { field ->
+                                items(field.options) { option ->
+                                    val isActive = filterState.attributeFilters[field.key] == option
+                                    FilterChip(
+                                        selected = isActive,
+                                        onClick = { onToggleAttribute(field.key, option) },
+                                        label = { Text("${field.label}: $option", style = MaterialTheme.typography.labelSmall) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyDiscoverState(
     hasActiveFilters: Boolean,
     isBusy: Boolean,
@@ -800,9 +986,8 @@ private fun EmptyDiscoverState(
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 92.dp)
+            .fillMaxWidth()
+            .padding(top = 4.dp)
     ) {
         Box(
             modifier = Modifier

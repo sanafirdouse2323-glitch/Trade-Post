@@ -162,40 +162,42 @@ fun PostListingScreen(
         bitmap: Bitmap?,
         doc: LoadedDocumentBytes?
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
-    onClearAiAnalysis: () -> Unit = {}
+    onClearAiAnalysis: () -> Unit = {},
+    duplicateFrom: Listing? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val isEditing = existingListing != null
-    val editKey = existingListing?.id to (existingListing != null)
-    var title by remember(editKey) { mutableStateOf(existingListing?.title ?: "") }
-    var description by remember(editKey) { mutableStateOf(existingListing?.description ?: "") }
+    val seedListing = existingListing ?: duplicateFrom
+    val editKey = Triple(existingListing?.id, duplicateFrom?.id, existingListing != null)
+    var title by remember(editKey) { mutableStateOf(seedListing?.title ?: "") }
+    var description by remember(editKey) { mutableStateOf(seedListing?.description ?: "") }
     var category by remember(editKey) {
-        mutableStateOf(existingListing?.categoryEnum ?: ListingCategory.PRODUCTS)
+        mutableStateOf(seedListing?.categoryEnum ?: ListingCategory.PRODUCTS)
     }
     var categorySelection by remember(editKey) {
         mutableStateOf(
-            existingListing?.categorySelection?.takeUnless { it.isEmpty }
-                ?: CategorySelection.defaultFor(existingListing?.categoryEnum ?: ListingCategory.PRODUCTS)
+            seedListing?.categorySelection?.takeUnless { it.isEmpty }
+                ?: CategorySelection.defaultFor(seedListing?.categoryEnum ?: ListingCategory.PRODUCTS)
         )
     }
     var priceType by remember(editKey) {
-        mutableStateOf(existingListing?.priceTypeEnum ?: PriceType.FIXED)
+        mutableStateOf(seedListing?.priceTypeEnum ?: PriceType.FIXED)
     }
     var priceText by remember(editKey) {
-        mutableStateOf(if (existingListing != null) formatEditablePrice(existingListing.price) else "")
+        mutableStateOf(if (seedListing != null) formatEditablePrice(seedListing.price) else "")
     }
     var regionSelection by remember(editKey) {
         mutableStateOf(
-            if (existingListing != null) {
+            if (seedListing != null) {
                 RegionSelection.fromFields(
-                    countryCode = existingListing.countryCode,
-                    countryName = existingListing.countryName,
-                    state = existingListing.state,
-                    city = existingListing.city,
-                    locality = existingListing.locality,
-                    fallbackLocationName = existingListing.locationName.ifBlank { defaultNeighborhood },
+                    countryCode = seedListing.countryCode,
+                    countryName = seedListing.countryName,
+                    state = seedListing.state,
+                    city = seedListing.city,
+                    locality = seedListing.locality,
+                    fallbackLocationName = seedListing.locationName.ifBlank { defaultNeighborhood },
                     fallbackCountryCode = defaultRegion.countryCode
                 )
             } else {
@@ -205,18 +207,18 @@ fun PostListingScreen(
     }
     var locationName by remember(editKey) {
         mutableStateOf(
-            existingListing?.locationName?.ifBlank { regionSelection.locationName }
+            seedListing?.locationName?.ifBlank { regionSelection.locationName }
                 ?: defaultNeighborhood.ifBlank { regionSelection.locationName }
         )
     }
-    var capturedLat by remember(editKey) { mutableStateOf(existingListing?.latitude) }
-    var capturedLon by remember(editKey) { mutableStateOf(existingListing?.longitude) }
+    var capturedLat by remember(editKey) { mutableStateOf(seedListing?.latitude) }
+    var capturedLon by remember(editKey) { mutableStateOf(seedListing?.longitude) }
     var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
     var isLocatingGps by remember { mutableStateOf(false) }
 
-    val activeCurrencyCode = remember(regionSelection.countryCode, existingListing?.currencyCode) {
-        if (existingListing != null && existingListing.countryCode.equals(regionSelection.countryCode, ignoreCase = true)) {
-            existingListing.effectiveCurrencyCode
+    val activeCurrencyCode = remember(regionSelection.countryCode, seedListing?.currencyCode) {
+        if (seedListing != null && seedListing.countryCode.equals(regionSelection.countryCode, ignoreCase = true)) {
+            seedListing.effectiveCurrencyCode
         } else {
             MarketplaceRegions.currencyCodeForCountry(regionSelection.countryCode)
         }
@@ -232,7 +234,7 @@ fun PostListingScreen(
 
     val photoUrls = remember(editKey) {
         mutableStateListOf<String>().apply {
-            existingListing?.photoUrls?.let { addAll(it) }
+            seedListing?.photoUrls?.let { addAll(it) }
         }
     }
     var isEncodingPhotos by remember { mutableStateOf(false) }
@@ -254,14 +256,14 @@ fun PostListingScreen(
         )
     }
     var safeZoneName by remember(editKey) {
-        mutableStateOf(existingListing?.safeZoneName ?: "")
+        mutableStateOf(seedListing?.safeZoneName ?: "")
     }
     var buyerProtectionEnabled by remember(editKey) {
-        mutableStateOf(existingListing?.buyerProtectionEnabled ?: true)
+        mutableStateOf(seedListing?.buyerProtectionEnabled ?: true)
     }
 
     var tagsText by remember(editKey) {
-        mutableStateOf(existingListing?.tags?.joinToString(", ") ?: "")
+        mutableStateOf(seedListing?.tags?.joinToString(", ") ?: "")
     }
     var selectedTier by remember { mutableStateOf(PromotionTier.NONE) }
     var payOneTimeExtra by remember { mutableStateOf(false) }
@@ -272,7 +274,7 @@ fun PostListingScreen(
 
     val attributesMap = remember(editKey) {
         mutableStateMapOf<String, String>().apply {
-            existingListing?.displayAttributes?.let { putAll(it) }
+            seedListing?.displayAttributes?.let { putAll(it) }
         }
     }
 
@@ -527,6 +529,124 @@ fun PostListingScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
+            // Multi-Photo Gallery Uploader (Photo-First Flow)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Add up to 5 real photos — compressed cleanly with GPS EXIF stripped.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                multiPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isEncodingPhotos && photoUrls.size < 5,
+                            modifier = Modifier.testTag("post_add_photos_button")
+                        ) {
+                            if (isEncodingPhotos) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isEncodingPhotos) "Adding..." else "Add Photos")
+                        }
+                    }
+
+                    photoPickerError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    if (photoUrls.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(photoUrls) { index, photoRef ->
+                                Box(modifier = Modifier.size(92.dp)) {
+                                    AsyncImage(
+                                        model = MediaPickerUtils.decodeDisplayModel(photoRef),
+                                        contentDescription = "Listing photo ${index + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .clickable { photoUrls.removeAt(index) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Remove photo",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val firstRef = photoUrls.firstOrNull() ?: return@launch
+                                    val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
+                                    if (bmp != null) {
+                                        aiPickerError = null
+                                        onAiAnalyzeListing(
+                                            title,
+                                            description,
+                                            category,
+                                            priceText,
+                                            activeCurrencyCode,
+                                            activeCurrencySymbol,
+                                            activeCountryName,
+                                            bmp,
+                                            null
+                                        )
+                                    } else {
+                                        aiPickerError = "Unable to decode selected cover photo for AI analysis."
+                                    }
+                                }
+                            },
+                            enabled = aiAnalysisState !is AiTaskState.Loading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("autofill_from_first_photo_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Auto-Fill Listing from 1st Photo")
+                        }
+                    }
+                }
+            }
+
             // AI Co-Pilot Card (Quality/Price Scorer + Photo/PDF Auto-Fill)
             Surface(
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
@@ -678,91 +798,6 @@ fun PostListingScreen(
                             }
                         }
                         else -> Unit
-                    }
-                }
-            }
-
-            // Multi-Photo Gallery Uploader
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "Add up to 5 real photos so buyers can swipe through angles and condition.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                multiPhotoLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            enabled = !isEncodingPhotos && photoUrls.size < 5,
-                            modifier = Modifier.testTag("post_add_photos_button")
-                        ) {
-                            if (isEncodingPhotos) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isEncodingPhotos) "Adding..." else "Add Photos")
-                        }
-                    }
-
-                    photoPickerError?.let { err ->
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    }
-
-                    if (photoUrls.isNotEmpty()) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            itemsIndexed(photoUrls) { index, photoRef ->
-                                Box(modifier = Modifier.size(92.dp)) {
-                                    AsyncImage(
-                                        model = MediaPickerUtils.decodeDisplayModel(photoRef),
-                                        contentDescription = "Listing photo ${index + 1}",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                                    )
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(24.dp)
-                                            .clickable { photoUrls.removeAt(index) }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Close,
-                                                contentDescription = "Remove photo",
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1008,12 +1043,12 @@ fun PostListingScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        recommendedSafeZones.forEach { zone ->
+                        recommendedSafeZones.take(3).forEach { zone ->
                             val selected = safeZoneName == zone.name
                             FilterChip(
                                 selected = selected,
                                 onClick = { safeZoneName = zone.name },
-                                label = { Text(zone.name, style = MaterialTheme.typography.labelSmall) }
+                                label = { Text("${zone.name} (${zone.zoneType})", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
@@ -1288,8 +1323,8 @@ fun PostListingScreen(
                 // Status Toggle when editing
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Listing Status", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED).forEach { st ->
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED, ListingStatus.PAUSED, ListingStatus.SOLD).forEach { st ->
                             FilterChip(
                                 selected = status == st,
                                 onClick = { status = st },

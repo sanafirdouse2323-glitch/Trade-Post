@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
+import com.example.data.local.UserPreferencesStore
 import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -46,6 +48,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -101,18 +106,23 @@ data class DiscoverFilterState(
             !selectedCategoryL4.isNullOrBlank()
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MarketplaceViewModel(
     private val repository: MarketplaceDataSource,
     val currentUserId: String,
     private val currentUserDisplayName: String,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val guestMigrator: GuestToCloudMigrator? = null
+    private val guestMigrator: GuestToCloudMigrator? = null,
+    private val preferencesStore: UserPreferencesStore? = null,
+    private val searchDebounceMs: Long = 200L
 ) : ViewModel() {
 
     private companion object {
         const val TAG = "MarketplaceVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        const val INITIAL_PAGE_LIMIT = 25
+        const val PAGE_INCREMENT = 25
+        const val MAX_PAGE_LIMIT = 200
     }
 
     private fun Throwable.unwrapFirestoreOrRethrow(): Throwable {
@@ -136,8 +146,21 @@ class MarketplaceViewModel(
                 initialValue = UiState.Loading
             )
 
+    private val _feedPageLimit = MutableStateFlow(INITIAL_PAGE_LIMIT)
+
     val activeListingsState: StateFlow<UiState<List<Listing>>> =
-        repository.observeActiveListings().asUiState("Failed to load marketplace listings")
+        _feedPageLimit.flatMapLatest { limit ->
+            repository.observeActiveListingsPaged(limit)
+        }.asUiState("Failed to load marketplace listings")
+
+    val hasMoreListings: StateFlow<Boolean> =
+        combine(activeListingsState, _feedPageLimit) { ui, limit ->
+            ui is UiState.Success && ui.data.size >= limit && limit < MAX_PAGE_LIMIT
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    fun loadMoreListings() {
+        _feedPageLimit.update { current -> (current + PAGE_INCREMENT).coerceAtMost(MAX_PAGE_LIMIT) }
+    }
 
     val myListingsState: StateFlow<UiState<List<Listing>>> =
         repository.observeMyListings(currentUserId).asUiState("Failed to load your listings")
@@ -221,11 +244,20 @@ class MarketplaceViewModel(
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
 
+    private val _extraSellersCache = MutableStateFlow<Map<String, SellerProfile>>(emptyMap())
+
     val allSellersMap: StateFlow<Map<String, SellerProfile>> =
-        repository.observeAllSellers()
-            .map { sellers -> sellers.associateBy { it.userId.ifBlank { it.id } } }
-            .catch { error -> Log.w(TAG, "Error observing all sellers", error.unwrapFirestoreOrRethrow()) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+        combine(
+            repository.observeAllSellers()
+                .map { sellers -> sellers.associateBy { it.userId.ifBlank { it.id } } }
+                .catch { error ->
+                    Log.w(TAG, "Error observing all sellers", error.unwrapFirestoreOrRethrow())
+                    emit(emptyMap())
+                },
+            _extraSellersCache
+        ) { base, extra ->
+            if (extra.isEmpty()) base else base + extra
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     val mySellerProfile: StateFlow<SellerProfile?> =
         repository.observeSellerProfile(currentUserId)
@@ -330,17 +362,29 @@ class MarketplaceViewModel(
     private val _filterState = MutableStateFlow(DiscoverFilterState())
     val filterState: StateFlow<DiscoverFilterState> = _filterState.asStateFlow()
 
+    private val _debouncedQuery = MutableStateFlow("")
+
+    val savedSearches: StateFlow<List<String>> =
+        (preferencesStore?.preferencesFlow?.map { it.savedSearches } ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
     val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
         if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
 
     val filteredListingsState: StateFlow<UiState<List<Listing>>> =
-        combine(activeListingsState, _filterState, savedListingIds, blockedUserIds) { listingsUi, filter, savedIds, blockedIds ->
+        combine(
+            activeListingsState,
+            _filterState.map { it.copy(query = "") }.distinctUntilChanged(),
+            _debouncedQuery,
+            savedListingIds,
+            blockedUserIds
+        ) { listingsUi, filter, debouncedQuery, savedIds, blockedIds ->
             when (listingsUi) {
                 is UiState.Loading -> UiState.Loading
                 is UiState.Error -> listingsUi
                 is UiState.Success -> {
-                    val q = filter.query.trim().lowercase()
+                    val q = debouncedQuery.trim().lowercase()
                     val uLat = filter.userLatitude
                     val uLon = filter.userLongitude
                     val maxDistKm = filter.maxDistanceKm
@@ -474,6 +518,9 @@ class MarketplaceViewModel(
     private val _viewedBusinessPage = MutableStateFlow<BusinessPage?>(null)
     val viewedBusinessPage: StateFlow<BusinessPage?> = _viewedBusinessPage.asStateFlow()
 
+    private val _viewedListingGalleryPhotos = MutableStateFlow<List<String>>(emptyList())
+    val viewedListingGalleryPhotos: StateFlow<List<String>> = _viewedListingGalleryPhotos.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -483,11 +530,74 @@ class MarketplaceViewModel(
     private val _guestSyncSummary = MutableStateFlow(GuestSyncSummary())
     val guestSyncSummary: StateFlow<GuestSyncSummary> = _guestSyncSummary.asStateFlow()
 
+    private var regionInitializedFromPrefs = false
+
     init {
+        if (searchDebounceMs > 0L) {
+            viewModelScope.launch {
+                _filterState
+                    .map { it.query }
+                    .distinctUntilChanged()
+                    .debounce { q -> if (q.isEmpty()) 0L else searchDebounceMs }
+                    .collect { _debouncedQuery.value = it }
+            }
+        }
+        preferencesStore?.let { store ->
+            viewModelScope.launch {
+                val prefs = runCatching { store.preferencesFlow.first() }.getOrNull()
+                if (prefs != null && !regionInitializedFromPrefs && !_filterState.value.hasLocationFilter) {
+                    regionInitializedFromPrefs = true
+                    val r = prefs.region
+                    if (!r.countryCode.isNullOrBlank() || !r.state.isNullOrBlank() ||
+                        !r.city.isNullOrBlank() || !r.locality.isNullOrBlank()
+                    ) {
+                        _filterState.update {
+                            it.copy(
+                                selectedCountryCode = r.countryCode,
+                                selectedState = r.state,
+                                selectedCity = r.city,
+                                selectedLocality = r.locality
+                            )
+                        }
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             repository.ensureSellerProfile(currentUserDisplayName)
             repository.touchLastSeen()
             refreshGuestSyncSummary()
+        }
+    }
+
+    private fun persistRegionSelection(state: DiscoverFilterState) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching {
+                store.saveRegionFilter(
+                    countryCode = state.selectedCountryCode,
+                    state = state.selectedState,
+                    city = state.selectedCity,
+                    locality = state.selectedLocality
+                )
+            }
+        }
+    }
+
+    fun saveCurrentSearch(query: String = _filterState.value.query) {
+        val clean = query.trim().take(60)
+        if (clean.length < 2) return
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.saveSearchQuery(clean) }
+                .onSuccess { _statusBanner.value = "Saved search \"$clean\"" }
+        }
+    }
+
+    fun removeSavedSearch(query: String) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.removeSavedSearch(query) }
         }
     }
 
@@ -544,6 +654,9 @@ class MarketplaceViewModel(
 
     fun updateSearchQuery(query: String) {
         _filterState.update { it.copy(query = query) }
+        if (searchDebounceMs <= 0L) {
+            _debouncedQuery.value = query
+        }
     }
 
     fun selectCategory(category: ListingCategory?) {
@@ -727,6 +840,7 @@ class MarketplaceViewModel(
 
     fun selectCountry(countryCode: String?) {
         val clean = countryCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        regionInitializedFromPrefs = true
         _filterState.update { state ->
             val changed = !state.selectedCountryCode.equals(clean, ignoreCase = true)
             state.copy(
@@ -736,10 +850,12 @@ class MarketplaceViewModel(
                 selectedLocality = if (changed) null else state.selectedLocality
             )
         }
+        persistRegionSelection(_filterState.value)
     }
 
     fun selectState(stateName: String?) {
         val clean = stateName?.trim()?.takeIf { it.isNotEmpty() }
+        regionInitializedFromPrefs = true
         _filterState.update { current ->
             val changed = !current.selectedState.equals(clean, ignoreCase = true)
             current.copy(
@@ -748,10 +864,12 @@ class MarketplaceViewModel(
                 selectedLocality = if (changed) null else current.selectedLocality
             )
         }
+        persistRegionSelection(_filterState.value)
     }
 
     fun selectCity(cityName: String?) {
         val clean = cityName?.trim()?.takeIf { it.isNotEmpty() }
+        regionInitializedFromPrefs = true
         _filterState.update { current ->
             val changed = !current.selectedCity.equals(clean, ignoreCase = true)
             current.copy(
@@ -759,14 +877,18 @@ class MarketplaceViewModel(
                 selectedLocality = if (changed) null else current.selectedLocality
             )
         }
+        persistRegionSelection(_filterState.value)
     }
 
     fun selectLocality(localityName: String?) {
         val clean = localityName?.trim()?.takeIf { it.isNotEmpty() }
+        regionInitializedFromPrefs = true
         _filterState.update { it.copy(selectedLocality = clean) }
+        persistRegionSelection(_filterState.value)
     }
 
     fun clearLocationFilter() {
+        regionInitializedFromPrefs = true
         _filterState.update {
             it.copy(
                 selectedCountryCode = null,
@@ -775,10 +897,14 @@ class MarketplaceViewModel(
                 selectedLocality = null
             )
         }
+        persistRegionSelection(_filterState.value)
     }
 
     fun clearAllFilters() {
+        regionInitializedFromPrefs = true
         _filterState.value = DiscoverFilterState()
+        _debouncedQuery.value = ""
+        persistRegionSelection(_filterState.value)
     }
 
     fun setActiveConversation(conversationId: String?) {
@@ -791,8 +917,19 @@ class MarketplaceViewModel(
         }
     }
 
-    fun loadListingComments(listingId: String?) {
+    fun loadListingComments(listingId: String?, fallbackPhotos: List<String> = emptyList()) {
         _viewedListingId.value = listingId
+        if (listingId.isNullOrBlank()) {
+            _viewedListingGalleryPhotos.value = emptyList()
+            return
+        }
+        _viewedListingGalleryPhotos.value = fallbackPhotos
+        viewModelScope.launch {
+            val gallery = repository.getListingGalleryPhotos(listingId).getOrNull().orEmpty()
+            if (_viewedListingId.value == listingId && gallery.isNotEmpty()) {
+                _viewedListingGalleryPhotos.value = gallery
+            }
+        }
     }
 
     fun loadSellerAndBusiness(sellerId: String, businessId: String?) {
@@ -807,6 +944,16 @@ class MarketplaceViewModel(
                 ?: allSellersMap.value[sellerId]
             val fetchedBiz = knownActiveBiz
                 ?: if (businessId != null) repository.getBusinessPageOnce(businessId).getOrNull() else null
+            if (fetchedSeller != null) {
+                _extraSellersCache.update { cache ->
+                    val next = cache.toMutableMap()
+                    if (next.size >= 100 && sellerId !in next) {
+                        next.keys.firstOrNull()?.let { next.remove(it) }
+                    }
+                    next[sellerId] = fetchedSeller
+                    next
+                }
+            }
             if (_viewedSellerId.value == sellerId) {
                 _viewedSellerProfile.value = fetchedSeller
                 _viewedBusinessPage.value = fetchedBiz
@@ -991,6 +1138,27 @@ class MarketplaceViewModel(
         }
     }
 
+    fun updateListingPrice(listingId: String, newPrice: Double, bannerMessage: String = "Price updated") {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.updateListingPrice(listingId, newPrice)
+                res.onSuccess {
+                    _statusBanner.value = bannerMessage
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not update price"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not update price"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun promoteListing(
         listingId: String,
         tier: PromotionTier,
@@ -1155,6 +1323,8 @@ class MarketplaceViewModel(
         state: String = "",
         city: String = "",
         locality: String = "",
+        bannerUrl: String = "",
+        logoUrl: String = "",
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -1179,7 +1349,9 @@ class MarketplaceViewModel(
                     countryName = countryName,
                     state = state,
                     city = city,
-                    locality = locality
+                    locality = locality,
+                    bannerUrl = bannerUrl,
+                    logoUrl = logoUrl
                 )
                 res.onSuccess {
                     _statusBanner.value = "Business Page published!"

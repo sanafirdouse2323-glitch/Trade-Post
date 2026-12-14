@@ -11,6 +11,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.example.ai.TradePostImageLoader
 import com.example.ai.configureAppCheck
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.ui.TradePostApp
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        TradePostImageLoader.ensureInitialized(this)
         enableEdgeToEdge()
         setContent {
             TradePostTheme {

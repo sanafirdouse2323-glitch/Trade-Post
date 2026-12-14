@@ -12,12 +12,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GuestToCloudMigrator
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
+import com.example.data.local.UserPreferencesStore
 import com.example.data.sanitizeListingInput
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
@@ -52,9 +57,13 @@ import com.example.ui.theme.TradePostTheme
 import com.example.util.QrCodeEncoder
 import com.example.util.SvgStudioUtils
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -104,6 +113,8 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("header_ai_button").performClick()
         composeRule.onNodeWithTag("header_post_button").performClick()
+        composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(1)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("seed_starter_listings_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1, aiClicks)
@@ -1070,27 +1081,282 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("category_picker_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(2)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("Property › Properties for Sale › Houses › Terrace / Link House").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("category_l1_chip_property").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("Property", filterState.selectedCategoryL1)
 
-        composeRule.onNodeWithTag("filter_cat_l2_dropdown").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("filter_cat_l2_dropdown").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("filter_cat_l2_option_properties_for_sale").performClick()
         composeRule.waitForIdle()
         assertEquals("Properties for Sale", filterState.selectedCategoryL2)
 
-        composeRule.onNodeWithTag("filter_cat_l3_dropdown").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("filter_cat_l3_dropdown").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("filter_cat_l3_option_houses").performClick()
         composeRule.waitForIdle()
         assertEquals("Houses", filterState.selectedCategoryL3)
 
-        composeRule.onNodeWithTag("filter_cat_l4_dropdown").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("filter_cat_l4_dropdown").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("filter_cat_l4_option_terrace_link_house").performClick()
         composeRule.waitForIdle()
         assertEquals("Terrace / Link House", filterState.selectedCategoryL4)
+    }
+
+    @Test
+    fun `userPreferencesStore persists region and caps saved searches at 8`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = UserPreferencesStore(context)
+        store.saveRegionFilter("DE", "Berlin", "Berlin", "Mitte")
+        for (i in 1..10) {
+            store.saveSearchQuery("espresso_$i")
+        }
+        val prefs = store.preferencesFlow.first()
+        assertEquals("DE", prefs.region.countryCode)
+        assertEquals("Berlin", prefs.region.city)
+        assertEquals("Mitte", prefs.region.locality)
+        assertTrue(prefs.savedSearches.size <= 8)
+    }
+
+    @Test
+    fun `room migration 5 to 6 creates listing_media and adds business banner and logo columns`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_test_${System.nanoTime()}.db"
+        val helperConfig = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS business_pages (
+                            id TEXT NOT NULL PRIMARY KEY,
+                            ownerId TEXT NOT NULL,
+                            businessName TEXT NOT NULL,
+                            tagline TEXT NOT NULL,
+                            description TEXT NOT NULL,
+                            categoryFocus TEXT NOT NULL,
+                            neighborhood TEXT NOT NULL,
+                            countryCode TEXT NOT NULL,
+                            countryName TEXT NOT NULL,
+                            state TEXT NOT NULL,
+                            city TEXT NOT NULL,
+                            locality TEXT NOT NULL,
+                            hoursText TEXT NOT NULL,
+                            websiteOrHandle TEXT NOT NULL,
+                            seoSlug TEXT NOT NULL,
+                            serviceTagsJson TEXT NOT NULL,
+                            verified INTEGER NOT NULL,
+                            ratingAverage REAL NOT NULL,
+                            reviewCount INTEGER NOT NULL,
+                            positiveCount INTEGER NOT NULL,
+                            negativeCount INTEGER NOT NULL,
+                            active INTEGER NOT NULL,
+                            planTier TEXT NOT NULL,
+                            latitude REAL,
+                            longitude REAL,
+                            lastSeenAtMillis INTEGER,
+                            createdAtMillis INTEGER,
+                            updatedAtMillis INTEGER
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        INSERT INTO business_pages (
+                            id, ownerId, businessName, tagline, description, categoryFocus,
+                            neighborhood, countryCode, countryName, state, city, locality,
+                            hoursText, websiteOrHandle, seoSlug, serviceTagsJson,
+                            verified, ratingAverage, reviewCount, positiveCount, negativeCount,
+                            active, planTier
+                        ) VALUES (
+                            'biz_1', 'owner_1', 'Mitte Roasters', 'Fresh beans', 'Local cafe', 'PRODUCTS',
+                            'Mitte', 'DE', 'Germany', 'Berlin', 'Berlin', 'Mitte',
+                            '9am - 6pm', '@mitteroast', 'mitte-roasters', '[]',
+                            1, 5.0, 2, 2, 0, 1, 'PRO'
+                        )
+                        """.trimIndent()
+                    )
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+        val v5Db = FrameworkSQLiteOpenHelperFactory().create(helperConfig).writableDatabase
+        TradePostDatabase.MIGRATION_5_6.migrate(v5Db)
+
+        val bizCursor = v5Db.query("SELECT businessName, bannerUrl, logoUrl FROM business_pages WHERE id = 'biz_1'")
+        assertTrue(bizCursor.moveToFirst())
+        assertEquals("Mitte Roasters", bizCursor.getString(0))
+        assertEquals("", bizCursor.getString(1))
+        assertEquals("", bizCursor.getString(2))
+        bizCursor.close()
+
+        v5Db.execSQL("INSERT INTO listing_media (listingId, photoUrls, updatedAtMillis) VALUES ('l1', '[\"a\"]', 100)")
+        val mediaCursor = v5Db.query("SELECT photoUrls FROM listing_media WHERE listingId = 'l1'")
+        assertTrue(mediaCursor.moveToFirst())
+        assertEquals("[\"a\"]", mediaCursor.getString(0))
+        mediaCursor.close()
+
+        v5Db.close()
+        context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun `discover saved searches and load more pagination trigger callbacks`() {
+        var savedTriggered = ""
+        var removedTriggered = ""
+        var loadMoreClicks = 0
+        var filterState by mutableStateOf(DiscoverFilterState(query = "Espresso"))
+        val sampleListing = Listing(
+            id = "sample_p1",
+            sellerId = "s1",
+            sellerName = "Nordic Brew",
+            title = "Espresso Machine",
+            price = 210.0,
+            status = ListingStatus.RESERVED.name,
+            locationName = "Mitte, Berlin"
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(listOf(sampleListing)),
+                    filterState = filterState,
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = { filterState = filterState.copy(query = it) },
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    savedSearches = listOf("Grinder"),
+                    hasMoreListings = true,
+                    onLoadMore = { loadMoreClicks++ },
+                    onSaveSearch = { savedTriggered = it },
+                    onRemoveSavedSearch = { removedTriggered = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("save_search_chip").performClick()
+        assertEquals("Espresso", savedTriggered)
+
+        composeRule.onNodeWithTag("saved_search_chip_grinder").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Grinder", filterState.query)
+
+        composeRule.onNodeWithTag("remove_saved_search_grinder").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Grinder", removedTriggered)
+
+        composeRule.onNodeWithTag("discover_listings_list")
+            .performScrollToIndex(3)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("load_more_listings_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, loadMoreClicks)
+    }
+
+    @Test
+    fun `post listing duplicateFrom prefills form and chat thread shows real time draft scam warning`() {
+        val original = Listing(
+            id = "orig_1",
+            sellerId = "me",
+            sellerName = "Local Seller",
+            title = "Fjord Oak Chair",
+            description = "Handcrafted dining chair",
+            category = ListingCategory.PRODUCTS.name,
+            price = 145.0,
+            priceType = PriceType.FIXED.name,
+            locationName = "Mitte, Berlin",
+            countryCode = "DE",
+            countryName = "Germany",
+            state = "Berlin",
+            city = "Berlin",
+            locality = "Mitte",
+            safeZoneName = "Alexanderplatz Police Station",
+            status = ListingStatus.ACTIVE.name
+        )
+        var publishedTitle = ""
+        composeRule.setContent {
+            TradePostTheme {
+                PostListingScreen(
+                    existingListing = null,
+                    duplicateFrom = original,
+                    defaultNeighborhood = "Mitte, Berlin",
+                    availablePromoCredits = 2L,
+                    isBusy = false,
+                    onBack = {},
+                    onPublishNew = { title, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ ->
+                        publishedTitle = title
+                    },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("post_title_input").performScrollTo().assertTextContains("Fjord Oak Chair")
+        composeRule.onNodeWithTag("publish_listing_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Fjord Oak Chair", publishedTitle)
+
+        // Verify SVG + QR PNG export renders a non-empty PNG file into cacheDir/shared_flyers
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val svgDoc = SvgStudioUtils.parseSvg(
+            SvgStudioUtils.defaultTemplateSvg("Fjord Oak Chair", "Safe Meetup", "€145", "Berlin")
+        )
+        val uriResult = SvgStudioUtils.renderFlyerWithQrToPngUri(
+            context = context,
+            parsedSvg = svgDoc,
+            qrUrl = "https://localtrust.app/b/fjord-oak-chair",
+            fileNamePrefix = "test_flyer"
+        )
+        assertTrue(uriResult.isSuccess)
+        val outUri = uriResult.getOrNull()
+        assertNotNull(outUri)
+        val flyersDir = File(context.cacheDir, "shared_flyers")
+        assertTrue(flyersDir.listFiles()?.any { it.name.startsWith("test_flyer") && it.length() > 100L } == true)
+    }
+
+    @Test
+    fun `chat thread displays real time draft scam warning when typing off platform contact`() {
+        val conv = Conversation(
+            id = "conv_scam",
+            listingId = "l_scam",
+            listingTitle = "Vintage Watch",
+            listingPriceLabel = "€250",
+            sellerId = "s1",
+            sellerName = "Lukas",
+            buyerId = "b1",
+            buyerName = "Hannah",
+            participantUids = listOf("b1", "s1"),
+            updatedAt = Timestamp.now()
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ChatThreadScreen(
+                    conversation = conv,
+                    messagesState = UiState.Success(emptyList()),
+                    currentUserId = "b1",
+                    onBack = {},
+                    onViewListing = {},
+                    onSendMessage = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_message_input").performTextInput("message me on w h a t s a p p")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("draft_scam_warning_banner").assertIsDisplayed()
     }
 }

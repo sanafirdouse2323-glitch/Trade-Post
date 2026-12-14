@@ -65,6 +65,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
+import com.example.ai.TradePostImageLoader
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
 import com.example.data.GuestToCloudMigrator
@@ -72,6 +73,7 @@ import com.example.data.MarketplaceDataSource
 import com.example.data.MarketplaceRepository
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
+import com.example.data.local.UserPreferencesStore
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ReportTargetType
@@ -99,13 +101,19 @@ private object Routes {
     const val MESSAGES = "messages"
     const val STUDIO = "studio"
     const val LISTING_DETAIL = "listing/{listingId}"
-    const val POST_LISTING = "post?editId={editId}"
+    const val POST_LISTING = "post?editId={editId}&duplicateId={duplicateId}"
     const val STOREFRONT = "storefront/{sellerId}?bizId={bizId}"
     const val CHAT = "chat/{conversationId}"
     const val AI_STUDIO = "ai_studio?tab={tab}&query={query}"
 
     fun listingDetail(id: String) = "listing/${Uri.encode(id)}"
-    fun postListing(editId: String? = null) = if (editId != null) "post?editId=${Uri.encode(editId)}" else "post"
+    fun postListing(editId: String? = null, duplicateId: String? = null): String {
+        val params = buildList {
+            if (editId != null) add("editId=${Uri.encode(editId)}")
+            if (duplicateId != null) add("duplicateId=${Uri.encode(duplicateId)}")
+        }
+        return if (params.isEmpty()) "post" else "post?${params.joinToString("&")}"
+    }
     fun storefront(sellerId: String, bizId: String? = null) =
         if (bizId != null) "storefront/${Uri.encode(sellerId)}?bizId=${Uri.encode(bizId)}"
         else "storefront/${Uri.encode(sellerId)}"
@@ -131,6 +139,10 @@ fun TradePostApp(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
+    LaunchedEffect(context) {
+        TradePostImageLoader.ensureInitialized(context)
+    }
+
     val viewModel: MarketplaceViewModel = viewModel(
         key = "${currentUserId}_$isCloudSignedIn",
         factory = viewModelFactory {
@@ -150,7 +162,8 @@ fun TradePostApp(
                     repository = repo,
                     currentUserId = currentUserId,
                     currentUserDisplayName = currentUserDisplayName,
-                    guestMigrator = migrator
+                    guestMigrator = migrator,
+                    preferencesStore = UserPreferencesStore(app)
                 )
             }
         }
@@ -191,6 +204,9 @@ fun TradePostApp(
     val moderationVerificationRequestsState by viewModel.moderationVerificationRequestsState.collectAsStateWithLifecycle()
     val guestSyncSummary by viewModel.guestSyncSummary.collectAsStateWithLifecycle()
     val viewedListingCommentsState by viewModel.viewedListingCommentsState.collectAsStateWithLifecycle()
+    val viewedListingGalleryPhotos by viewModel.viewedListingGalleryPhotos.collectAsStateWithLifecycle()
+    val savedSearches by viewModel.savedSearches.collectAsStateWithLifecycle()
+    val hasMoreListings by viewModel.hasMoreListings.collectAsStateWithLifecycle()
 
     val aiViewModel: AiViewModel = viewModel()
     val aiChatMessages by aiViewModel.chatMessages.collectAsStateWithLifecycle()
@@ -202,6 +218,8 @@ fun TradePostApp(
     val aiListingAnalysisState by aiViewModel.listingAnalysisState.collectAsStateWithLifecycle()
     val aiDocAnalysisState by aiViewModel.docAnalysisState.collectAsStateWithLifecycle()
     val aiTranslateState by aiViewModel.translateState.collectAsStateWithLifecycle()
+    val aiTranslatedMessages by aiViewModel.translatedMessages.collectAsStateWithLifecycle()
+    val aiTranslatingMessageIds by aiViewModel.translatingMessageIds.collectAsStateWithLifecycle()
     val aiImageGenState by aiViewModel.imageGenState.collectAsStateWithLifecycle()
     val aiSvgFlyerState by aiViewModel.svgFlyerState.collectAsStateWithLifecycle()
     val aiSellerTrustState by aiViewModel.sellerTrustState.collectAsStateWithLifecycle()
@@ -396,7 +414,12 @@ fun TradePostApp(
                             onSelectCategoryL3 = viewModel::selectCategoryL3,
                             onSelectCategoryL4 = viewModel::selectCategoryL4,
                             onSelectCategoryPath = viewModel::selectCategoryPath,
-                            onClearCategoryHierarchy = viewModel::clearCategoryHierarchy
+                            onClearCategoryHierarchy = viewModel::clearCategoryHierarchy,
+                            savedSearches = savedSearches,
+                            hasMoreListings = hasMoreListings,
+                            onLoadMore = viewModel::loadMoreListings,
+                            onSaveSearch = viewModel::saveCurrentSearch,
+                            onRemoveSavedSearch = viewModel::removeSavedSearch
                         )
                     }
 
@@ -567,7 +590,40 @@ fun TradePostApp(
                             onReviewSafetyReport = viewModel::reviewSafetyReport,
                             onReviewVerificationRequest = viewModel::reviewVerificationRequest,
                             guestSyncSummary = guestSyncSummary,
-                            onSyncGuestData = viewModel::syncGuestDataToCloud
+                            onSyncGuestData = viewModel::syncGuestDataToCloud,
+                            onDropListingPrice = { item ->
+                                val dropped = kotlin.math.round(item.price * 0.90 * 100.0) / 100.0
+                                viewModel.updateListingPrice(
+                                    listingId = item.id,
+                                    newPrice = dropped,
+                                    bannerMessage = "Dropped price 10% for ${item.title.take(28)}"
+                                )
+                            },
+                            onDuplicateListing = { item ->
+                                navigateSingleTop(Routes.postListing(duplicateId = item.id))
+                            },
+                            onSaveBusinessPageFull = { bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon, region, bannerUrl, logoUrl ->
+                                viewModel.saveBusinessPage(
+                                    businessName = bizName,
+                                    tagline = tag,
+                                    description = desc,
+                                    categoryFocus = cat,
+                                    neighborhood = hood,
+                                    hoursText = hrs,
+                                    websiteOrHandle = handle,
+                                    serviceTags = tags,
+                                    active = active,
+                                    latitude = lat,
+                                    longitude = lon,
+                                    countryCode = region.countryCode,
+                                    countryName = region.countryName,
+                                    state = region.state,
+                                    city = region.city,
+                                    locality = region.locality,
+                                    bannerUrl = bannerUrl,
+                                    logoUrl = logoUrl
+                                )
+                            }
                         )
                     }
 
@@ -576,13 +632,13 @@ fun TradePostApp(
                         arguments = listOf(navArgument("listingId") { type = NavType.StringType })
                     ) { entry ->
                         val listingId = entry.arguments?.getString("listingId").orEmpty()
-                        LaunchedEffect(listingId) {
-                            viewModel.loadListingComments(listingId)
-                        }
                         val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
                         val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                         val listing = activeList.firstOrNull { it.id == listingId }
                             ?: myList.firstOrNull { it.id == listingId }
+                        LaunchedEffect(listingId, listing?.photoUrls) {
+                            viewModel.loadListingComments(listingId, listing?.photoUrls.orEmpty())
+                        }
 
                         if (listing == null) {
                             val isLoading = activeListingsState is UiState.Loading || myListingsState is UiState.Loading
@@ -706,6 +762,13 @@ fun TradePostApp(
                                 },
                                 onAdvanceEscrow = { order, nextStatus ->
                                     viewModel.advanceEscrowOrder(order, nextStatus)
+                                },
+                                galleryPhotos = viewedListingGalleryPhotos,
+                                onAskAiValuation = {
+                                    navigateSingleTop(Routes.aiStudio(AiStudioTab.MATCH_GROUND, listing.title))
+                                },
+                                onAskAiMeetup = {
+                                    navigateSingleTop(Routes.aiStudio(AiStudioTab.MATCH_GROUND, listing.formattedLocation))
                                 }
                             )
                         }
@@ -718,11 +781,17 @@ fun TradePostApp(
                                 type = NavType.StringType
                                 nullable = true
                                 defaultValue = null
+                            },
+                            navArgument("duplicateId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
                             }
                         )
                     ) { entry ->
                         val editId = entry.arguments?.getString("editId")
-                        LaunchedEffect(editId) {
+                        val duplicateId = entry.arguments?.getString("duplicateId")
+                        LaunchedEffect(editId, duplicateId) {
                             aiViewModel.clearListingAnalysis()
                         }
                         DisposableEffect(Unit) {
@@ -732,22 +801,26 @@ fun TradePostApp(
                         }
                         val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                         val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
+                        val duplicateFrom = if (existing == null && duplicateId != null) {
+                            myList.firstOrNull { it.id == duplicateId }
+                        } else null
+                        val sourceRegionListing = existing ?: duplicateFrom
                         val defaultRegion = remember(
-                            existing,
+                            sourceRegionListing,
                             mySellerProfile,
                             filterState.selectedCountryCode,
                             filterState.selectedState,
                             filterState.selectedCity,
                             filterState.selectedLocality
                         ) {
-                            if (existing != null) {
+                            if (sourceRegionListing != null) {
                                 RegionSelection.fromFields(
-                                    countryCode = existing.countryCode,
-                                    countryName = existing.countryName,
-                                    state = existing.state,
-                                    city = existing.city,
-                                    locality = existing.locality,
-                                    fallbackLocationName = existing.locationName
+                                    countryCode = sourceRegionListing.countryCode,
+                                    countryName = sourceRegionListing.countryName,
+                                    state = sourceRegionListing.state,
+                                    city = sourceRegionListing.city,
+                                    locality = sourceRegionListing.locality,
+                                    fallbackLocationName = sourceRegionListing.locationName
                                 )
                             } else {
                                 RegionSelection.fromFields(
@@ -764,6 +837,7 @@ fun TradePostApp(
 
                         PostListingScreen(
                             existingListing = existing,
+                            duplicateFrom = duplicateFrom,
                             defaultNeighborhood = mySellerProfile?.neighborhood ?: defaultRegion.locationName,
                             availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
                             isBusy = isBusy,
@@ -1032,7 +1106,13 @@ fun TradePostApp(
                                         viewModel.clearActiveConversation(conversationId)
                                         navController.popBackStack()
                                     }
-                                }
+                                },
+                                translatedMessages = aiTranslatedMessages,
+                                translatingMessageIds = aiTranslatingMessageIds,
+                                onTranslateMessageBubble = aiViewModel::translateMessageBubble,
+                                onUpdateListingStatus = if (matchedListing != null) {
+                                    { nextStatus -> viewModel.toggleListingStatus(matchedListing.id, nextStatus) }
+                                } else null
                             )
                         }
                     }
