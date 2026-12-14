@@ -536,6 +536,11 @@ data class Listing(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
+    val categorySelection: CategorySelection get() = MarketplaceCategories.fromAttributes(attributes)
+    val categoryBreadcrumb: String
+        get() = categorySelection.formatBreadcrumb().ifBlank { categoryEnum.label }
+    val displayAttributes: Map<String, String>
+        get() = MarketplaceCategories.stripCategoryAttributes(attributes)
     val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
     val promotionTierEnum: PromotionTier get() = safeEnum(promotionTier, PromotionTier.NONE)
     val premiumPaymentModeEnum: PremiumPaymentMode get() = safeEnum(premiumPaymentMode, PremiumPaymentMode.NONE)

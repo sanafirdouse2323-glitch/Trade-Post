@@ -5,6 +5,7 @@ import com.example.R
 import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutItemType
 import com.example.model.CheckoutReceipt
@@ -16,6 +17,7 @@ import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.LocationPrivacyHelper
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -1823,7 +1825,10 @@ class MarketplaceRepository(
                     ListingCategory.PRODUCTS,
                     420.0,
                     PriceType.NEGOTIABLE,
-                    mapOf("condition" to "Like New", "brand" to "Berliner Holzwerk", "delivery" to "Both"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("condition" to "Like New", "brand" to "Berliner Holzwerk", "delivery" to "Both"),
+                        CategorySelection("Home & Personal Items", "Furniture & Decoration", "Dining Tables & Chairs")
+                    ),
                     listOf("oak", "workbench", "berlin", "furniture"),
                     "DE", "Berlin", "Berlin", "Kreuzberg", "Alexanderplatz Police Post", 52.4986, 13.4034
                 ),
@@ -1833,7 +1838,10 @@ class MarketplaceRepository(
                     ListingCategory.VEHICLES,
                     880.0,
                     PriceType.NEGOTIABLE,
-                    mapOf("fuelType" to "Manual Bike", "year" to "2023", "mileage" to "190 mi"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("fuelType" to "Manual Bike", "year" to "2023", "mileage" to "190 mi"),
+                        CategorySelection("Leisure / Sports / Hobbies", "Sports & Outdoors", "Cycling")
+                    ),
                     listOf("brompton", "london", "commuter"),
                     "GB", "England", "London", "Shoreditch", "King's Cross St Pancras Atrium", 51.5246, -0.0780
                 ),
@@ -1843,7 +1851,10 @@ class MarketplaceRepository(
                     ListingCategory.SERVICES,
                     120.0,
                     PriceType.FIXED,
-                    mapOf("pricingModel" to "Fixed Quote", "availability" to "Flexible", "experience" to "10+ yrs Klang Valley"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("pricingModel" to "Fixed Quote", "availability" to "Flexible", "experience" to "10+ yrs Klang Valley"),
+                        CategorySelection("Jobs & Services", "Services", "Air Conditioning")
+                    ),
                     listOf("aircond", "pj", "malaysia"),
                     "MY", "Selangor", "Petaling Jaya", "SS2", "KL Sentral Transit Concourse", 3.1173, 101.6227
                 ),
@@ -1853,7 +1864,10 @@ class MarketplaceRepository(
                     ListingCategory.PRODUCTS,
                     3400.0,
                     PriceType.NEGOTIABLE,
-                    mapOf("condition" to "Like New", "brand" to "Nordic Craft", "delivery" to "Local Pickup"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("condition" to "Like New", "brand" to "Nordic Craft", "delivery" to "Local Pickup"),
+                        CategorySelection("Home & Personal Items", "Furniture & Decoration", "Dining Tables & Chairs")
+                    ),
                     listOf("stockholm", "birch", "desk"),
                     "SE", "Stockholm County", "Stockholm", "Södermalm", "Stockholm Central Station Safe Point", 59.3171, 18.0686
                 ),
@@ -1863,7 +1877,10 @@ class MarketplaceRepository(
                     ListingCategory.SERVICES,
                     950.0,
                     PriceType.HOURLY,
-                    mapOf("pricingModel" to "Hourly", "availability" to "Weekdays", "experience" to "12 yrs certified"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("pricingModel" to "Hourly", "availability" to "Weekdays", "experience" to "12 yrs certified"),
+                        CategorySelection("Jobs & Services", "Services", "Electrical & Plumbing / Repair")
+                    ),
                     listOf("ev-charger", "oslo", "norway"),
                     "NO", "Oslo", "Oslo", "Grünerløkka", "Oslo Sentralstasjon Hall", 59.9225, 10.7586
                 ),
@@ -1873,7 +1890,10 @@ class MarketplaceRepository(
                     ListingCategory.PRODUCTS,
                     390.0,
                     PriceType.FIXED,
-                    mapOf("condition" to "Like New", "brand" to "Finnish Birch", "delivery" to "Both"),
+                    MarketplaceCategories.applyToAttributes(
+                        mapOf("condition" to "Like New", "brand" to "Finnish Birch", "delivery" to "Both"),
+                        CategorySelection("Home & Personal Items", "Furniture & Decoration", "Sofas & Living Room")
+                    ),
                     listOf("helsinki", "finland", "chair"),
                     "FI", "Uusimaa", "Helsinki", "Kallio", "Helsinki Central Library Oodi", 60.1841, 24.9503
                 )

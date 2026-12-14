@@ -82,10 +82,10 @@ import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
 import com.example.model.formatDistance
 import com.example.model.haversineDistanceKm
+import com.example.ui.components.CategoryFilterBar
 import com.example.ui.components.ListingCard
 import com.example.ui.components.PromotedSpotlightCard
 import com.example.ui.components.RegionFilterBar
-import com.example.ui.components.categoryIcon
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
@@ -119,7 +119,13 @@ fun DiscoverScreen(
     onSelectState: (String?) -> Unit = {},
     onSelectCity: (String?) -> Unit = {},
     onSelectLocality: (String?) -> Unit = {},
-    onClearLocation: () -> Unit = {}
+    onClearLocation: () -> Unit = {},
+    onSelectCategoryL1: (String?) -> Unit = {},
+    onSelectCategoryL2: (String?) -> Unit = {},
+    onSelectCategoryL3: (String?) -> Unit = {},
+    onSelectCategoryL4: (String?) -> Unit = {},
+    onSelectCategoryPath: (String?, String?, String?, String?) -> Unit = { _, _, _, _ -> },
+    onClearCategoryHierarchy: () -> Unit = { onSelectCategory(null) }
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -389,45 +395,19 @@ fun DiscoverScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Category Pills
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = filterState.selectedCategory == null,
-                        onClick = { onSelectCategory(null) },
-                        label = { Text("All") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.testTag("category_chip_all")
-                    )
-                }
-                items(ListingCategory.entries) { cat ->
-                    val selected = filterState.selectedCategory == cat
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectCategory(if (selected) null else cat) },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = categoryIcon(cat),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = { Text(cat.shortLabel) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.testTag("category_chip_${cat.name.lowercase()}")
-                    )
-                }
-            }
+            // 4-Level Cascading Mudah.my Category Picker & Quick Pills
+            CategoryFilterBar(
+                selectedL1 = filterState.selectedCategoryL1,
+                selectedL2 = filterState.selectedCategoryL2,
+                selectedL3 = filterState.selectedCategoryL3,
+                selectedL4 = filterState.selectedCategoryL4,
+                onSelectL1 = onSelectCategoryL1,
+                onSelectL2 = onSelectCategoryL2,
+                onSelectL3 = onSelectCategoryL3,
+                onSelectL4 = onSelectCategoryL4,
+                onSelectPath = onSelectCategoryPath,
+                onClearCategory = onClearCategoryHierarchy
+            )
 
             // Category-specific Custom Attribute Filter Strip
             AnimatedVisibility(visible = filterState.selectedCategory != null) {
@@ -495,6 +475,7 @@ fun DiscoverScreen(
                     EmptyDiscoverState(
                         hasActiveFilters = filterState.query.isNotBlank() ||
                             filterState.selectedCategory != null ||
+                            filterState.hasCategoryHierarchyFilter ||
                             filterState.hasLocationFilter ||
                             activeFilterCount > 0,
                         isBusy = isBusy,
@@ -516,6 +497,7 @@ fun DiscoverScreen(
                         if (promoted.isNotEmpty() &&
                             filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
+                            !filterState.hasCategoryHierarchyFilter &&
                             !hasNarrowingFilter
                         ) {
                             item {
@@ -576,7 +558,7 @@ fun DiscoverScreen(
                                             Text("AI Match")
                                         }
                                     }
-                                    if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.query.isNotEmpty() || filterState.hasLocationFilter) {
+                                    if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.hasCategoryHierarchyFilter || filterState.query.isNotEmpty() || filterState.hasLocationFilter) {
                                         TextButton(onClick = onClearFilters) {
                                             Text("Reset filters")
                                         }

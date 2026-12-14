@@ -339,7 +339,11 @@ fun ListingDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        CategoryBadge(category = listing.categoryEnum, compact = false)
+                        CategoryBadge(
+                            category = listing.categoryEnum,
+                            compact = false,
+                            labelOverride = listing.categorySelection.level1.takeIf { it.isNotBlank() }
+                        )
                         PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
                         if (listing.buyerProtectionEnabled) {
                             BuyerProtectionBadge(compact = false)
@@ -360,6 +364,15 @@ fun ListingDetailScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (!listing.categorySelection.isEmpty) {
+                        Text(
+                            text = listing.categoryBreadcrumb,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     Text(
@@ -419,7 +432,7 @@ fun ListingDetailScreen(
             }
 
             // Category-Specific Custom Attributes Grid
-            if (listing.attributes.isNotEmpty()) {
+            if (listing.displayAttributes.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(20.dp),
@@ -432,14 +445,14 @@ fun ListingDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "${listing.categoryEnum.shortLabel} Specifications",
+                            text = "${listing.categorySelection.level1.ifBlank { listing.categoryEnum.shortLabel }} Specifications",
                             style = MaterialTheme.typography.titleMedium
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            listing.attributes.forEach { (key, value) ->
+                            listing.displayAttributes.forEach { (key, value) ->
                                 val label = listing.categoryEnum.customFields.firstOrNull { it.key == key }?.label ?: key
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant,

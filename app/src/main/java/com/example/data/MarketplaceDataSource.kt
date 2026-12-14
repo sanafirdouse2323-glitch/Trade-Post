@@ -11,6 +11,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
 import com.example.model.ProfileReview
@@ -273,13 +274,17 @@ internal fun sanitizeListingInput(
     val cleanLoc = locationName.trim().take(80)
     require(cleanLoc.length >= 2) { "Location must be at least 2 characters" }
     val cleanPrice = if (priceType == PriceType.FREE) 0.0 else price.coerceIn(0.0, 10_000_000.0)
-    val cleanAttributes = attributes
+    val validAttributes = attributes
         .entries
         .mapNotNull { (k, v) ->
             val ck = k.trim()
             val cv = v.trim()
             if (ck.isNotEmpty() && ck.length <= 40 && cv.isNotEmpty() && cv.length <= 100) ck to cv else null
         }
+    val cleanAttributes = (
+        validAttributes.filter { (k, _) -> k in MarketplaceCategories.CATEGORY_ATTR_KEYS } +
+            validAttributes.filterNot { (k, _) -> k in MarketplaceCategories.CATEGORY_ATTR_KEYS }
+        )
         .take(10)
         .toMap()
     val cleanTags = tags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)

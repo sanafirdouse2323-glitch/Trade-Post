@@ -84,9 +84,11 @@ import com.example.ai.AiListingAnalysis
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
 import com.example.location.LocationHelper
+import com.example.model.CategorySelection
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
@@ -94,10 +96,10 @@ import com.example.model.PromotionTier
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
 import com.example.model.toSeoSlug
+import com.example.ui.components.CategoryFormSelector
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.SeoPreviewCard
-import com.example.ui.components.categoryIcon
 import com.example.ui.state.AiTaskState
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -171,6 +173,12 @@ fun PostListingScreen(
     var description by remember(editKey) { mutableStateOf(existingListing?.description ?: "") }
     var category by remember(editKey) {
         mutableStateOf(existingListing?.categoryEnum ?: ListingCategory.PRODUCTS)
+    }
+    var categorySelection by remember(editKey) {
+        mutableStateOf(
+            existingListing?.categorySelection?.takeUnless { it.isEmpty }
+                ?: CategorySelection.defaultFor(existingListing?.categoryEnum ?: ListingCategory.PRODUCTS)
+        )
     }
     var priceType by remember(editKey) {
         mutableStateOf(existingListing?.priceTypeEnum ?: PriceType.FIXED)
@@ -264,7 +272,7 @@ fun PostListingScreen(
 
     val attributesMap = remember(editKey) {
         mutableStateMapOf<String, String>().apply {
-            existingListing?.attributes?.let { putAll(it) }
+            existingListing?.displayAttributes?.let { putAll(it) }
         }
     }
 
@@ -437,6 +445,10 @@ fun PostListingScreen(
                             showValidationErrors = true
                             return@Button
                         }
+                        val combinedAttributes = MarketplaceCategories.applyToAttributes(
+                            attributes = attributesMap.toMap(),
+                            selection = categorySelection
+                        )
                         if (existingListing != null) {
                             onUpdateExisting(
                                 existingListing.id,
@@ -446,7 +458,7 @@ fun PostListingScreen(
                                 parsedPrice,
                                 priceType,
                                 locationName,
-                                attributesMap.toMap(),
+                                combinedAttributes,
                                 parsedTags,
                                 status,
                                 capturedLat,
@@ -466,7 +478,7 @@ fun PostListingScreen(
                                 parsedPrice,
                                 priceType,
                                 locationName,
-                                attributesMap.toMap(),
+                                combinedAttributes,
                                 parsedTags,
                                 selectedTier,
                                 false,
@@ -645,6 +657,7 @@ fun PostListingScreen(
                                                 if (result.suggestedDescription.isNotBlank()) description = result.suggestedDescription.take(1000)
                                                 if (category != result.suggestedCategory) {
                                                     category = result.suggestedCategory
+                                                    categorySelection = CategorySelection.defaultFor(result.suggestedCategory)
                                                     attributesMap.clear()
                                                 }
                                                 if (result.suggestedPrice > 0.0) {
@@ -866,34 +879,35 @@ fun PostListingScreen(
                 }
             }
 
-            // 2. Category Selector
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("2. Choose Category", style = MaterialTheme.typography.titleMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 2. Cascading 4-Level Category Selector
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    ListingCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = category == cat,
-                            onClick = {
-                                if (category != cat) {
-                                    category = cat
-                                    attributesMap.clear()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(16.dp))
-                            },
-                            label = { Text(cat.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("post_category_${cat.name.lowercase()}")
-                        )
-                    }
+                    Text("2. Choose Category", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Select main category, subcategory, and specific item type so buyers can filter accurately.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CategoryFormSelector(
+                        selection = categorySelection,
+                        onSelectionChange = { nextSelection ->
+                            categorySelection = nextSelection
+                            val nextLegacy = nextSelection.resolvedListingCategory
+                            if (category != nextLegacy) {
+                                category = nextLegacy
+                                attributesMap.clear()
+                            }
+                        }
+                    )
                 }
             }
 
@@ -1304,6 +1318,10 @@ fun PostListingScreen(
                 Button(
                     onClick = {
                         showOneTimeCheckoutDialog = false
+                        val combinedAttributes = MarketplaceCategories.applyToAttributes(
+                            attributes = attributesMap.toMap(),
+                            selection = categorySelection
+                        )
                         onPublishNew(
                             title,
                             description,
@@ -1311,7 +1329,7 @@ fun PostListingScreen(
                             parsedPrice,
                             priceType,
                             locationName,
-                            attributesMap.toMap(),
+                            combinedAttributes,
                             parsedTags,
                             selectedTier,
                             true,

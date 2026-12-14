@@ -85,7 +85,8 @@ fun categoryTint(category: ListingCategory): Color = when (category) {
 @Composable
 fun CategoryBadge(
     category: ListingCategory,
-    compact: Boolean = true
+    compact: Boolean = true,
+    labelOverride: String? = null
 ) {
     val catTint = categoryTint(category)
     Surface(
@@ -107,10 +108,13 @@ fun CategoryBadge(
                 modifier = Modifier.size(if (compact) 13.dp else 14.dp)
             )
             Text(
-                text = if (compact) category.shortLabel else category.label,
+                text = labelOverride?.takeIf { it.isNotBlank() }
+                    ?: if (compact) category.shortLabel else category.label,
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
                 color = catTint,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -477,7 +481,12 @@ fun ListingCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    CategoryBadge(category = listing.categoryEnum, compact = true)
+                    val primaryBadgeText = listing.categorySelection.level1.takeIf { it.isNotBlank() }
+                    CategoryBadge(
+                        category = listing.categoryEnum,
+                        compact = true,
+                        labelOverride = primaryBadgeText
+                    )
 
                     if (listing.promoted) {
                         PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
@@ -606,13 +615,25 @@ fun ListingCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (listing.attributes.isNotEmpty()) {
+            if (!listing.categorySelection.isEmpty) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = listing.categoryBreadcrumb,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = catTint,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (listing.displayAttributes.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listing.attributes.entries.take(3).forEach { (k, v) ->
+                    listing.displayAttributes.entries.take(3).forEach { (k, v) ->
                         val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,

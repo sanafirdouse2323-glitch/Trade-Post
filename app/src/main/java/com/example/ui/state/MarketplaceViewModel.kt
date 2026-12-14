@@ -18,6 +18,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
@@ -69,6 +70,10 @@ enum class SortOption(val label: String) {
 data class DiscoverFilterState(
     val query: String = "",
     val selectedCategory: ListingCategory? = null,
+    val selectedCategoryL1: String? = null,
+    val selectedCategoryL2: String? = null,
+    val selectedCategoryL3: String? = null,
+    val selectedCategoryL4: String? = null,
     val attributeFilters: Map<String, String> = emptyMap(),
     val maxPrice: Double? = null,
     val onlyBusinessSellers: Boolean = false,
@@ -88,6 +93,12 @@ data class DiscoverFilterState(
             !selectedState.isNullOrBlank() ||
             !selectedCity.isNullOrBlank() ||
             !selectedLocality.isNullOrBlank()
+
+    val hasCategoryHierarchyFilter: Boolean
+        get() = !selectedCategoryL1.isNullOrBlank() ||
+            !selectedCategoryL2.isNullOrBlank() ||
+            !selectedCategoryL3.isNullOrBlank() ||
+            !selectedCategoryL4.isNullOrBlank()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -347,10 +358,44 @@ class MarketplaceViewModel(
                     val selCity = filter.selectedCity?.trim()?.takeIf { it.isNotEmpty() }
                     val selLocality = filter.selectedLocality?.trim()?.takeIf { it.isNotEmpty() }
 
+                    val selCatL1 = filter.selectedCategoryL1?.trim()?.takeIf { it.isNotEmpty() }
+                    val selCatL2 = filter.selectedCategoryL2?.trim()?.takeIf { it.isNotEmpty() }
+                    val selCatL3 = filter.selectedCategoryL3?.trim()?.takeIf { it.isNotEmpty() }
+                    val selCatL4 = filter.selectedCategoryL4?.trim()?.takeIf { it.isNotEmpty() }
+
                     val filtered = listingsUi.data.filter { item ->
                         if (item.sellerId in blockedIds) return@filter false
-                        val matchesCategory = filter.selectedCategory == null ||
+                        val matchesLegacyCategory = filter.selectedCategory == null ||
                             item.categoryEnum == filter.selectedCategory
+                        val itemCatSelection = item.categorySelection
+                        val matchesCategoryHierarchy = if (selCatL1 == null) {
+                            true
+                        } else if (!itemCatSelection.isEmpty) {
+                            MarketplaceCategories.matchesHierarchy(
+                                selection = itemCatSelection,
+                                level1 = selCatL1,
+                                level2 = selCatL2,
+                                level3 = selCatL3,
+                                level4 = selCatL4
+                            )
+                        } else {
+                            // Graceful fallback for older listings saved without cat_l* attributes
+                            val targetLegacy = MarketplaceCategories.resolveListingCategory(selCatL1, selCatL2, selCatL3)
+                            val fallbackMatch = item.categoryEnum == targetLegacy
+                            if (!fallbackMatch) {
+                                false
+                            } else {
+                                val textBlob = "${item.title} ${item.description} ${item.tags.joinToString(" ")}".lowercase()
+                                val l2Ok = selCatL2 == null || selCatL2.lowercase().split(" ", "/").any {
+                                    it.length >= 4 && textBlob.contains(it)
+                                }
+                                val l3Ok = selCatL3 == null || selCatL3.lowercase().split(" ", "/").any {
+                                    it.length >= 4 && textBlob.contains(it)
+                                }
+                                l2Ok && l3Ok
+                            }
+                        }
+                        val matchesCategory = matchesLegacyCategory && matchesCategoryHierarchy
                         val matchesCountry = selCountry == null ||
                             item.countryCode.equals(selCountry, ignoreCase = true) ||
                             (selCountryObj != null && (
@@ -370,6 +415,7 @@ class MarketplaceViewModel(
                         val matchesQuery = q.isEmpty() ||
                             item.title.lowercase().contains(q) ||
                             item.description.lowercase().contains(q) ||
+                            item.categoryBreadcrumb.lowercase().contains(q) ||
                             item.locationName.lowercase().contains(q) ||
                             item.countryName.lowercase().contains(q) ||
                             item.countryCode.lowercase().contains(q) ||
@@ -501,9 +547,125 @@ class MarketplaceViewModel(
     }
 
     fun selectCategory(category: ListingCategory?) {
+        _filterState.update { state ->
+            val currentHierarchyLegacy = state.selectedCategoryL1?.let {
+                MarketplaceCategories.resolveListingCategory(
+                    it,
+                    state.selectedCategoryL2,
+                    state.selectedCategoryL3
+                )
+            }
+            val keepHierarchy = category != null && currentHierarchyLegacy == category
+            state.copy(
+                selectedCategory = category,
+                selectedCategoryL1 = if (keepHierarchy) state.selectedCategoryL1 else null,
+                selectedCategoryL2 = if (keepHierarchy) state.selectedCategoryL2 else null,
+                selectedCategoryL3 = if (keepHierarchy) state.selectedCategoryL3 else null,
+                selectedCategoryL4 = if (keepHierarchy) state.selectedCategoryL4 else null,
+                attributeFilters = emptyMap()
+            )
+        }
+    }
+
+    fun selectCategoryL1(level1Name: String?) {
+        val resolvedL1 = MarketplaceCategories.findLevel1(level1Name)
+        if (resolvedL1 == null) {
+            clearCategoryHierarchy()
+            return
+        }
+        _filterState.update { state ->
+            val changed = !state.selectedCategoryL1.equals(resolvedL1.name, ignoreCase = true)
+            state.copy(
+                selectedCategory = resolvedL1.legacyCategory,
+                selectedCategoryL1 = resolvedL1.name,
+                selectedCategoryL2 = if (changed) null else state.selectedCategoryL2,
+                selectedCategoryL3 = if (changed) null else state.selectedCategoryL3,
+                selectedCategoryL4 = if (changed) null else state.selectedCategoryL4,
+                attributeFilters = if (changed) emptyMap() else state.attributeFilters
+            )
+        }
+    }
+
+    fun selectCategoryL2(level2Name: String?) {
+        val clean2 = level2Name?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            val l1Name = state.selectedCategoryL1 ?: return@update state
+            val resolved2 = if (clean2 != null) MarketplaceCategories.findLevel2(l1Name, clean2)?.name else null
+            val changed = !state.selectedCategoryL2.equals(resolved2, ignoreCase = true)
+            val resolvedLegacy = MarketplaceCategories.resolveListingCategory(l1Name, resolved2, null)
+            state.copy(
+                selectedCategory = resolvedLegacy,
+                selectedCategoryL2 = resolved2,
+                selectedCategoryL3 = if (changed) null else state.selectedCategoryL3,
+                selectedCategoryL4 = if (changed) null else state.selectedCategoryL4,
+                attributeFilters = if (state.selectedCategory != resolvedLegacy) emptyMap() else state.attributeFilters
+            )
+        }
+    }
+
+    fun selectCategoryL3(level3Name: String?) {
+        val clean3 = level3Name?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            val l1Name = state.selectedCategoryL1 ?: return@update state
+            val l2Name = state.selectedCategoryL2 ?: return@update state
+            val resolved3 = if (clean3 != null) MarketplaceCategories.findLevel3(l1Name, l2Name, clean3)?.name else null
+            val changed = !state.selectedCategoryL3.equals(resolved3, ignoreCase = true)
+            val resolvedLegacy = MarketplaceCategories.resolveListingCategory(l1Name, l2Name, resolved3)
+            state.copy(
+                selectedCategory = resolvedLegacy,
+                selectedCategoryL3 = resolved3,
+                selectedCategoryL4 = if (changed) null else state.selectedCategoryL4,
+                attributeFilters = if (state.selectedCategory != resolvedLegacy) emptyMap() else state.attributeFilters
+            )
+        }
+    }
+
+    fun selectCategoryL4(level4Name: String?) {
+        val clean4 = level4Name?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            val l1Name = state.selectedCategoryL1 ?: return@update state
+            val l2Name = state.selectedCategoryL2 ?: return@update state
+            val l3Name = state.selectedCategoryL3 ?: return@update state
+            val resolved4 = if (clean4 != null) {
+                MarketplaceCategories.level4For(l1Name, l2Name, l3Name)
+                    .firstOrNull { it.equals(clean4, ignoreCase = true) }
+            } else null
+            state.copy(selectedCategoryL4 = resolved4)
+        }
+    }
+
+    fun selectCategoryPath(
+        level1: String?,
+        level2: String?,
+        level3: String?,
+        level4: String?
+    ) {
+        val normalized = MarketplaceCategories.normalizeSelection(level1, level2, level3, level4)
+        if (normalized.isEmpty) {
+            clearCategoryHierarchy()
+            return
+        }
+        _filterState.update { state ->
+            val resolvedLegacy = normalized.resolvedListingCategory
+            state.copy(
+                selectedCategory = resolvedLegacy,
+                selectedCategoryL1 = normalized.level1,
+                selectedCategoryL2 = normalized.level2.takeIf { it.isNotBlank() },
+                selectedCategoryL3 = normalized.level3.takeIf { it.isNotBlank() },
+                selectedCategoryL4 = normalized.level4.takeIf { it.isNotBlank() },
+                attributeFilters = if (state.selectedCategory != resolvedLegacy) emptyMap() else state.attributeFilters
+            )
+        }
+    }
+
+    fun clearCategoryHierarchy() {
         _filterState.update {
             it.copy(
-                selectedCategory = category,
+                selectedCategory = null,
+                selectedCategoryL1 = null,
+                selectedCategoryL2 = null,
+                selectedCategoryL3 = null,
+                selectedCategoryL4 = null,
                 attributeFilters = emptyMap()
             )
         }

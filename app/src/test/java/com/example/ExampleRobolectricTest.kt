@@ -18,11 +18,14 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.GuestToCloudMigrator
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
+import com.example.data.sanitizeListingInput
+import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
@@ -30,6 +33,7 @@ import com.example.model.PromotionTier
 import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatListingPrice
+import com.example.ui.components.CategoryFormSelector
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.screens.AiAssistantScreen
@@ -867,5 +871,226 @@ class ExampleRobolectricTest {
         assertEquals(1, db.dao().getSavedListingsOnce("cloud_google_uid_1").size)
 
         db.close()
+    }
+
+    @Test
+    fun `mudah category taxonomy has zero duplicates and satisfies firestore attribute limits`() {
+        val categories = MarketplaceCategories.categories
+        assertEquals(
+            listOf(
+                "Autos",
+                "Property",
+                "Electronics",
+                "Home & Personal Items",
+                "Leisure / Sports / Hobbies",
+                "Jobs & Services",
+                "Business to Business",
+                "Pets",
+                "Travel",
+                "Everything Else"
+            ),
+            categories.map { it.name }
+        )
+
+        val l1Names = categories.map { it.name.lowercase() }
+        assertEquals("Duplicate Level 1 names", l1Names.distinct().size, l1Names.size)
+        val l1Ids = categories.map { it.id.lowercase() }
+        assertEquals("Duplicate Level 1 ids", l1Ids.distinct().size, l1Ids.size)
+
+        categories.forEach { l1 ->
+            val l2Names = l1.level2.map { it.name.lowercase() }
+            assertEquals("Duplicate Level 2 under ${l1.name}", l2Names.distinct().size, l2Names.size)
+            l1.level2.forEach { l2 ->
+                val l3Names = l2.level3.map { it.name.lowercase() }
+                assertEquals("Duplicate Level 3 under ${l1.name} > ${l2.name}", l3Names.distinct().size, l3Names.size)
+                l2.level3.forEach { l3 ->
+                    val l4Names = l3.level4.map { it.lowercase() }
+                    assertEquals(
+                        "Duplicate Level 4 under ${l1.name} > ${l2.name} > ${l3.name}",
+                        l4Names.distinct().size,
+                        l4Names.size
+                    )
+                    // Verify every deepest node fits Firestore attribute rules
+                    val nodesToCheck = if (l3.level4.isNotEmpty()) l3.level4 else listOf("")
+                    nodesToCheck.forEach { l4 ->
+                        val sel = CategorySelection(l1.name, l2.name, l3.name, l4)
+                        val attrs = MarketplaceCategories.applyToAttributes(
+                            mapOf("condition" to "Like New", "brand" to "Sample", "delivery" to "Both"),
+                            sel
+                        )
+                        assertTrue("Attributes exceed Firestore limit of 10", attrs.size <= 10)
+                        attrs.forEach { (k, v) ->
+                            assertTrue("Key too long: $k", k.length <= 40)
+                            assertTrue("Value too long: $v", v.length <= 100)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify sanitizeListingInput preserves category keys first even when many custom attributes exist
+        val selection = CategorySelection("Property", "Properties for Sale", "Houses", "Terrace / Link House")
+        val oversized = MarketplaceCategories.applyToAttributes(emptyMap(), selection) + (1..10).associate {
+            "extra_$it" to "val_$it"
+        }
+        val sanitized = sanitizeListingInput(
+            title = "Corner Terrace House",
+            description = "Spacious renovated family home near park",
+            price = 550000.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "SS2, Petaling Jaya",
+            attributes = oversized,
+            tags = listOf("property", "house")
+        )
+        assertEquals(10, sanitized.attributes.size)
+        assertEquals("Property", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L1])
+        assertEquals("Terrace / Link House", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L4])
+
+        // Verify listing helper hides cat_l* from displayAttributes
+        val listing = Listing(
+            id = "prop_1",
+            title = "Corner Terrace House",
+            category = ListingCategory.HOUSING.name,
+            attributes = MarketplaceCategories.applyToAttributes(mapOf("bedrooms" to "3+ Bed"), selection)
+        )
+        assertEquals("Property › Properties for Sale › Houses › Terrace / Link House", listing.categoryBreadcrumb)
+        assertEquals(mapOf("bedrooms" to "3+ Bed"), listing.displayAttributes)
+    }
+
+    @Test
+    fun `category form selector cascades through all 4 levels and updates resolved category`() {
+        var selection by mutableStateOf(CategorySelection.defaultFor(ListingCategory.PRODUCTS))
+        composeRule.setContent {
+            TradePostTheme {
+                CategoryFormSelector(
+                    selection = selection,
+                    onSelectionChange = { selection = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_cat_l1_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_cat_l1_option_property").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Property", selection.level1)
+        assertEquals(ListingCategory.HOUSING, selection.resolvedListingCategory)
+
+        composeRule.onNodeWithTag("form_cat_l2_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_cat_l2_option_properties_for_sale").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Properties for Sale", selection.level2)
+
+        composeRule.onNodeWithTag("form_cat_l3_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_cat_l3_option_houses").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Houses", selection.level3)
+
+        composeRule.onNodeWithTag("form_cat_l4_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_cat_l4_option_terrace_link_house").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Terrace / Link House", selection.level4)
+    }
+
+    @Test
+    fun `discover category filter bar displays chips and cascades 4 levels`() {
+        var filterState by mutableStateOf(DiscoverFilterState())
+        val sampleHouse = Listing(
+            id = "house_1",
+            sellerId = "seller_my",
+            sellerName = "Amina Realty",
+            title = "Double Storey Terrace SS2",
+            description = "Freehold family terrace house",
+            category = ListingCategory.HOUSING.name,
+            price = 780000.0,
+            currencyCode = "MYR",
+            countryCode = "MY",
+            locationName = "SS2, Petaling Jaya",
+            attributes = MarketplaceCategories.applyToAttributes(
+                mapOf("bedrooms" to "3+ Bed"),
+                CategorySelection("Property", "Properties for Sale", "Houses", "Terrace / Link House")
+            )
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(listOf(sampleHouse)),
+                    filterState = filterState,
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    onSelectCategoryL1 = { l1 ->
+                        filterState = filterState.copy(
+                            selectedCategory = MarketplaceCategories.resolveListingCategory(l1),
+                            selectedCategoryL1 = l1,
+                            selectedCategoryL2 = null,
+                            selectedCategoryL3 = null,
+                            selectedCategoryL4 = null
+                        )
+                    },
+                    onSelectCategoryL2 = { l2 ->
+                        filterState = filterState.copy(
+                            selectedCategoryL2 = l2,
+                            selectedCategoryL3 = null,
+                            selectedCategoryL4 = null
+                        )
+                    },
+                    onSelectCategoryL3 = { l3 ->
+                        filterState = filterState.copy(
+                            selectedCategoryL3 = l3,
+                            selectedCategoryL4 = null
+                        )
+                    },
+                    onSelectCategoryL4 = { l4 ->
+                        filterState = filterState.copy(selectedCategoryL4 = l4)
+                    },
+                    onClearCategoryHierarchy = {
+                        filterState = filterState.copy(
+                            selectedCategory = null,
+                            selectedCategoryL1 = null,
+                            selectedCategoryL2 = null,
+                            selectedCategoryL3 = null,
+                            selectedCategoryL4 = null
+                        )
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("category_picker_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Property › Properties for Sale › Houses › Terrace / Link House").assertIsDisplayed()
+        composeRule.onNodeWithTag("category_l1_chip_property").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals("Property", filterState.selectedCategoryL1)
+
+        composeRule.onNodeWithTag("filter_cat_l2_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_cat_l2_option_properties_for_sale").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Properties for Sale", filterState.selectedCategoryL2)
+
+        composeRule.onNodeWithTag("filter_cat_l3_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_cat_l3_option_houses").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Houses", filterState.selectedCategoryL3)
+
+        composeRule.onNodeWithTag("filter_cat_l4_dropdown").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_cat_l4_option_terrace_link_house").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Terrace / Link House", filterState.selectedCategoryL4)
     }
 }

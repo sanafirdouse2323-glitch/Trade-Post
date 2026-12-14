@@ -14,7 +14,9 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.CategorySelection
 import com.example.model.LocationPrivacyHelper
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -547,6 +549,213 @@ class ExampleUnitTest {
         assertEquals("MYR", MarketplaceRegions.inferCurrencyCode(null, "RM 650", null))
         assertEquals("NOK", MarketplaceRegions.inferCurrencyCode(null, "950 kr", "NO"))
         assertEquals("MYR", MarketplaceRegions.inferCurrencyCode("myr", "$10", "US"))
+    }
+
+    @Test
+    fun marketplaceCategories_haveZeroDuplicates_andRespectFirestoreLimits() {
+        val topCategories = MarketplaceCategories.categories
+        assertEquals(10, topCategories.size)
+        assertEquals(
+            listOf(
+                "Autos",
+                "Property",
+                "Electronics",
+                "Home & Personal Items",
+                "Leisure / Sports / Hobbies",
+                "Jobs & Services",
+                "Business to Business",
+                "Pets",
+                "Travel",
+                "Everything Else"
+            ),
+            topCategories.map { it.name }
+        )
+
+        // Zero duplicate top-level IDs or names
+        assertEquals(topCategories.size, topCategories.map { it.id.lowercase() }.distinct().size)
+        assertEquals(topCategories.size, topCategories.map { it.name.lowercase() }.distinct().size)
+
+        topCategories.forEach { l1 ->
+            assertTrue("${l1.name} must have at least one Level 2 category", l1.level2.isNotEmpty())
+            val l2Names = l1.level2.map { it.name.lowercase() }
+            assertEquals("Duplicate L2 under ${l1.name}", l2Names.size, l2Names.distinct().size)
+
+            l1.level2.forEach { l2 ->
+                val l3Names = l2.level3.map { it.name.lowercase() }
+                assertEquals(
+                    "Duplicate L3 under ${l1.name} > ${l2.name}",
+                    l3Names.size,
+                    l3Names.distinct().size
+                )
+
+                l2.level3.forEach { l3 ->
+                    val l4Names = l3.level4.map { it.lowercase() }
+                    assertEquals(
+                        "Duplicate L4 under ${l1.name} > ${l2.name} > ${l3.name}",
+                        l4Names.size,
+                        l4Names.distinct().size
+                    )
+
+                    val deepestSelection = CategorySelection(
+                        level1 = l1.name,
+                        level2 = l2.name,
+                        level3 = l3.name,
+                        level4 = l3.level4.firstOrNull().orEmpty()
+                    )
+                    val mergedAttrs = MarketplaceCategories.applyToAttributes(
+                        attributes = mapOf("condition" to "Good", "brand" to "Original", "color" to "Black"),
+                        selection = deepestSelection
+                    )
+                    assertTrue(mergedAttrs.size <= 10)
+                    mergedAttrs.forEach { (k, v) ->
+                        assertTrue("Key too long: $k", k.length in 1..40)
+                        assertTrue("Value too long: $v", v.length in 1..100)
+                    }
+                }
+            }
+        }
+
+        // Verify sanitization preserves all 4 category keys even if caller passes 10 extra attributes
+        val crowdedAttributes = (1..10).associate { "extra_$it" to "val_$it" }
+        val propertySelection = CategorySelection(
+            level1 = "Property",
+            level2 = "Properties for Sale",
+            level3 = "Houses",
+            level4 = "Terrace / Link House"
+        )
+        val mergedWithCrowded = MarketplaceCategories.applyToAttributes(crowdedAttributes, propertySelection)
+        val sanitized = sanitizeListingInput(
+            title = "Double Storey Terrace House",
+            description = "Freehold corner unit near park and transit.",
+            price = 680000.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Subang Jaya",
+            attributes = mergedWithCrowded,
+            tags = listOf("house", "terrace")
+        )
+        assertEquals(10, sanitized.attributes.size)
+        assertEquals("Property", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L1])
+        assertEquals("Properties for Sale", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L2])
+        assertEquals("Houses", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L3])
+        assertEquals("Terrace / Link House", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L4])
+
+        val dummyListing = Listing(
+            id = "prop_1",
+            category = propertySelection.resolvedListingCategory.name,
+            attributes = sanitized.attributes
+        )
+        assertEquals(ListingCategory.HOUSING, propertySelection.resolvedListingCategory)
+        assertEquals(
+            "Property › Properties for Sale › Houses › Terrace / Link House",
+            dummyListing.categoryBreadcrumb
+        )
+        assertFalse(dummyListing.displayAttributes.keys.any { it in MarketplaceCategories.CATEGORY_ATTR_KEYS })
+
+        // Verify exact spelling check & unique search hits
+        val instrumentHits = MarketplaceCategories.searchPaths("Music Instruments")
+        assertTrue(instrumentHits.any { it.level1 == "Leisure / Sports / Hobbies" && it.level2 == "Music Instruments" })
+        val condoHits = MarketplaceCategories.searchPaths("Condominium")
+        assertEquals(2, condoHits.count { it.level4 == "Condominium" }) // Properties for Sale + Properties for Rent
+    }
+
+    @Test
+    fun viewModel_cascadingCategoryFiltering_filtersThroughAllFourLevels() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher)
+        val collector = backgroundScope.launch { vm.filteredListingsState.collect {} }
+
+        val terraceSel = CategorySelection(
+            level1 = "Property",
+            level2 = "Properties for Sale",
+            level3 = "Houses",
+            level4 = "Terrace / Link House"
+        )
+        val condoSel = CategorySelection(
+            level1 = "Property",
+            level2 = "Properties for Sale",
+            level3 = "Apartments",
+            level4 = "Condominium"
+        )
+        val sedanSel = CategorySelection(
+            level1 = "Autos",
+            level2 = "Cars",
+            level3 = "Sedan"
+        )
+
+        var terraceId = ""
+        vm.createListing(
+            title = "Corner Link Home",
+            description = "Bright 4-bedroom house with garden.",
+            category = terraceSel.resolvedListingCategory,
+            price = 520000.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Petaling Jaya",
+            attributes = MarketplaceCategories.applyToAttributes(mapOf("tenure" to "Freehold"), terraceSel),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE
+        ) { terraceId = it }
+
+        var condoId = ""
+        vm.createListing(
+            title = "Skyline Condo",
+            description = "High floor 2-bedroom unit near LRT.",
+            category = condoSel.resolvedListingCategory,
+            price = 410000.0,
+            priceType = PriceType.FIXED,
+            locationName = "Bangsar",
+            attributes = MarketplaceCategories.applyToAttributes(emptyMap(), condoSel),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE
+        ) { condoId = it }
+
+        var sedanId = ""
+        vm.createListing(
+            title = "City Hybrid Sedan",
+            description = "Single owner, full service record.",
+            category = sedanSel.resolvedListingCategory,
+            price = 58000.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Cheras",
+            attributes = MarketplaceCategories.applyToAttributes(emptyMap(), sedanSel),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE
+        ) { sedanId = it }
+
+        assertTrue(terraceId.isNotBlank() && condoId.isNotBlank() && sedanId.isNotBlank())
+
+        // Filter L1 -> Property
+        vm.selectCategoryL1("Property")
+        var filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(setOf(terraceId, condoId), filtered.map { it.id }.toSet())
+
+        // Filter L2 -> Properties for Sale
+        vm.selectCategoryL2("Properties for Sale")
+        filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(setOf(terraceId, condoId), filtered.map { it.id }.toSet())
+
+        // Filter L3 -> Houses
+        vm.selectCategoryL3("Houses")
+        filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(terraceId), filtered.map { it.id })
+
+        // Filter L4 -> Terrace / Link House
+        vm.selectCategoryL4("Terrace / Link House")
+        filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(terraceId), filtered.map { it.id })
+
+        // Jump via selectCategoryPath to Autos > Cars > Sedan
+        vm.selectCategoryPath("Autos", "Cars", "Sedan", null)
+        filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(sedanId), filtered.map { it.id })
+        assertEquals(ListingCategory.VEHICLES, vm.filterState.value.selectedCategory)
+
+        // Clear category hierarchy & search by Level 4 breadcrumb keyword ("Terrace")
+        vm.clearCategoryHierarchy()
+        vm.updateSearchQuery("Terrace")
+        filtered = (vm.filteredListingsState.value as UiState.Success).data
+        assertEquals(listOf(terraceId), filtered.map { it.id })
+
+        collector.cancel()
     }
 }
 

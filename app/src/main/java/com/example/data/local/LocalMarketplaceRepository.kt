@@ -5,6 +5,7 @@ import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutItemType
 import com.example.model.Conversation
@@ -15,6 +16,7 @@ import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.LocationPrivacyHelper
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
@@ -2203,6 +2205,7 @@ class LocalMarketplaceRepository(
             data class RegionalSeed(
                 val title: String,
                 val cat: ListingCategory,
+                val catSelection: CategorySelection,
                 val price: Double,
                 val priceType: PriceType,
                 val countryCode: String,
@@ -2214,17 +2217,47 @@ class LocalMarketplaceRepository(
             )
 
             val starterItems = listOf(
-                RegionalSeed("Artisan Espresso Machine · Brass", ListingCategory.PRODUCTS, 340.0, PriceType.NEGOTIABLE, "DE", "Berlin", "Berlin", "Prenzlauer Berg", 52.5388, 13.4244),
-                RegionalSeed("Local Garden Design & Seasonal Pruning", ListingCategory.SERVICES, 65.0, PriceType.HOURLY, "GB", "England", "London", "Camden", 51.5390, -0.1426),
-                RegionalSeed("2022 Folding City Commuter Bike", ListingCategory.VEHICLES, 1450.0, PriceType.FIXED, "MY", "Kuala Lumpur", "Kuala Lumpur", "Mont Kiara", 3.1698, 101.6512),
-                RegionalSeed("Bright Nordic Guest Studio · Södermalm", ListingCategory.HOUSING, 9800.0, PriceType.FIXED, "SE", "Stockholm County", "Stockholm", "Södermalm", 59.3171, 18.0686),
-                RegionalSeed("Weekend Tool Library & Sauna Meetup", ListingCategory.COMMUNITY, 0.0, PriceType.FREE, "FI", "Uusimaa", "Helsinki", "Punavuori", 60.1613, 24.9389),
-                RegionalSeed("Oslo Fjord Roof Box & Ski Rack", ListingCategory.PRODUCTS, 2400.0, PriceType.NEGOTIABLE, "NO", "Oslo", "Oslo", "Frogner", 59.9178, 10.7061)
+                RegionalSeed(
+                    "Artisan Espresso Machine · Brass",
+                    ListingCategory.PRODUCTS,
+                    CategorySelection("Home & Personal Items", "Home Appliances & Kitchen", "Kitchen Appliances & Cookware"),
+                    340.0, PriceType.NEGOTIABLE, "DE", "Berlin", "Berlin", "Prenzlauer Berg", 52.5388, 13.4244
+                ),
+                RegionalSeed(
+                    "Local Garden Design & Seasonal Pruning",
+                    ListingCategory.SERVICES,
+                    CategorySelection("Jobs & Services", "Services", "Renovation & Designs"),
+                    65.0, PriceType.HOURLY, "GB", "England", "London", "Camden", 51.5390, -0.1426
+                ),
+                RegionalSeed(
+                    "2022 Folding City Commuter Bike",
+                    ListingCategory.VEHICLES,
+                    CategorySelection("Leisure / Sports / Hobbies", "Sports & Outdoors", "Cycling"),
+                    1450.0, PriceType.FIXED, "MY", "Kuala Lumpur", "Kuala Lumpur", "Mont Kiara", 3.1698, 101.6512
+                ),
+                RegionalSeed(
+                    "Bright Nordic Guest Studio · Södermalm",
+                    ListingCategory.HOUSING,
+                    CategorySelection("Property", "Properties for Rent", "Apartments", "Studio"),
+                    9800.0, PriceType.FIXED, "SE", "Stockholm County", "Stockholm", "Södermalm", 59.3171, 18.0686
+                ),
+                RegionalSeed(
+                    "Weekend Tool Library & Sauna Meetup",
+                    ListingCategory.COMMUNITY,
+                    CategorySelection("Everything Else", "Items for Swap"),
+                    0.0, PriceType.FREE, "FI", "Uusimaa", "Helsinki", "Punavuori", 60.1613, 24.9389
+                ),
+                RegionalSeed(
+                    "Oslo Fjord Roof Box & Ski Rack",
+                    ListingCategory.PRODUCTS,
+                    CategorySelection("Autos", "Car Accessories & Parts", "Interior & Exterior"),
+                    2400.0, PriceType.NEGOTIABLE, "NO", "Oslo", "Oslo", "Frogner", 59.9178, 10.7061
+                )
             )
             val entities = starterItems.mapIndexed { idx, spec ->
                 val country = MarketplaceRegions.findCountry(spec.countryCode)
-                    val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(spec.lat, spec.lon)
-                    ListingEntity(
+                val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(spec.lat, spec.lon)
+                ListingEntity(
                     id = "local_seed_${now}_$idx",
                     sellerId = localUserId,
                     sellerName = sellerName,
@@ -2242,7 +2275,7 @@ class LocalMarketplaceRepository(
                     state = spec.state,
                     city = spec.city,
                     locality = spec.locality,
-                    attributes = emptyMap(),
+                    attributes = MarketplaceCategories.applyToAttributes(emptyMap(), spec.catSelection),
                     tags = listOf(spec.cat.shortLabel.lowercase(), spec.city.lowercase(), "local"),
                     seoSlug = toSeoSlug(spec.title),
                     promotionTier = PromotionTier.NONE.name,

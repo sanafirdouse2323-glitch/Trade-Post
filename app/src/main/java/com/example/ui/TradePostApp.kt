@@ -390,7 +390,13 @@ fun TradePostApp(
                             onSelectState = viewModel::selectState,
                             onSelectCity = viewModel::selectCity,
                             onSelectLocality = viewModel::selectLocality,
-                            onClearLocation = viewModel::clearLocationFilter
+                            onClearLocation = viewModel::clearLocationFilter,
+                            onSelectCategoryL1 = viewModel::selectCategoryL1,
+                            onSelectCategoryL2 = viewModel::selectCategoryL2,
+                            onSelectCategoryL3 = viewModel::selectCategoryL3,
+                            onSelectCategoryL4 = viewModel::selectCategoryL4,
+                            onSelectCategoryPath = viewModel::selectCategoryPath,
+                            onClearCategoryHierarchy = viewModel::clearCategoryHierarchy
                         )
                     }
 
