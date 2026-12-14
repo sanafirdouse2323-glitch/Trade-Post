@@ -1,6 +1,6 @@
 {
-  "name": "TradePost",
-  "description": "A local classifieds marketplace for products, services, community listings, business profiles, and instant buyer-seller messaging.",
+  "name": "LocalTrust",
+  "description": "LocalTrust — a safety-first, localized neighborhood classifieds marketplace with buyer-protected escrow, safe meetup zones, live voice translation, and AI valuation & branding tools.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

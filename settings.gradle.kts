@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "TradePost"
+rootProject.name = "LocalTrust"
 
 include(":app")

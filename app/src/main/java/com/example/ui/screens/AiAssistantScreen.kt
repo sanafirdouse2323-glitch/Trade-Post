@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -28,18 +30,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,21 +76,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
 import com.example.ai.GroundedAnswer
+import com.example.ai.LiveVoiceTranslator
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.Listing
 import com.example.ui.state.AiChatBubble
 import com.example.ui.state.AiTaskState
+import com.example.util.ParsedSvgDocument
+import com.example.util.SvgPreviewCanvas
+import com.example.util.SvgStudioUtils
 import kotlinx.coroutines.launch
 
 enum class AiStudioTab(val label: String) {
@@ -114,7 +130,17 @@ fun AiAssistantScreen(
     onAnalyzeDocOrPhoto: (prompt: String, bitmap: Bitmap?, doc: LoadedDocumentBytes?) -> Unit,
     onTranscribeOrTranslate: (text: String, audio: LoadedDocumentBytes?, targetLang: String) -> Unit,
     onGenerateImage: (prompt: String, refBitmap: Bitmap?) -> Unit,
-    onClearGeneratedImage: () -> Unit
+    onClearGeneratedImage: () -> Unit,
+    activeCountryName: String = "Germany",
+    activeCurrencyCode: String = "EUR",
+    activeCurrencySymbol: String = "€",
+    valuationState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
+    meetupAgentState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
+    svgFlyerState: AiTaskState<ParsedSvgDocument> = AiTaskState.Idle,
+    onRunDeepValuation: (itemQuery: String, countryName: String, currencyCode: String, currencySymbol: String) -> Unit = { _, _, _, _ -> },
+    onRunMeetupAgent: (locationLabel: String, categoryName: String) -> Unit = { _, _ -> },
+    onGenerateSvgFlyer: (headline: String, subtitle: String, priceLabel: String, locationLabel: String, themeStyle: String) -> Unit = { _, _, _, _, _ -> },
+    onUpdateSvgLayer: (layerId: String, newText: String?, newFillHex: String?) -> Unit = { _, _, _ -> }
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
 
@@ -123,7 +149,7 @@ fun AiAssistantScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("TradePost AI Studio", style = MaterialTheme.typography.titleMedium)
+                        Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "Powered by Firebase AI Logic & Gemini",
                             style = MaterialTheme.typography.labelSmall,
@@ -181,17 +207,29 @@ fun AiAssistantScreen(
                     userLongitude = userLongitude,
                     smartMatchState = smartMatchState,
                     groundedState = groundedState,
+                    valuationState = valuationState,
+                    meetupAgentState = meetupAgentState,
+                    activeCountryName = activeCountryName,
+                    activeCurrencyCode = activeCurrencyCode,
+                    activeCurrencySymbol = activeCurrencySymbol,
                     initialQuery = initialQuery,
                     onListingClick = onListingClick,
                     onRunSmartMatch = onRunSmartMatch,
-                    onRunGroundedQuery = onRunGroundedQuery
+                    onRunGroundedQuery = onRunGroundedQuery,
+                    onRunDeepValuation = onRunDeepValuation,
+                    onRunMeetupAgent = onRunMeetupAgent
                 )
                 AiStudioTab.DOCS_PHOTO -> AiDocsAndStudioTab(
                     docAnalysisState = docAnalysisState,
                     imageGenState = imageGenState,
+                    svgFlyerState = svgFlyerState,
+                    activeCountryName = activeCountryName,
+                    activeCurrencySymbol = activeCurrencySymbol,
                     onAnalyzeDocOrPhoto = onAnalyzeDocOrPhoto,
                     onGenerateImage = onGenerateImage,
-                    onClearGeneratedImage = onClearGeneratedImage
+                    onClearGeneratedImage = onClearGeneratedImage,
+                    onGenerateSvgFlyer = onGenerateSvgFlyer,
+                    onUpdateSvgLayer = onUpdateSvgLayer
                 )
                 AiStudioTab.AUDIO_TRANSLATE -> AiAudioTranslateTab(
                     translateState = translateState,
@@ -321,7 +359,7 @@ private fun AiChatTab(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text("Ask TradePost AI...") },
+                    placeholder = { Text("Ask LocalTrust AI...") },
                     maxLines = 3,
                     modifier = Modifier.weight(1f).testTag("ai_chat_input")
                 )
@@ -351,15 +389,25 @@ private fun AiMatchAndGroundTab(
     userLongitude: Double?,
     smartMatchState: AiTaskState<List<AiSearchMatch>>,
     groundedState: AiTaskState<GroundedAnswer>,
+    valuationState: AiTaskState<GroundedAnswer>,
+    meetupAgentState: AiTaskState<GroundedAnswer>,
+    activeCountryName: String,
+    activeCurrencyCode: String,
+    activeCurrencySymbol: String,
     initialQuery: String,
     onListingClick: (Listing) -> Unit,
     onRunSmartMatch: (String) -> Unit,
-    onRunGroundedQuery: (query: String, useMaps: Boolean) -> Unit
+    onRunGroundedQuery: (query: String, useMaps: Boolean) -> Unit,
+    onRunDeepValuation: (itemQuery: String, countryName: String, currencyCode: String, currencySymbol: String) -> Unit,
+    onRunMeetupAgent: (locationLabel: String, categoryName: String) -> Unit
 ) {
     val context = LocalContext.current
     var matchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
     var groundQuery by remember { mutableStateOf("") }
     var useMapsGrounding by remember { mutableStateOf(false) }
+    var valuationQuery by remember { mutableStateOf("") }
+    var meetupArea by remember(activeCountryName) { mutableStateOf(activeCountryName) }
+    var meetupCategory by remember { mutableStateOf("Electronics & Products") }
 
     Column(
         modifier = Modifier
@@ -517,6 +565,147 @@ private fun AiMatchAndGroundTab(
                 }
             }
         }
+
+        // 3. Deep Research Item Valuation (Cited web valuation in local currency)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                .testTag("ai_deep_valuation_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Deep Research Item Valuation", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    text = "Researches fair resale ranges, depreciation, and counterfeit checks in $activeCurrencyCode ($activeCurrencySymbol) for $activeCountryName.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = valuationQuery,
+                    onValueChange = { valuationQuery = it },
+                    label = { Text("Item, model, or brand") },
+                    placeholder = { Text("e.g. Sony A7 III body or Brompton folding bike") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { onRunDeepValuation(valuationQuery, activeCountryName, activeCurrencyCode, activeCurrencySymbol) },
+                    enabled = valuationState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (valuationState is AiTaskState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(if (valuationState is AiTaskState.Loading) "Researching market..." else "Run Deep Market Research ($activeCurrencyCode)")
+                }
+                when (valuationState) {
+                    is AiTaskState.Error -> Text(valuationState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        Text(valuationState.data.text, style = MaterialTheme.typography.bodyMedium)
+                        if (valuationState.data.sources.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                valuationState.data.sources.forEach { src ->
+                                    OutlinedButton(onClick = { MapsLauncher.openUrl(context, src.uri) }) {
+                                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(src.title, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        // 4. Google Maps Safe Meetup & Route Agent
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                .testTag("ai_meetup_agent_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                    Text("Google Maps Meetup & Route Agent", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    text = "Suggests real well-lit police precincts, transit concourses, and libraries near the seller.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = meetupArea,
+                    onValueChange = { meetupArea = it },
+                    label = { Text("Neighborhood or city") },
+                    placeholder = { Text("e.g. Mitte, Berlin or Shoreditch, London") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Electronics & Products", "Vehicles & Bikes", "Services", "Furniture").forEach { cat ->
+                        FilterChip(
+                            selected = meetupCategory == cat,
+                            onClick = { meetupCategory = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { onRunMeetupAgent(meetupArea, meetupCategory) },
+                        enabled = meetupAgentState !is AiTaskState.Loading,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (meetupAgentState is AiTaskState.Loading) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text("Find Safe Spots")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            MapsLauncher.openDirectionsInGoogleMaps(
+                                context = context,
+                                latitude = userLatitude,
+                                longitude = userLongitude,
+                                destinationLabel = "${meetupArea.ifBlank { activeCountryName }} safe meetup"
+                            )
+                        }
+                    ) {
+                        Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Route")
+                    }
+                }
+                when (meetupAgentState) {
+                    is AiTaskState.Error -> Text(meetupAgentState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        Text(meetupAgentState.data.text, style = MaterialTheme.typography.bodyMedium)
+                        if (meetupAgentState.data.sources.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                meetupAgentState.data.sources.forEach { src ->
+                                    OutlinedButton(onClick = { MapsLauncher.openUrl(context, src.uri) }) {
+                                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(src.title, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
     }
 }
 
@@ -525,9 +714,14 @@ private fun AiMatchAndGroundTab(
 private fun AiDocsAndStudioTab(
     docAnalysisState: AiTaskState<String>,
     imageGenState: AiTaskState<Bitmap>,
+    svgFlyerState: AiTaskState<ParsedSvgDocument>,
+    activeCountryName: String,
+    activeCurrencySymbol: String,
     onAnalyzeDocOrPhoto: (prompt: String, bitmap: Bitmap?, doc: LoadedDocumentBytes?) -> Unit,
     onGenerateImage: (prompt: String, refBitmap: Bitmap?) -> Unit,
-    onClearGeneratedImage: () -> Unit
+    onClearGeneratedImage: () -> Unit,
+    onGenerateSvgFlyer: (headline: String, subtitle: String, priceLabel: String, locationLabel: String, themeStyle: String) -> Unit,
+    onUpdateSvgLayer: (layerId: String, newText: String?, newFillHex: String?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -536,6 +730,11 @@ private fun AiDocsAndStudioTab(
     var pickerError by remember { mutableStateOf<String?>(null) }
     var docPrompt by remember { mutableStateOf("") }
     var imagePrompt by remember { mutableStateOf("") }
+    var flyerHeadline by remember { mutableStateOf("LocalTrust Featured Deal") }
+    var flyerSubtitle by remember { mutableStateOf("Safe Meetup Zone · Buyer Protection") }
+    var flyerPrice by remember(activeCurrencySymbol) { mutableStateOf("${activeCurrencySymbol}180") }
+    var flyerLocation by remember(activeCountryName) { mutableStateOf(activeCountryName) }
+    var flyerStyle by remember { mutableStateOf("Warm Bazaar") }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -698,6 +897,150 @@ private fun AiDocsAndStudioTab(
                 }
             }
         }
+
+        // Editable Layered SVG Flyer & Banner Creator
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                .testTag("ai_svg_studio_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Layers, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Editable SVG Flyer & Banner Studio", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    "Generate a clean vector banner with grouped editable text and color layers ready to share or import into Figma.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = flyerHeadline,
+                    onValueChange = { flyerHeadline = it },
+                    label = { Text("Headline") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = flyerSubtitle,
+                    onValueChange = { flyerSubtitle = it },
+                    label = { Text("Subtitle") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = flyerPrice,
+                        onValueChange = { flyerPrice = it },
+                        label = { Text("Price Tag") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = flyerLocation,
+                        onValueChange = { flyerLocation = it },
+                        label = { Text("Area") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Warm Bazaar", "Nordic Craft", "Tech Minimal").forEach { style ->
+                        FilterChip(
+                            selected = flyerStyle == style,
+                            onClick = { flyerStyle = style },
+                            label = { Text(style, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        onGenerateSvgFlyer(flyerHeadline, flyerSubtitle, flyerPrice, flyerLocation, flyerStyle)
+                    },
+                    enabled = svgFlyerState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (svgFlyerState is AiTaskState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(if (svgFlyerState is AiTaskState.Loading) "Composing SVG Layers..." else "Generate Editable SVG")
+                }
+
+                when (svgFlyerState) {
+                    is AiTaskState.Error -> Text(svgFlyerState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        val doc = svgFlyerState.data
+                        SvgPreviewCanvas(parsedSvg = doc)
+                        Text(
+                            text = "Editable Layers (${doc.layers.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        val palette = listOf("#1E293B", "#0F766E", "#B45309", "#F59E0B", "#FFFFFF", "#FDE68A")
+                        doc.layers.forEach { layer ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${layer.id} · ${layer.tag} (${layer.groupName})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (layer.tag == "text") {
+                                        OutlinedTextField(
+                                            value = layer.textContent,
+                                            onValueChange = { next -> onUpdateSvgLayer(layer.id, next, null) },
+                                            singleLine = true,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Fill:", style = MaterialTheme.typography.labelSmall)
+                                        palette.forEach { hex ->
+                                            val swatchColor = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.Gray)
+                                            Surface(
+                                                onClick = { onUpdateSvgLayer(layer.id, null, hex) },
+                                                color = swatchColor,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .border(
+                                                        width = if (layer.fillHex.equals(hex, ignoreCase = true)) 2.5.dp else 1.dp,
+                                                        color = if (layer.fillHex.equals(hex, ignoreCase = true)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                        shape = CircleShape
+                                                    )
+                                            ) {}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val exported = SvgStudioUtils.buildSvgFromLayers(doc)
+                                SvgStudioUtils.shareSvgSource(context, exported, flyerHeadline)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Export / Share Layered SVG")
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
     }
 }
 
@@ -713,7 +1056,33 @@ private fun AiAudioTranslateTab(
     var pickedAudio by remember { mutableStateOf<LoadedDocumentBytes?>(null) }
     var pickerError by remember { mutableStateOf<String?>(null) }
     var targetLang by remember { mutableStateOf("Spanish") }
-    val languages = listOf("Original", "English", "Spanish", "French", "Arabic", "Hindi", "German")
+    var isRecordingLive by remember { mutableStateOf(false) }
+    var micError by remember { mutableStateOf<String?>(null) }
+    val languages = listOf("Original", "English", "German", "Spanish", "French", "Swedish", "Malay", "Arabic", "Hindi")
+
+    val voiceTranslator = remember { LiveVoiceTranslator(context) }
+    DisposableEffect(Unit) {
+        onDispose { voiceTranslator.release() }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceTranslator.startRecording()
+                .onSuccess {
+                    isRecordingLive = true
+                    micError = null
+                }
+                .onFailure { err ->
+                    isRecordingLive = false
+                    micError = err.localizedMessage
+                }
+        } else {
+            isRecordingLive = false
+            micError = "Microphone permission denied. Enable it in settings or pick an audio file below."
+        }
+    }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -739,6 +1108,79 @@ private fun AiAudioTranslateTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Real-Time Spoken Mic Translator
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                .testTag("ai_live_voice_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Filled.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text("Live Spoken Conversation Translator", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(
+                    "Capture spoken buyer or seller speech across 70+ languages and play natural spoken captions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (isRecordingLive) {
+                                isRecordingLive = false
+                                scope.launch {
+                                    voiceTranslator.stopRecordingAsWav()
+                                        .onSuccess { wav ->
+                                            micError = null
+                                            onTranscribeOrTranslate(
+                                                "",
+                                                LoadedDocumentBytes(
+                                                    bytes = wav,
+                                                    mimeType = "audio/wav",
+                                                    displayName = "live_voice.wav"
+                                                ),
+                                                targetLang
+                                            )
+                                        }
+                                        .onFailure { err -> micError = err.localizedMessage }
+                                }
+                            } else {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    voiceTranslator.startRecording()
+                                        .onSuccess {
+                                            isRecordingLive = true
+                                            micError = null
+                                        }
+                                        .onFailure { err -> micError = err.localizedMessage }
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(if (isRecordingLive) Icons.Filled.Stop else Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isRecordingLive) "Stop & Translate" else "Record Live Speech")
+                    }
+                    if (translateState is AiTaskState.Success && translateState.data.isNotBlank()) {
+                        OutlinedButton(onClick = { voiceTranslator.speakTranslation(translateState.data, targetLang) }) {
+                            Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Speak")
+                        }
+                    }
+                }
+                micError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall) }
+            }
+        }
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),

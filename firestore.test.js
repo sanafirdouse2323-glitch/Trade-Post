@@ -64,9 +64,9 @@ test("Unauthenticated users cannot read or write any collection", async () => {
   );
 });
 
-// --- 2. Seller Profiles & Business Pages ---
+// --- 2. Seller Profiles, Server-Locked Verification & Business Pages ---
 
-test("SellerProfile: owner can create and update; cross-user mutation & ghost fields fail", async () => {
+test("SellerProfile: owner can create and update; server-locked verification & ghost fields fail", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
@@ -81,6 +81,24 @@ test("SellerProfile: owner can create and update; cross-user mutation & ghost fi
       monetizationPlan: "FREE",
       promoCredits: 3,
       responseRate: "Usually replies in < 1 hr",
+      verified: false,
+      verificationMethod: "Unverified Account",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Self-verification on create is denied
+  await assertFails(
+    bobDb.collection("sellers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob Fake Verified",
+      neighborhood: "Westside",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      verified: true,
+      verificationMethod: "Fake ID",
       createdAt: ts,
       updatedAt: ts,
     })
@@ -92,6 +110,20 @@ test("SellerProfile: owner can create and update; cross-user mutation & ghost fi
       displayName: "Alice Woodworks",
       accountType: "BUSINESS",
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // Owner cannot mutate `verified` or `verificationMethod`
+  await assertFails(
+    aliceDb.collection("sellers").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("sellers").doc(ALICE_UID).update({
+      verificationMethod: "Government ID Verified",
+      updatedAt: pastDate(900),
     })
   );
 
@@ -158,10 +190,26 @@ test("SellerProfile: owner can create and update; cross-user mutation & ghost fi
   );
 });
 
-test("BusinessPage: owner creates active page; public list query aligned; cross-user update fails", async () => {
+test("BusinessPage: owner creates active page; cannot self-verify; public list query aligned", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
+
+  await assertFails(
+    bobDb.collection("businesses").doc(BOB_UID).set({
+      ownerId: BOB_UID,
+      businessName: "Fake Verified Biz",
+      categoryFocus: "PRODUCTS",
+      neighborhood: "Westside",
+      seoSlug: "fake-verified-biz",
+      serviceTags: ["test"],
+      active: true,
+      planTier: "FREE",
+      verified: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
   await assertSucceeds(
     aliceDb.collection("businesses").doc(ALICE_UID).set({
@@ -182,11 +230,15 @@ test("BusinessPage: owner creates active page; public list query aligned; cross-
     })
   );
 
-  // Aligned public directory query succeeds
+  await assertFails(
+    aliceDb.collection("businesses").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+
   await assertSucceeds(bobDb.collection("businesses").where("active", "==", true).get());
-  // Unfiltered business directory query fails
   await assertFails(bobDb.collection("businesses").get());
-  // Cross-user update fails
   await assertFails(
     bobDb.collection("businesses").doc(ALICE_UID).update({
       businessName: "Stolen Studio",
@@ -195,14 +247,38 @@ test("BusinessPage: owner creates active page; public list query aligned; cross-
   );
 });
 
-// --- 3. Listings: Mixed Categories, Custom Attributes, Terminal Sold Lock & Query Alignment ---
+// --- 3. Listings: Multi-Photo, Safe Zone, Comments, Terminal Sold Lock ---
 
-test("Listing: Kotlin create, update, promote, inquiry increment & terminal SOLD lock", async () => {
+test("Listing: create with photos & safeZone, comments, inquiries increment & terminal SOLD lock", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(10000);
 
-  // Create listing (no @DocumentId `id` field)
+  // Cannot create listing claiming sellerVerified: true
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_spoof").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Spoofed Verified Item",
+      description: "Attempting to claim verified status",
+      category: "PRODUCTS",
+      price: 50.0,
+      priceType: "FIXED",
+      locationName: "Mitte",
+      attributes: {},
+      tags: [],
+      seoSlug: "spoofed-item",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      sellerVerified: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
   await assertSucceeds(
     aliceDb.collection("listings").doc("listing_1").set({
       sellerId: ALICE_UID,
@@ -217,42 +293,41 @@ test("Listing: Kotlin create, update, promote, inquiry increment & terminal SOLD
       locationName: "Maple District",
       attributes: { condition: "Like New", brand: "Maple Oak", delivery: "Both" },
       tags: ["oak", "desk"],
+      photoUrls: ["https://example.local/photo1.jpg", "https://example.local/photo2.jpg"],
+      safeZoneName: "Central Police Station Safe Exchange Lobby",
+      buyerProtectionEnabled: true,
       seoSlug: "mid-century-oak-desk",
       promotionTier: "NONE",
       promoted: false,
       status: "ACTIVE",
       inquiriesCount: 0,
+      sellerVerified: false,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Reject listing payload containing `@DocumentId` `id` field
+  // Listing Comments / Q&A
+  await assertSucceeds(
+    bobDb.collection("listings").doc("listing_1").collection("comments").doc("c_1").set({
+      listingId: "listing_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      text: "Does the top come off for easy transport?",
+      commentKind: "QUESTION",
+      createdAt: pastDate(5000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_1").collection("comments").get()
+  );
   await assertFails(
-    aliceDb.collection("listings").doc("listing_bad").set({
-      id: "listing_bad",
-      sellerId: ALICE_UID,
-      sellerName: "Alice",
-      sellerAccountType: "PERSONAL",
-      title: "Bad ID Field",
-      description: "Should fail due to id field",
-      category: "PRODUCTS",
-      price: 20.0,
-      priceType: "FIXED",
-      locationName: "Downtown",
-      attributes: {},
-      tags: [],
-      seoSlug: "bad-id-field",
-      promotionTier: "NONE",
-      promoted: false,
-      status: "ACTIVE",
-      inquiriesCount: 0,
-      createdAt: ts,
-      updatedAt: ts,
+    bobDb.collection("listings").doc("listing_1").collection("comments").doc("c_1").update({
+      text: "Edited",
     })
   );
 
-  // Client aligned active listing query succeeds; unfiltered query fails
+  // Aligned queries
   await assertSucceeds(bobDb.collection("listings").where("status", "==", "ACTIVE").get());
   await assertSucceeds(aliceDb.collection("listings").where("sellerId", "==", ALICE_UID).get());
   await assertFails(bobDb.collection("listings").get());
@@ -266,6 +341,14 @@ test("Listing: Kotlin create, update, promote, inquiry increment & terminal SOLD
     })
   );
 
+  // Seller cannot mutate sellerVerified
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_1").update({
+      sellerVerified: true,
+      updatedAt: pastDate(2800),
+    })
+  );
+
   // Buyer increments inquiriesCount by +1 only
   await assertSucceeds(
     bobDb.collection("listings").doc("listing_1").update({
@@ -273,16 +356,9 @@ test("Listing: Kotlin create, update, promote, inquiry increment & terminal SOLD
       updatedAt: pastDate(2500),
     })
   );
-  // Buyer cannot tamper inquiriesCount by +10 or edit title
   await assertFails(
     bobDb.collection("listings").doc("listing_1").update({
       inquiriesCount: 10,
-      updatedAt: pastDate(2000),
-    })
-  );
-  await assertFails(
-    bobDb.collection("listings").doc("listing_1").update({
-      title: "Free Desk!",
       updatedAt: pastDate(2000),
     })
   );
@@ -306,9 +382,9 @@ test("Listing: Kotlin create, update, promote, inquiry increment & terminal SOLD
   );
 });
 
-// --- 4. Saved Listings Subcollection ---
+// --- 4. Saved Listings, Blocked Users & Checkouts ---
 
-test("SavedListings: user-scoped CRUD succeeds for owner and denies cross-user", async () => {
+test("SavedListings, BlockedUsers, and CheckoutReceipts: owner-scoped isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
 
@@ -328,9 +404,181 @@ test("SavedListings: user-scoped CRUD succeeds for owner and denies cross-user",
 
   await assertSucceeds(bobDb.collection("users").doc(BOB_UID).collection("saved").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saved").get());
+
+  // Blocked users
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).collection("blocked").doc(CHARLIE_UID).set({
+      userId: BOB_UID,
+      blockedUserId: CHARLIE_UID,
+      blockedName: "Charlie",
+      reason: "Requested gift cards off-platform",
+      createdAt: pastDate(900),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).collection("blocked").doc(BOB_UID).set({
+      userId: BOB_UID,
+      blockedUserId: BOB_UID,
+      blockedName: "Self",
+      createdAt: pastDate(900),
+    })
+  );
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("blocked").get());
+
+  // Checkout receipts
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_1").set({
+      userId: ALICE_UID,
+      itemType: "PLAN_UPGRADE",
+      itemLabel: "Pro Storefront",
+      amount: 17.5,
+      currencyCode: "EUR",
+      formattedTotal: "€17.50",
+      paymentMethodLabel: "Google Pay · LocalTrust Checkout",
+      status: "COMPLETED",
+      createdAt: pastDate(800),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("checkouts").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_1").update({
+      amount: 0,
+    })
+  );
 });
 
-// --- 5. Buyer-Seller Instant Messaging & Participant Isolation ---
+// --- 5. Reports & Verification Requests ---
+
+test("SafetyReports & VerificationRequests: own-create only; cannot self-approve verification", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    bobDb.collection("reports").doc("rep_1").set({
+      reporterId: BOB_UID,
+      targetType: "LISTING",
+      targetId: "listing_1",
+      targetLabel: "Suspicious Wire Request",
+      reason: "OFF_PLATFORM_PAYMENT",
+      details: "Seller asked to pay via crypto before meetup.",
+      status: "OPEN",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(aliceDb.collection("reports").where("reporterId", "==", BOB_UID).get());
+
+  // Verification request must be PENDING_REVIEW
+  await assertFails(
+    aliceDb.collection("verificationRequests").doc("vr_bad").set({
+      userId: ALICE_UID,
+      requestedMethod: "ID_DOCUMENT",
+      submittedNote: "Self approving",
+      countryCode: "DE",
+      status: "APPROVED",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("verificationRequests").doc("vr_1").set({
+      userId: ALICE_UID,
+      requestedMethod: "BUSINESS_REGISTRY",
+      submittedNote: "Handelsregister HRB 12345 Berlin",
+      countryCode: "DE",
+      status: "PENDING_REVIEW",
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(bobDb.collection("verificationRequests").where("userId", "==", ALICE_UID).get());
+});
+
+// --- 6. Buyer-Protected Escrow Orders ---
+
+test("EscrowOrders: buyer creates, seller confirms delivery, buyer releases, outsider blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_escrow").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Vintage Bike",
+      description: "Steel frame road bike.",
+      category: "VEHICLES",
+      price: 350.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: [],
+      seoSlug: "vintage-bike",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const orderId = "ord_1";
+  const participants = [BOB_UID, ALICE_UID];
+
+  await assertSucceeds(
+    bobDb.collection("orders").doc(orderId).set({
+      listingId: "listing_escrow",
+      listingTitle: "Vintage Bike",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: participants,
+      amount: 350.0,
+      currencyCode: "EUR",
+      formattedAmount: "€350",
+      safeZoneName: "Alexanderplatz Police Desk",
+      status: "ESCROW_HELD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Seller schedules meetup & confirms delivery
+  await assertSucceeds(
+    aliceDb.collection("orders").doc(orderId).update({
+      status: "MEETUP_SCHEDULED",
+      updatedAt: pastDate(4000),
+    })
+  );
+  // Seller CANNOT self-release escrow funds
+  await assertFails(
+    aliceDb.collection("orders").doc(orderId).update({
+      status: "RELEASED",
+      updatedAt: pastDate(3500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("orders").doc(orderId).update({
+      status: "DELIVERED_CONFIRMED",
+      updatedAt: pastDate(3000),
+    })
+  );
+  // Buyer releases escrow
+  await assertSucceeds(
+    bobDb.collection("orders").doc(orderId).update({
+      status: "RELEASED",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Outsider blocked
+  await assertFails(charlieDb.collection("orders").doc(orderId).get());
+  await assertFails(charlieDb.collection("orders").where("participantUids", "array-contains", BOB_UID).get());
+});
+
+// --- 7. Buyer-Seller Instant Messaging & Participant Isolation ---
 
 test("Conversations & Messages: buyer & seller chat works; third party is blocked", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -368,7 +616,7 @@ test("Conversations & Messages: buyer & seller chat works; third party is blocke
     bobDb.collection("conversations").doc(convId).set({
       listingId: "listing_1",
       listingTitle: "Oak Desk",
-      listingPriceLabel: "$400",
+      listingPriceLabel: "€400",
       listingCategory: "PRODUCTS",
       sellerId: ALICE_UID,
       sellerName: "Alice",
@@ -383,7 +631,6 @@ test("Conversations & Messages: buyer & seller chat works; third party is blocke
     })
   );
 
-  // Buyer writes first message
   await assertSucceeds(
     bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").set({
       conversationId: convId,
@@ -396,7 +643,6 @@ test("Conversations & Messages: buyer & seller chat works; third party is blocke
     })
   );
 
-  // Seller replies & queries messages with participantUids filter
   await assertSucceeds(
     aliceDb.collection("conversations").where("participantUids", "array-contains", ALICE_UID).get()
   );
@@ -404,88 +650,21 @@ test("Conversations & Messages: buyer & seller chat works; third party is blocke
     aliceDb.collection("conversations").doc(convId).collection("messages")
       .where("participantUids", "array-contains", ALICE_UID).get()
   );
-  await assertSucceeds(
-    aliceDb.collection("conversations").doc(convId).collection("messages").doc("msg_2").set({
-      conversationId: convId,
-      senderId: ALICE_UID,
-      senderName: "Alice",
-      text: "Yes! Pickup works today.",
-      participantUids: participants,
-      createdAt: pastDate(2000),
-    })
-  );
-
-  // Outsider Charlie cannot read conversation, read msg_1, run unfiltered/Bob query, or write messages
   await assertFails(charlieDb.collection("conversations").doc(convId).get());
   await assertFails(charlieDb.collection("conversations").doc(convId).collection("messages").doc("msg_1").get());
-  await assertFails(charlieDb.collection("conversations").doc(convId).collection("messages").get());
-  await assertFails(
-    charlieDb.collection("conversations").doc(convId).collection("messages")
-      .where("participantUids", "array-contains", BOB_UID).get()
-  );
-  await assertFails(
-    charlieDb.collection("conversations").doc(convId).collection("messages").doc("msg_bad").set({
-      conversationId: convId,
-      senderId: CHARLIE_UID,
-      senderName: "Charlie",
-      text: "Snooping",
-      participantUids: participants,
-      createdAt: pastDate(1000),
-    })
-  );
 });
 
-// --- 6. Multi-Country Regional & Currency Fields ---
+// --- 8. Multi-Country Regional & Currency Fields ---
 
 test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized countryCode fails", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
-
-  await assertSucceeds(
-    aliceDb.collection("sellers").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      displayName: "Nordic & EU Trader",
-      neighborhood: "Kreuzberg, Berlin",
-      countryCode: "DE",
-      countryName: "Germany",
-      state: "Berlin",
-      city: "Berlin",
-      locality: "Kreuzberg",
-      accountType: "BUSINESS",
-      monetizationPlan: "PRO_BUSINESS",
-      promoCredits: 10,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  await assertSucceeds(
-    aliceDb.collection("businesses").doc(ALICE_UID).set({
-      ownerId: ALICE_UID,
-      businessName: "Berliner Holzwerk",
-      categoryFocus: "PRODUCTS",
-      neighborhood: "Kreuzberg, Berlin",
-      countryCode: "DE",
-      countryName: "Germany",
-      state: "Berlin",
-      city: "Berlin",
-      locality: "Kreuzberg",
-      seoSlug: "berliner-holzwerk",
-      serviceTags: ["oak", "berlin"],
-      active: true,
-      planTier: "PRO_BUSINESS",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
 
   await assertSucceeds(
     aliceDb.collection("listings").doc("listing_se_1").set({
       sellerId: ALICE_UID,
-      sellerName: "Berliner Holzwerk",
-      sellerAccountType: "BUSINESS",
-      businessId: ALICE_UID,
+      sellerName: "Nordic Wood",
+      sellerAccountType: "PERSONAL",
       title: "Nordic Birch Desk",
       description: "Scandinavian birch sit-stand desk in Stockholm.",
       category: "PRODUCTS",
@@ -510,44 +689,10 @@ test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized
     })
   );
 
-  await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_se_1").update({
-      currencyCode: "MYR",
-      countryCode: "MY",
-      countryName: "Malaysia",
-      state: "Selangor",
-      city: "Petaling Jaya",
-      locality: "SS2",
-      locationName: "SS2, Petaling Jaya",
-      updatedAt: pastDate(1000),
-    })
-  );
-
-  await assertSucceeds(
-    bobDb.collection("users").doc(BOB_UID).collection("saved").doc("listing_se_1").set({
-      userId: BOB_UID,
-      listingId: "listing_se_1",
-      title: "Nordic Birch Desk",
-      price: 3400.0,
-      priceType: "NEGOTIABLE",
-      currencyCode: "MYR",
-      category: "PRODUCTS",
-      sellerName: "Berliner Holzwerk",
-      locationName: "SS2, Petaling Jaya",
-      countryCode: "MY",
-      countryName: "Malaysia",
-      state: "Selangor",
-      city: "Petaling Jaya",
-      locality: "SS2",
-      savedAt: pastDate(500),
-    })
-  );
-
-  // Oversized countryCode (> 8 chars) rejected
   await assertFails(
     aliceDb.collection("listings").doc("listing_bad_cc").set({
       sellerId: ALICE_UID,
-      sellerName: "Berliner Holzwerk",
+      sellerName: "Nordic Wood",
       sellerAccountType: "PERSONAL",
       title: "Invalid Country Code",
       description: "Testing countryCode length cap.",

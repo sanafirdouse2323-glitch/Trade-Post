@@ -10,6 +10,8 @@ import com.example.ai.GroundedAnswer
 import com.example.ai.TradePostAiService
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.util.ParsedSvgDocument
+import com.example.util.SvgStudioUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,6 +52,12 @@ class AiViewModel : ViewModel() {
     private val _groundedState = MutableStateFlow<AiTaskState<GroundedAnswer>>(AiTaskState.Idle)
     val groundedState: StateFlow<AiTaskState<GroundedAnswer>> = _groundedState.asStateFlow()
 
+    private val _valuationState = MutableStateFlow<AiTaskState<GroundedAnswer>>(AiTaskState.Idle)
+    val valuationState: StateFlow<AiTaskState<GroundedAnswer>> = _valuationState.asStateFlow()
+
+    private val _meetupAgentState = MutableStateFlow<AiTaskState<GroundedAnswer>>(AiTaskState.Idle)
+    val meetupAgentState: StateFlow<AiTaskState<GroundedAnswer>> = _meetupAgentState.asStateFlow()
+
     private val _listingAnalysisState = MutableStateFlow<AiTaskState<AiListingAnalysis>>(AiTaskState.Idle)
     val listingAnalysisState: StateFlow<AiTaskState<AiListingAnalysis>> = _listingAnalysisState.asStateFlow()
 
@@ -61,6 +69,20 @@ class AiViewModel : ViewModel() {
 
     private val _imageGenState = MutableStateFlow<AiTaskState<Bitmap>>(AiTaskState.Idle)
     val imageGenState: StateFlow<AiTaskState<Bitmap>> = _imageGenState.asStateFlow()
+
+    private val _svgFlyerState = MutableStateFlow<AiTaskState<ParsedSvgDocument>>(
+        AiTaskState.Success(
+            SvgStudioUtils.parseSvg(
+                SvgStudioUtils.defaultTemplateSvg(
+                    title = "LocalTrust Featured Deal",
+                    subtitle = "Safe Meetup Zone · Buyer Protection",
+                    priceLabel = "€180",
+                    locationLabel = "Mitte, Berlin"
+                )
+            )
+        )
+    )
+    val svgFlyerState: StateFlow<AiTaskState<ParsedSvgDocument>> = _svgFlyerState.asStateFlow()
 
     private val _sellerTrustState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
     val sellerTrustState: StateFlow<AiTaskState<String>> = _sellerTrustState.asStateFlow()
@@ -74,7 +96,7 @@ class AiViewModel : ViewModel() {
             it + AiChatBubble(id = "u_${System.nanoTime()}", isUser = true, text = trimmed)
         }
         val snapshot = activeListings.take(15).joinToString("\n") { item ->
-            "${item.title} (${item.categoryEnum.shortLabel}, ${item.formattedPrice}, ${item.locationName})"
+            "${item.title} (${item.categoryEnum.shortLabel}, ${item.formattedPrice}, ${item.locationName}, safeZone=${item.safeZoneName.ifBlank { "Public meetup" }})"
         }
 
         viewModelScope.launch {
@@ -169,11 +191,75 @@ class AiViewModel : ViewModel() {
         }
     }
 
+    fun runDeepValuationResearch(
+        itemQuery: String,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String
+    ) {
+        val trimmed = itemQuery.trim()
+        if (trimmed.isEmpty()) {
+            _valuationState.value = AiTaskState.Error("Enter an item name or model to research.")
+            return
+        }
+        viewModelScope.launch {
+            _valuationState.value = AiTaskState.Loading
+            try {
+                val report = aiService.runDeepValuationResearch(
+                    itemQuery = trimmed,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol
+                )
+                _valuationState.value = AiTaskState.Success(report)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Valuation research timed out", e)
+                _valuationState.value = AiTaskState.Error("Market research timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Valuation research failed", e)
+                _valuationState.value = AiTaskState.Error(e.localizedMessage ?: "Valuation research failed.")
+            }
+        }
+    }
+
+    fun findSafeMeetupAndRoute(
+        locationLabel: String,
+        categoryName: String,
+        latitude: Double?,
+        longitude: Double?
+    ) {
+        val trimmed = locationLabel.trim()
+        if (trimmed.isEmpty()) {
+            _meetupAgentState.value = AiTaskState.Error("Enter a city or neighborhood first.")
+            return
+        }
+        viewModelScope.launch {
+            _meetupAgentState.value = AiTaskState.Loading
+            try {
+                val result = aiService.findSafeMeetupAndRoute(trimmed, categoryName, latitude, longitude)
+                _meetupAgentState.value = AiTaskState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Meetup agent timed out", e)
+                _meetupAgentState.value = AiTaskState.Error("Meetup route search timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Meetup agent failed", e)
+                _meetupAgentState.value = AiTaskState.Error(e.localizedMessage ?: "Could not find safe meetup spots.")
+            }
+        }
+    }
+
     fun analyzeForListingForm(
         title: String,
         description: String,
         category: ListingCategory,
         priceText: String,
+        currencyCode: String = "EUR",
+        currencySymbol: String = "€",
+        countryName: String = "Germany",
         photoBitmap: Bitmap? = null,
         docBytes: ByteArray? = null,
         docMimeType: String? = null
@@ -186,6 +272,9 @@ class AiViewModel : ViewModel() {
                     description = description,
                     category = category,
                     priceText = priceText,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    countryName = countryName,
                     photoBitmap = photoBitmap,
                     docBytes = docBytes,
                     docMimeType = docMimeType
@@ -249,7 +338,7 @@ class AiViewModel : ViewModel() {
         targetLanguage: String
     ) {
         if (audioBytes == null && inputText.isBlank()) {
-            _translateState.value = AiTaskState.Error("Enter text or select an audio file first.")
+            _translateState.value = AiTaskState.Error("Enter text or record/select audio first.")
             return
         }
         viewModelScope.launch {
@@ -306,6 +395,55 @@ class AiViewModel : ViewModel() {
 
     fun clearGeneratedImage() {
         _imageGenState.value = AiTaskState.Idle
+    }
+
+    fun generateEditableSvgFlyer(
+        headline: String,
+        subtitle: String,
+        priceLabel: String,
+        locationLabel: String,
+        themeStyle: String
+    ) {
+        viewModelScope.launch {
+            _svgFlyerState.value = AiTaskState.Loading
+            try {
+                val parsed = aiService.generateEditableSvgFlyer(
+                    headline = headline,
+                    subtitle = subtitle,
+                    priceLabel = priceLabel,
+                    locationLabel = locationLabel,
+                    themeStyle = themeStyle
+                )
+                _svgFlyerState.value = AiTaskState.Success(parsed)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "SVG flyer generation timed out", e)
+                _svgFlyerState.value = AiTaskState.Error("SVG flyer generation timed out.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "SVG flyer generation failed", e)
+                _svgFlyerState.value = AiTaskState.Error(e.localizedMessage ?: "SVG generation failed.")
+            }
+        }
+    }
+
+    fun updateSvgLayer(
+        layerId: String,
+        newText: String? = null,
+        newFillHex: String? = null
+    ) {
+        val current = (_svgFlyerState.value as? AiTaskState.Success)?.data ?: return
+        val updatedLayers = current.layers.map { layer ->
+            if (layer.id == layerId) {
+                layer.copy(
+                    textContent = newText ?: layer.textContent,
+                    fillHex = newFillHex ?: layer.fillHex
+                )
+            } else {
+                layer
+            }
+        }
+        _svgFlyerState.value = AiTaskState.Success(current.copy(layers = updatedLayers))
     }
 
     fun summarizeSellerTrust(

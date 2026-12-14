@@ -73,6 +73,7 @@ import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
+import com.example.model.ReportTargetType
 import com.example.model.formatDistance
 import com.example.model.haversineDistanceKm
 import com.example.ui.components.RegionSelection
@@ -175,16 +176,25 @@ fun TradePostApp(
     val viewedBusinessPage by viewModel.viewedBusinessPage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val blockedUsersState by viewModel.blockedUsersState.collectAsStateWithLifecycle()
+    val blockedIds by viewModel.blockedUserIds.collectAsStateWithLifecycle()
+    val verificationRequestsState by viewModel.verificationRequestsState.collectAsStateWithLifecycle()
+    val checkoutReceiptsState by viewModel.checkoutReceiptsState.collectAsStateWithLifecycle()
+    val escrowOrdersState by viewModel.escrowOrdersState.collectAsStateWithLifecycle()
+    val viewedListingCommentsState by viewModel.viewedListingCommentsState.collectAsStateWithLifecycle()
 
     val aiViewModel: AiViewModel = viewModel()
     val aiChatMessages by aiViewModel.chatMessages.collectAsStateWithLifecycle()
     val aiChatState by aiViewModel.chatState.collectAsStateWithLifecycle()
     val aiSmartMatchState by aiViewModel.smartMatchState.collectAsStateWithLifecycle()
     val aiGroundedState by aiViewModel.groundedState.collectAsStateWithLifecycle()
+    val aiValuationState by aiViewModel.valuationState.collectAsStateWithLifecycle()
+    val aiMeetupAgentState by aiViewModel.meetupAgentState.collectAsStateWithLifecycle()
     val aiListingAnalysisState by aiViewModel.listingAnalysisState.collectAsStateWithLifecycle()
     val aiDocAnalysisState by aiViewModel.docAnalysisState.collectAsStateWithLifecycle()
     val aiTranslateState by aiViewModel.translateState.collectAsStateWithLifecycle()
     val aiImageGenState by aiViewModel.imageGenState.collectAsStateWithLifecycle()
+    val aiSvgFlyerState by aiViewModel.svgFlyerState.collectAsStateWithLifecycle()
     val aiSellerTrustState by aiViewModel.sellerTrustState.collectAsStateWithLifecycle()
 
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
@@ -493,16 +503,49 @@ fun TradePostApp(
                                     locality = region.locality
                                 )
                             },
-                            onSelectPlan = viewModel::selectMonetizationPlan,
+                            onSelectPlan = { plan -> viewModel.selectMonetizationPlan(plan) },
                             onSeedStarterCatalog = viewModel::seedStarterCatalog,
                             onSignInWithGoogleClick = ::triggerGoogleSignIn,
                             onSignOutClick = {
                                 signOut(credentialManager, scope)
                             },
                             profileReviewsState = myProfileReviewsState,
-                            onSetVerification = { verified, method ->
-                                viewModel.setSellerVerification(verified, method)
-                            }
+                            verificationRequestsState = verificationRequestsState,
+                            checkoutReceiptsState = checkoutReceiptsState,
+                            escrowOrdersState = escrowOrdersState,
+                            blockedUsersState = blockedUsersState,
+                            onSubmitVerificationRequest = { method, note, countryCode ->
+                                viewModel.submitVerificationRequest(method, note, countryCode)
+                            },
+                            onCheckoutPlan = { plan, currencyCode, countryCode, paymentMethodLabel ->
+                                viewModel.selectMonetizationPlan(
+                                    plan = plan,
+                                    currencyCode = currencyCode,
+                                    countryCode = countryCode,
+                                    paymentMethodLabel = paymentMethodLabel
+                                )
+                            },
+                            onToggleListingStatus = viewModel::toggleListingStatus,
+                            onEditListing = { listing ->
+                                navigateSingleTop(Routes.postListing(listing.id))
+                            },
+                            onPromoteListing = { listing, tier, payOneTime, paymentLabel ->
+                                viewModel.promoteListing(
+                                    listingId = listing.id,
+                                    tier = tier,
+                                    payOneTime = payOneTime,
+                                    currencyCode = listing.effectiveCurrencyCode,
+                                    countryCode = listing.countryCode,
+                                    paymentMethodLabel = paymentLabel
+                                )
+                            },
+                            onDeleteListing = { listingId ->
+                                viewModel.deleteListing(listingId)
+                            },
+                            onAdvanceEscrow = { order, nextStatus ->
+                                viewModel.advanceEscrowOrder(order, nextStatus)
+                            },
+                            onUnblockUser = viewModel::unblockUser
                         )
                     }
 
@@ -511,6 +554,9 @@ fun TradePostApp(
                         arguments = listOf(navArgument("listingId") { type = NavType.StringType })
                     ) { entry ->
                         val listingId = entry.arguments?.getString("listingId").orEmpty()
+                        LaunchedEffect(listingId) {
+                            viewModel.loadListingComments(listingId)
+                        }
                         val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
                         val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                         val listing = activeList.firstOrNull { it.id == listingId }
@@ -529,6 +575,19 @@ fun TradePostApp(
                             val existingConvId = (conversationsState as? UiState.Success)?.data
                                 ?.firstOrNull { it.listingId == listing.id && it.buyerId == currentUserId }
                                 ?.id
+                            val otherSellerListings = remember(activeList, listing) {
+                                activeList.filter { it.sellerId == listing.sellerId && it.id != listing.id }
+                            }
+                            val relatedListings = remember(activeList, listing, blockedIds) {
+                                activeList.filter {
+                                    it.id != listing.id &&
+                                        it.sellerId !in blockedIds &&
+                                        (it.categoryEnum == listing.categoryEnum || it.countryCode == listing.countryCode)
+                                }.take(6)
+                            }
+                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data?.firstOrNull {
+                                it.listingId == listing.id && (it.buyerId == currentUserId || it.sellerId == currentUserId)
+                            }
                             ListingDetailScreen(
                                 listing = listing,
                                 isSaved = listing.id in savedIds,
@@ -549,7 +608,13 @@ fun TradePostApp(
                                     navigateSingleTop(Routes.postListing(listing.id))
                                 },
                                 onPromoteListing = { tier, payOneTime ->
-                                    viewModel.promoteListing(listing.id, tier, payOneTime)
+                                    viewModel.promoteListing(
+                                        listingId = listing.id,
+                                        tier = tier,
+                                        payOneTime = payOneTime,
+                                        currencyCode = listing.effectiveCurrencyCode,
+                                        countryCode = listing.countryCode
+                                    )
                                 },
                                 onMarkSold = {
                                     viewModel.markListingSold(listing.id)
@@ -572,7 +637,54 @@ fun TradePostApp(
                                 },
                                 isCloudSignedIn = isCloudSignedIn,
                                 isSigningInToCloud = isSigningInToCloud,
-                                onSignInWithGoogleClick = ::triggerGoogleSignIn
+                                onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                                currentUserId = currentUserId,
+                                otherSellerListings = otherSellerListings,
+                                relatedListings = relatedListings,
+                                commentsState = viewedListingCommentsState,
+                                escrowOrder = activeEscrow,
+                                onSelectCategoryJump = { category ->
+                                    viewModel.selectCategory(category)
+                                    navController.navigate(Routes.DISCOVER) {
+                                        popUpTo(Routes.DISCOVER) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                onSearchJump = { query ->
+                                    viewModel.updateSearchQuery(query)
+                                    navController.navigate(Routes.DISCOVER) {
+                                        popUpTo(Routes.DISCOVER) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                onListingClick = { target ->
+                                    navigateSingleTop(Routes.listingDetail(target.id))
+                                },
+                                onPostComment = { text, kind, rating ->
+                                    viewModel.postListingComment(listing.id, text, kind, rating)
+                                },
+                                onSubmitReport = { reason, details ->
+                                    viewModel.submitSafetyReport(
+                                        targetType = ReportTargetType.LISTING,
+                                        targetId = listing.id,
+                                        targetLabel = listing.title,
+                                        reason = reason,
+                                        details = details
+                                    )
+                                },
+                                onBlockSeller = { reason ->
+                                    viewModel.blockUser(listing.sellerId, listing.sellerName, reason) {
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onRequestEscrow = { safeZone ->
+                                    viewModel.createEscrowOrder(listing, safeZone)
+                                },
+                                onAdvanceEscrow = { order, nextStatus ->
+                                    viewModel.advanceEscrowOrder(order, nextStatus)
+                                }
                             )
                         }
                     }
@@ -634,7 +746,7 @@ fun TradePostApp(
                             availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
                             isBusy = isBusy,
                             onBack = { navController.popBackStack() },
-                            onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region ->
+                            onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region, photoUrls, safeZone, buyerProt ->
                                 viewModel.createListing(
                                     title = title,
                                     description = desc,
@@ -653,12 +765,15 @@ fun TradePostApp(
                                     state = region.state,
                                     city = region.city,
                                     locality = region.locality,
-                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode)
+                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                                    photoUrls = photoUrls,
+                                    safeZoneName = safeZone,
+                                    buyerProtectionEnabled = buyerProt
                                 ) {
                                     navController.popBackStack()
                                 }
                             },
-                            onUpdateExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region ->
+                            onUpdateExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region, photoUrls, safeZone, buyerProt ->
                                 viewModel.updateListing(
                                     listingId = id,
                                     title = title,
@@ -677,7 +792,10 @@ fun TradePostApp(
                                     state = region.state,
                                     city = region.city,
                                     locality = region.locality,
-                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode)
+                                    currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                                    photoUrls = photoUrls,
+                                    safeZoneName = safeZone,
+                                    buyerProtectionEnabled = buyerProt
                                 ) {
                                     navController.popBackStack()
                                 }
@@ -685,12 +803,15 @@ fun TradePostApp(
                             defaultRegion = defaultRegion,
                             activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
                             aiAnalysisState = aiListingAnalysisState,
-                            onAiAnalyzeListing = { t, d, c, p, bmp, doc ->
+                            onAiAnalyzeListing = { t, d, c, p, currCode, currSymbol, countryName, bmp, doc ->
                                 aiViewModel.analyzeForListingForm(
                                     title = t,
                                     description = d,
                                     category = c,
                                     priceText = p,
+                                    currencyCode = currCode,
+                                    currencySymbol = currSymbol,
+                                    countryName = countryName,
                                     photoBitmap = bmp,
                                     docBytes = doc?.bytes,
                                     docMimeType = doc?.mimeType
@@ -816,6 +937,15 @@ fun TradePostApp(
                             val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                             val matchedListing = activeList.firstOrNull { it.id == conversation.listingId }
                                 ?: myList.firstOrNull { it.id == conversation.listingId }
+                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data?.firstOrNull {
+                                it.listingId == conversation.listingId &&
+                                    (it.buyerId == currentUserId || it.sellerId == currentUserId)
+                            }
+                            val counterpartName = if (conversation.buyerId == currentUserId) {
+                                conversation.sellerName
+                            } else {
+                                conversation.buyerName
+                            }
                             ChatThreadScreen(
                                 conversation = conversation,
                                 messagesState = activeMessagesState,
@@ -851,7 +981,34 @@ fun TradePostApp(
                                     navigateSingleTop(Routes.storefront(sellerId, bizId))
                                 },
                                 isSigningInToCloud = isSigningInToCloud,
-                                onSignInWithGoogleClick = ::triggerGoogleSignIn
+                                onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                                activeEscrowOrder = activeEscrow,
+                                onTranslateAudio = { bytes, mime, lang ->
+                                    aiViewModel.transcribeOrTranslate(
+                                        inputText = "",
+                                        audioBytes = bytes,
+                                        audioMimeType = mime,
+                                        targetLanguage = lang
+                                    )
+                                },
+                                onAdvanceEscrow = { order, next ->
+                                    viewModel.advanceEscrowOrder(order, next)
+                                },
+                                onReportChat = { reason, details ->
+                                    viewModel.submitSafetyReport(
+                                        targetType = ReportTargetType.MESSAGE,
+                                        targetId = conversation.id,
+                                        targetLabel = conversation.listingTitle,
+                                        reason = reason,
+                                        details = details
+                                    )
+                                },
+                                onBlockUser = { reason ->
+                                    viewModel.blockUser(counterpartId, counterpartName, reason) {
+                                        viewModel.clearActiveConversation(conversationId)
+                                        navController.popBackStack()
+                                    }
+                                }
                             )
                         }
                     }
@@ -873,6 +1030,14 @@ fun TradePostApp(
                         val initialTab = AiStudioTab.entries.firstOrNull { it.name == tabArg } ?: AiStudioTab.CHAT
                         val initialQuery = entry.arguments?.getString("query").orEmpty()
                         val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+                        val activeCountryCode = filterState.selectedCountryCode
+                            ?: mySellerProfile?.countryCode?.ifBlank { null }
+                            ?: "DE"
+                        val activeCountry = MarketplaceRegions.findCountry(activeCountryCode)
+                        val activeCountryName = activeCountry?.name ?: "Germany"
+                        val activeCurrencyCode = activeCountry?.currencyCode
+                            ?: MarketplaceRegions.currencyCodeForCountry(activeCountryCode)
+                        val activeCurrencySymbol = MarketplaceRegions.currencySymbolFor(activeCurrencyCode, activeCountryCode)
 
                         AiAssistantScreen(
                             activeListings = allActive,
@@ -921,7 +1086,33 @@ fun TradePostApp(
                             onGenerateImage = { prompt, refBmp ->
                                 aiViewModel.generateOrEditImage(prompt, refBmp)
                             },
-                            onClearGeneratedImage = aiViewModel::clearGeneratedImage
+                            onClearGeneratedImage = aiViewModel::clearGeneratedImage,
+                            activeCountryName = activeCountryName,
+                            activeCurrencyCode = activeCurrencyCode,
+                            activeCurrencySymbol = activeCurrencySymbol,
+                            valuationState = aiValuationState,
+                            meetupAgentState = aiMeetupAgentState,
+                            svgFlyerState = aiSvgFlyerState,
+                            onRunDeepValuation = { itemQuery, countryName, currencyCode, currencySymbol ->
+                                aiViewModel.runDeepValuationResearch(
+                                    itemQuery = itemQuery,
+                                    countryName = countryName,
+                                    currencyCode = currencyCode,
+                                    currencySymbol = currencySymbol
+                                )
+                            },
+                            onRunMeetupAgent = { locationLabel, categoryName ->
+                                aiViewModel.findSafeMeetupAndRoute(
+                                    locationLabel = locationLabel,
+                                    categoryName = categoryName,
+                                    latitude = filterState.userLatitude,
+                                    longitude = filterState.userLongitude
+                                )
+                            },
+                            onGenerateSvgFlyer = aiViewModel::generateEditableSvgFlyer,
+                            onUpdateSvgLayer = { id, newText, newFill ->
+                                aiViewModel.updateSvgLayer(id, newText, newFill)
+                            }
                         )
                     }
                 }

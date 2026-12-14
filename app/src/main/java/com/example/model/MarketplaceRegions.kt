@@ -1034,4 +1034,95 @@ object MarketplaceRegions {
             .distinctBy { it.lowercase(Locale.US) }
         return if (parts.isNotEmpty()) parts.take(2).joinToString(", ") else fallback
     }
+
+    private fun usdExchangeRateFor(currencyCode: String): Double =
+        when (currencyCode.trim().uppercase(Locale.US)) {
+            "EUR" -> 0.92
+            "GBP" -> 0.79
+            "MYR" -> 4.45
+            "SEK" -> 10.50
+            "NOK" -> 10.80
+            "DKK" -> 6.85
+            "PLN" -> 3.95
+            else -> 1.0
+        }
+
+    fun convertFromUsd(usdAmount: Double, currencyCode: String?, countryCode: String? = null): Double {
+        if (usdAmount <= 0.0) return 0.0
+        val resolved = currencyCode?.takeIf { it.isNotBlank() }
+            ?: findCountry(countryCode)?.currencyCode
+            ?: "USD"
+        val raw = usdAmount * usdExchangeRateFor(resolved)
+        return when (resolved.uppercase(Locale.US)) {
+            "SEK", "NOK", "DKK", "PLN", "MYR" -> kotlin.math.round(raw)
+            else -> kotlin.math.round(raw * 100.0) / 100.0
+        }
+    }
+
+    fun formatConvertedUsdPrice(
+        usdAmount: Double,
+        currencyCode: String?,
+        countryCode: String? = null
+    ): String {
+        val resolved = currencyCode?.takeIf { it.isNotBlank() }
+            ?: findCountry(countryCode)?.currencyCode
+            ?: "USD"
+        val converted = convertFromUsd(usdAmount, resolved, countryCode)
+        return formatCurrencyAmount(converted, resolved, countryCode)
+    }
+
+    fun safeMeetupZonesFor(
+        countryCode: String?,
+        cityName: String?,
+        fallbackNeighborhood: String,
+        fallbackLat: Double?,
+        fallbackLon: Double?
+    ): List<SafeMeetupZone> {
+        val country = findCountry(countryCode)
+        val city = findCity(countryCode, null, cityName)
+            ?: country?.states?.firstOrNull()?.cities?.firstOrNull()
+        val baseLat = fallbackLat ?: city?.latitude ?: 52.5200
+        val baseLon = fallbackLon ?: city?.longitude ?: 13.4050
+        val areaLabel = city?.name?.ifBlank { null }
+            ?: fallbackNeighborhood.ifBlank { country?.name ?: "Local Square" }
+
+        return listOf(
+            SafeMeetupZone(
+                id = "safe_police_${areaLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}",
+                name = "$areaLabel Police Precinct Safe-Exchange Zone",
+                zoneType = "24/7 Monitored Station Lobby",
+                areaLabel = areaLabel,
+                safetyNote = "Public CCTV, staffed desk, well-lit entry for cash or escrow handoff.",
+                latitude = baseLat + 0.004,
+                longitude = baseLon + 0.003
+            ),
+            SafeMeetupZone(
+                id = "safe_civic_${areaLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}",
+                name = "$areaLabel Civic Plaza / Town Hall Entrance",
+                zoneType = "Busy Public Square",
+                areaLabel = areaLabel,
+                safetyNote = "High daytime foot traffic near transit and municipal offices.",
+                latitude = baseLat - 0.003,
+                longitude = baseLon + 0.004
+            ),
+            SafeMeetupZone(
+                id = "safe_station_${areaLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}",
+                name = "$areaLabel Central Station Concourse",
+                zoneType = "Transit Hub & Security Desk",
+                areaLabel = areaLabel,
+                safetyNote = "Easy rail/bus access with public seating and power outlets for device testing.",
+                latitude = baseLat + 0.002,
+                longitude = baseLon - 0.004
+            ),
+            SafeMeetupZone(
+                id = "safe_library_${areaLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}",
+                name = "$areaLabel Public Library Atrium",
+                zoneType = "Quiet Indoor Community Hub",
+                areaLabel = areaLabel,
+                safetyNote = "Indoor lobby ideal for inspecting electronics, books, and smaller items.",
+                latitude = baseLat - 0.004,
+                longitude = baseLon - 0.002
+            )
+        )
+    }
 }

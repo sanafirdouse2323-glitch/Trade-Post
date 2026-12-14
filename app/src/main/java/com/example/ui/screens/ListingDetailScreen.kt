@@ -25,16 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
@@ -42,6 +41,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,29 +62,38 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.location.MapsLauncher
 import com.example.model.AccountType
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
+import com.example.model.ReportReason
+import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatEditablePrice
+import com.example.model.formatMemberSince
 import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.BusinessBadge
+import com.example.ui.components.BuyerProtectionBadge
 import com.example.ui.components.CategoryBadge
 import com.example.ui.components.DistancePill
 import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.PromotionBadge
 import com.example.ui.components.RatingBadge
+import com.example.ui.components.SafeZonePill
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
+import com.example.ui.state.UiState
+import com.example.util.QrCodeImage
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -109,14 +118,29 @@ fun ListingDetailScreen(
     onOpenExistingChat: (String) -> Unit = {},
     isCloudSignedIn: Boolean = false,
     isSigningInToCloud: Boolean = false,
-    onSignInWithGoogleClick: () -> Unit = {}
+    onSignInWithGoogleClick: () -> Unit = {},
+    currentUserId: String = "",
+    otherSellerListings: List<Listing> = emptyList(),
+    relatedListings: List<Listing> = emptyList(),
+    commentsState: UiState<List<ListingComment>> = UiState.Success(emptyList()),
+    escrowOrder: EscrowOrder? = null,
+    onSelectCategoryJump: (ListingCategory?) -> Unit = {},
+    onSearchJump: (String) -> Unit = {},
+    onListingClick: (Listing) -> Unit = {},
+    onPostComment: (text: String, kind: String, rating: Int?) -> Unit = { _, _, _ -> },
+    onSubmitReport: (reason: ReportReason, details: String) -> Unit = { _, _ -> },
+    onBlockSeller: (reason: String) -> Unit = {},
+    onRequestEscrow: (safeZoneName: String) -> Unit = {},
+    onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit = { _, _ -> }
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
     var showPromoteDialog by remember { mutableStateOf(false) }
     var pendingOneTimeTier by remember { mutableStateOf<PromotionTier?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    val context = LocalContext.current
+    var showEnlargedQrDialog by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
+    var showBlockDialog by remember { mutableStateOf(false) }
 
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
@@ -124,6 +148,22 @@ fun ListingDetailScreen(
     val effectivePositive = sellerProfile?.positiveCount ?: 0
     val effectiveNegative = sellerProfile?.negativeCount ?: 0
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
+    val memberSinceLabel = formatMemberSince(sellerProfile?.createdAt ?: listing.createdAt)
+    val scamWarnings = remember(listing.title, listing.description) {
+        ScamSafetyDetector.detectWarnings("${listing.title}\n${listing.description}")
+    }
+    val recommendedSafeZones = remember(listing.countryCode, listing.city, listing.locationName, listing.latitude, listing.longitude) {
+        MarketplaceRegions.safeMeetupZonesFor(
+            countryCode = listing.countryCode,
+            cityName = listing.city,
+            fallbackNeighborhood = listing.locationName,
+            fallbackLat = listing.latitude,
+            fallbackLon = listing.longitude
+        )
+    }
+    val defaultSafeZone = listing.safeZoneName.ifBlank {
+        recommendedSafeZones.firstOrNull()?.name ?: listing.formattedLocation
+    }
 
     Scaffold(
         topBar = {
@@ -136,10 +176,13 @@ fun ListingDetailScreen(
                 },
                 actions = {
                     if (!isOwnListing) {
-                        IconButton(onClick = onToggleSave) {
+                        IconButton(
+                            onClick = onToggleSave,
+                            modifier = Modifier.testTag("detail_favourite_button")
+                        ) {
                             Icon(
-                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
+                                imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                contentDescription = if (isSaved) "Remove from favourites" else "Add to favourites",
                                 tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -257,7 +300,30 @@ fun ListingDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header Card
+            // 1. Search & Category Navigation
+            ListingSearchAndCategoryBar(
+                currentCategory = listing.categoryEnum,
+                onSearchJump = onSearchJump,
+                onSelectCategoryJump = onSelectCategoryJump
+            )
+
+            // 2. Product Photo Gallery with Previous/Next Navigation
+            ListingPhotoGalleryCard(
+                listing = listing,
+                onRequestPhotosInChat = {
+                    if (existingConversationId != null) {
+                        onOpenExistingChat(existingConversationId)
+                    } else if (!isOwnListing) {
+                        includeOfferInitially = false
+                        showInquiryDialog = true
+                    }
+                }
+            )
+
+            // Scam alert banner (if risky patterns in description)
+            ScamWarningBanner(warnings = scamWarnings)
+
+            // 3. Title, Localized Price, Favourite Button & Description
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(22.dp),
@@ -275,6 +341,12 @@ fun ListingDetailScreen(
                     ) {
                         CategoryBadge(category = listing.categoryEnum, compact = false)
                         PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
+                        if (listing.buyerProtectionEnabled) {
+                            BuyerProtectionBadge(compact = false)
+                        }
+                        if (listing.safeZoneName.isNotBlank()) {
+                            SafeZonePill(zoneName = listing.safeZoneName, compact = false)
+                        }
                         if (distanceLabel != null) {
                             DistancePill(distanceLabel = distanceLabel)
                         }
@@ -301,22 +373,40 @@ fun ListingDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = listing.formattedPrice,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Column {
                             Text(
-                                text = listing.formattedLocation,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = listing.formattedPrice,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                                Text(
+                                    text = listing.formattedLocation,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (!isOwnListing) {
+                            OutlinedButton(
+                                onClick = onToggleSave,
+                                modifier = Modifier.testTag("inline_favourite_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = null,
+                                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isSaved) "Saved" else "Favourite")
+                            }
                         }
                     }
 
@@ -325,22 +415,6 @@ fun ListingDetailScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-
-                    OutlinedButton(
-                        onClick = {
-                            MapsLauncher.openLocationInGoogleMaps(
-                                context = context,
-                                latitude = listing.latitude,
-                                longitude = listing.longitude,
-                                label = listing.formattedLocation
-                            )
-                        },
-                        modifier = Modifier.testTag("open_in_maps_button")
-                    ) {
-                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("View Area in Google Maps")
-                    }
                 }
             }
 
@@ -390,7 +464,7 @@ fun ListingDetailScreen(
                 }
             }
 
-            // Seller / Business Profile Card with Credibility, Ratings, & Last Seen
+            // 4. Seller Name, Profile, Registration Info & Honest Verification Notice
             Surface(
                 onClick = { onViewSeller(listing.sellerId, listing.businessId) },
                 color = MaterialTheme.colorScheme.surface,
@@ -438,6 +512,11 @@ fun ListingDetailScreen(
                                 text = listing.sellerName,
                                 style = MaterialTheme.typography.titleMedium
                             )
+                            Text(
+                                text = "$memberSinceLabel · ${sellerProfile?.responseRate ?: "Active member"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -457,6 +536,16 @@ fun ListingDetailScreen(
                         }
                     }
 
+                    Text(
+                        text = if (effectiveVerified) {
+                            "Verification: ${sellerProfile?.verificationMethod?.ifBlank { "Independent Trust Check" } ?: "Independent Trust Check"}"
+                        } else {
+                            "Verification: Not independently verified — meet at a public Safe Zone and inspect before paying"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (effectiveVerified) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -465,9 +554,9 @@ fun ListingDetailScreen(
                         LastSeenLabel(timestamp = effectiveLastSeen)
                         Text(
                             text = if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
-                                "Visit Business Page & Reviews ->"
+                                "Visit Business Page ->"
                             } else {
-                                "View Seller Profile & Reviews ->"
+                                "View Seller Profile ->"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
@@ -476,6 +565,68 @@ fun ListingDetailScreen(
                     }
                 }
             }
+
+            // 5. Buyer Protection & Escrow Status
+            EscrowProtectionCard(
+                listing = listing,
+                escrowOrder = escrowOrder,
+                currentUserId = currentUserId,
+                isOwnListing = isOwnListing,
+                defaultSafeZone = defaultSafeZone,
+                isBusy = isBusy,
+                onRequestEscrow = onRequestEscrow,
+                onAdvanceEscrow = onAdvanceEscrow
+            )
+
+            // 6. Seller Location, Safe-Exchange Zone & Google Maps Directions
+            ListingLocationAndSafeZoneCard(
+                listing = listing,
+                recommendedZones = recommendedSafeZones
+            )
+
+            // 7. Inline Quick Seller Contact Form
+            if (!isOwnListing) {
+                InlineSellerContactCard(
+                    listing = listing,
+                    isBusy = isBusy,
+                    onSendInquiry = onSendInquiry
+                )
+            }
+
+            // 8. Scannable Listing QR Code
+            ListingQrCodeCard(
+                listing = listing,
+                onEnlargeQr = { showEnlargedQrDialog = true }
+            )
+
+            // 9. Comments, Q&A & Product Reviews
+            ListingCommentsSection(
+                commentsState = commentsState,
+                isBusy = isBusy,
+                onPostComment = onPostComment
+            )
+
+            // 10. Other Listings from Same Seller
+            HorizontalListingsShowcaseRow(
+                title = "More from ${listing.sellerName}",
+                listings = otherSellerListings,
+                onListingClick = onListingClick
+            )
+
+            // 11. Related Listings
+            HorizontalListingsShowcaseRow(
+                title = "Related ${listing.categoryEnum.label}",
+                listings = relatedListings,
+                onListingClick = onListingClick
+            )
+
+            // 12. Safety Guidance, Report Listing & Block Seller
+            SafetyAndReportCard(
+                isOwnListing = isOwnListing,
+                sellerName = listing.sellerName,
+                onOpenReportDialog = { showReportDialog = true },
+                onOpenBlockDialog = { showBlockDialog = true }
+            )
 
             // SEO & Discoverability Card
             SeoPreviewCard(
@@ -494,6 +645,127 @@ fun ListingDetailScreen(
                 }
             }
         }
+    }
+
+    if (showEnlargedQrDialog) {
+        val qrUrl = "https://localtrust.app/l/${listing.seoSlug.ifBlank { listing.id }}"
+        AlertDialog(
+            onDismissRequest = { showEnlargedQrDialog = false },
+            title = { Text("Scan Listing QR Code") },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    QrCodeImage(
+                        content = qrUrl,
+                        modifier = Modifier
+                            .size(220.dp)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                    )
+                    Text(
+                        text = "${listing.title} · ${listing.formattedPrice}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = qrUrl,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEnlargedQrDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
+    if (showReportDialog) {
+        var selectedReason by remember { mutableStateOf(ReportReason.SCAM_PHISHING) }
+        var details by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showReportDialog = false },
+            title = { Text("Report Listing") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Help keep LocalTrust safe. Choose what seems suspicious about \"${listing.title}\":",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ReportReason.entries.forEach { reason ->
+                            FilterChip(
+                                selected = selectedReason == reason,
+                                onClick = { selectedReason = reason },
+                                label = { Text(reason.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = details,
+                        onValueChange = { if (it.length <= 350) details = it },
+                        label = { Text("Additional details (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReportDialog = false
+                        onSubmitReport(selectedReason, details)
+                    },
+                    modifier = Modifier.testTag("confirm_report_listing_button")
+                ) {
+                    Text("Submit Report")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBlockDialog) {
+        var blockReason by remember { mutableStateOf("Suspicious activity or unwanted contact") }
+        AlertDialog(
+            onDismissRequest = { showBlockDialog = false },
+            title = { Text("Block ${listing.sellerName}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Blocking hides all listings and business storefronts from ${listing.sellerName}. You can unblock later in Seller Studio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = blockReason,
+                        onValueChange = { if (it.length <= 180) blockReason = it },
+                        label = { Text("Reason (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBlockDialog = false
+                        onBlockSeller(blockReason)
+                    },
+                    modifier = Modifier.testTag("confirm_block_seller_button")
+                ) {
+                    Text("Block Seller")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (showInquiryDialog) {
@@ -681,6 +953,8 @@ fun ListingDetailScreen(
     }
 
     if (showPromoteDialog) {
+        val activeCurrency = listing.effectiveCurrencyCode
+        val activeCountry = listing.countryCode
         AlertDialog(
             onDismissRequest = { showPromoteDialog = false },
             title = { Text("Upgrade to Premium Listing") },
@@ -692,7 +966,7 @@ fun ListingDetailScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Boost using credits from your signed plan OR pay once per listing.",
+                        text = "Boost using plan credits OR pay once in $activeCurrency.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -703,6 +977,7 @@ fun ListingDetailScreen(
                             PromotionTier.SPOTLIGHT -> tier == PromotionTier.SPOTLIGHT
                             PromotionTier.NONE -> false
                         }
+                        val localPriceLabel = tier.localizedOneTimePriceLabel(activeCurrency, activeCountry)
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(14.dp),
@@ -741,7 +1016,7 @@ fun ListingDetailScreen(
                                     }
                                 }
                                 Text(
-                                    text = tier.summary,
+                                    text = tier.localizedSummary(activeCurrency, activeCountry),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -775,7 +1050,7 @@ fun ListingDetailScreen(
                                     ) {
                                         Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(15.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text(if (isCurrentOrHigher) "Active" else tier.oneTimePriceLabel)
+                                        Text(if (isCurrentOrHigher) "Active" else localPriceLabel)
                                     }
                                 }
                             }
@@ -791,13 +1066,17 @@ fun ListingDetailScreen(
     }
 
     pendingOneTimeTier?.let { oneTimeTier ->
+        val localFee = oneTimeTier.localizedOneTimePriceLabel(listing.effectiveCurrencyCode, listing.countryCode)
         AlertDialog(
             onDismissRequest = { pendingOneTimeTier = null },
-            title = { Text("Confirm One-Time Premium Boost") },
+            title = { Text("In-App Boost Checkout") },
             text = {
-                Text(
-                    "Apply ${oneTimeTier.label} to \"${listing.title}\" for a one-time fee of ${oneTimeTier.oneTimePriceLabel}?"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Item: \"${listing.title}\"", style = MaterialTheme.typography.titleSmall)
+                    Text("Tier: ${oneTimeTier.label}", style = MaterialTheme.typography.bodySmall)
+                    Text("Total due: $localFee (${listing.effectiveCurrencyCode})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text("Payment method: Google Pay · LocalTrust Instant Receipt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             },
             confirmButton = {
                 Button(
@@ -807,7 +1086,7 @@ fun ListingDetailScreen(
                     },
                     modifier = Modifier.testTag("confirm_one_time_boost_button")
                 ) {
-                    Text("Pay ${oneTimeTier.oneTimePriceLabel}")
+                    Text("Pay $localFee")
                 }
             },
             dismissButton = {

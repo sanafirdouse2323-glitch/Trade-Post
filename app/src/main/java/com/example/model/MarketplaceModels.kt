@@ -5,7 +5,6 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
-import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -92,11 +91,26 @@ enum class PromotionTier(
     val summary: String
 ) {
     NONE("Standard", "Standard", 0L, 0.0, "Appears chronologically in category search"),
-    SPOTLIGHT("Spotlight Premium", "Spotlight", 1L, 4.99, "Highlighted badge + higher search rank (1 plan credit or $4.99 once)"),
-    FEATURED_TOP("Featured Top Premium", "Featured", 2L, 9.99, "Pinned in Featured Carousel + top search rank (2 plan credits or $9.99 once)");
+    SPOTLIGHT("Spotlight Premium", "Spotlight", 1L, 4.99, "Highlighted badge + higher search rank"),
+    FEATURED_TOP("Featured Top Premium", "Featured", 2L, 9.99, "Pinned in Featured Carousel + top search rank");
 
     val oneTimePriceLabel: String
-        get() = if (oneTimePriceUsd <= 0.0) "Free" else "$${String.format(Locale.US, "%.2f", oneTimePriceUsd)} once"
+        get() = localizedOneTimePriceLabel("USD", "")
+
+    fun localizedOneTimeAmount(currencyCode: String?, countryCode: String? = null): Double =
+        MarketplaceRegions.convertFromUsd(oneTimePriceUsd, currencyCode, countryCode)
+
+    fun localizedOneTimePriceLabel(currencyCode: String?, countryCode: String? = null): String {
+        if (oneTimePriceUsd <= 0.0) return "Free"
+        return "${MarketplaceRegions.formatConvertedUsdPrice(oneTimePriceUsd, currencyCode, countryCode)} once"
+    }
+
+    fun localizedSummary(currencyCode: String?, countryCode: String? = null): String {
+        if (this == NONE) return summary
+        val priceText = localizedOneTimePriceLabel(currencyCode, countryCode)
+        val unit = if (creditCost == 1L) "credit" else "credits"
+        return "$summary ($creditCost plan $unit or $priceText)"
+    }
 }
 
 enum class PremiumPaymentMode(val label: String) {
@@ -112,18 +126,120 @@ enum class AccountType(val label: String) {
 
 enum class MonetizationPlan(
     val label: String,
-    val monthlyLabel: String,
+    val monthlyPriceUsd: Double,
     val bonusCredits: Long,
     val perks: String
 ) {
-    FREE("Neighborhood Free", "$0/mo", 0L, "Unlimited local classifieds + optional one-time Premium upgrades"),
-    PRO_BUSINESS("Pro Storefront", "$19/mo", 5L, "Business Page, SEO URL + 5 Premium Listing credits included"),
-    LOCAL_PARTNER("Local Partner", "$49/mo", 15L, "Featured Directory placement + 15 Premium Listing credits included")
+    FREE("Neighborhood Free", 0.0, 0L, "Unlimited local classifieds + optional one-time Premium upgrades"),
+    PRO_BUSINESS("Pro Storefront", 19.0, 5L, "Business Page, SEO URL + 5 Premium Listing credits included"),
+    LOCAL_PARTNER("Local Partner", 49.0, 15L, "Featured Directory placement + 15 Premium Listing credits included");
+
+    val monthlyLabel: String
+        get() = localizedMonthlyLabel("USD", "")
+
+    fun localizedMonthlyAmount(currencyCode: String?, countryCode: String? = null): Double =
+        MarketplaceRegions.convertFromUsd(monthlyPriceUsd, currencyCode, countryCode)
+
+    fun localizedMonthlyLabel(currencyCode: String?, countryCode: String? = null): String {
+        val formatted = if (monthlyPriceUsd <= 0.0) {
+            MarketplaceRegions.formatCurrencyAmount(0.0, currencyCode, countryCode)
+        } else {
+            MarketplaceRegions.formatConvertedUsdPrice(monthlyPriceUsd, currencyCode, countryCode)
+        }
+        return "$formatted/mo"
+    }
 }
 
 enum class ReviewSentiment(val label: String) {
     POSITIVE("Positive"),
     NEGATIVE("Negative")
+}
+
+enum class ReportTargetType(val label: String) {
+    LISTING("Listing"),
+    SELLER("Seller"),
+    MESSAGE("Message")
+}
+
+enum class ReportReason(val label: String) {
+    SCAM_PHISHING("Scam / Phishing Link"),
+    OFF_PLATFORM_PAYMENT("Off-Platform / Gift Card Request"),
+    COUNTERFEIT("Counterfeit or Misrepresented"),
+    PROHIBITED_ITEM("Prohibited or Unsafe Item"),
+    HARASSMENT("Harassment or Abusive Chat"),
+    MISLEADING("Misleading Price or Location")
+}
+
+enum class VerificationMethodOption(val label: String, val description: String) {
+    ID_DOCUMENT("Government ID Check", "Reviewed against regional ID criteria by trust reviewers."),
+    BUSINESS_REGISTRY("Business Registry Number", "Verify commercial registration (e.g. HRB, Companies House, SSM, Org.nr)."),
+    COMMUNITY_VOUCH("Local Partner Audit", "Manual storefront & neighborhood residency verification.")
+}
+
+enum class CheckoutItemType(val label: String) {
+    PLAN_UPGRADE("Subscription Tier"),
+    PROMO_BOOST("Listing Promotion")
+}
+
+enum class EscrowStatus(val label: String, val stepIndex: Int) {
+    ESCROW_HELD("Escrow Protected · Held", 0),
+    MEETUP_SCHEDULED("Safe Meetup Scheduled", 1),
+    DELIVERED_CONFIRMED("Handover Marked Complete", 2),
+    RELEASED("Buyer Confirmed · Released", 3),
+    DISPUTED("Dispute Under Review", 2),
+    CANCELLED("Cancelled & Refunded", 0)
+}
+
+data class SafeMeetupZone(
+    val id: String,
+    val name: String,
+    val zoneType: String,
+    val areaLabel: String,
+    val safetyNote: String,
+    val latitude: Double,
+    val longitude: Double
+)
+
+object ScamSafetyDetector {
+    private val highRiskPatterns = listOf(
+        "wire transfer" to "Asks for irreversible bank wire transfer",
+        "western union" to "Mentions Western Union money transfer",
+        "moneygram" to "Mentions MoneyGram transfer",
+        "gift card" to "Asks for payment via gift cards",
+        "itunes card" to "Asks for gift card codes",
+        "steam card" to "Asks for gift card codes",
+        "crypto" to "Requests cryptocurrency off-platform",
+        "bitcoin" to "Requests cryptocurrency off-platform",
+        "usdt" to "Requests cryptocurrency off-platform",
+        "whatsapp" to "Tries to move conversation off LocalTrust to WhatsApp",
+        "telegram" to "Tries to move conversation off LocalTrust to Telegram",
+        "verification code" to "Asks for a 2FA/OTP verification code",
+        "otp" to "Asks for a one-time passcode",
+        "pay a deposit first" to "Requests upfront deposit before inspection",
+        "advance fee" to "Requests advance fee",
+        "bit.ly/" to "Contains shortened external URL",
+        "tinyurl.com" to "Contains shortened external URL"
+    )
+
+    fun detectWarnings(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        val lower = text.lowercase(Locale.US)
+        val hits = mutableListOf<String>()
+        for ((pattern, warning) in highRiskPatterns) {
+            if (pattern in lower && warning !in hits) {
+                hits += warning
+            }
+        }
+        val urlMatches = Regex("""https?://[^\s]+""", RegexOption.IGNORE_CASE).findAll(text)
+        for (match in urlMatches) {
+            val url = match.value.lowercase(Locale.US)
+            if (!url.contains("localtrust.app") && !url.contains("maps.google.com") && !url.contains("google.com/maps")) {
+                val msg = "Contains external web link — never enter payment or login details off-app"
+                if (msg !in hits) hits += msg
+            }
+        }
+        return hits
+    }
 }
 
 inline fun <reified T : Enum<T>> safeEnum(raw: String?, default: T): T =
@@ -203,6 +319,14 @@ fun formatLastSeen(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMi
     }
 }
 
+fun formatMemberSince(timestamp: Timestamp?): String {
+    val millis = timestamp?.let { it.seconds * 1000L } ?: return "New member"
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = millis }
+    val month = cal.getDisplayName(java.util.Calendar.MONTH, java.util.Calendar.SHORT, Locale.US) ?: "Jan"
+    val year = cal.get(java.util.Calendar.YEAR)
+    return "Joined $month $year"
+}
+
 fun haversineDistanceKm(
     lat1: Double,
     lon1: Double,
@@ -272,6 +396,7 @@ data class SellerProfile(
     val accountTypeEnum: AccountType get() = safeEnum(accountType, AccountType.PERSONAL)
     val planEnum: MonetizationPlan get() = safeEnum(monetizationPlan, MonetizationPlan.FREE)
     val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+    val effectiveCurrencyCode: String get() = MarketplaceRegions.currencyCodeForCountry(countryCode.ifBlank { "DE" })
     val formattedLocation: String
         get() = MarketplaceRegions.formatLocationLine(
             countryCode = countryCode,
@@ -359,6 +484,9 @@ data class Listing(
     val locality: String = "",
     val attributes: Map<String, String> = emptyMap(),
     val tags: List<String> = emptyList(),
+    val photoUrls: List<String> = emptyList(),
+    val safeZoneName: String = "",
+    val buyerProtectionEnabled: Boolean = true,
     val seoSlug: String = "",
     val promotionTier: String = PromotionTier.NONE.name,
     val promoted: Boolean = false,
@@ -406,6 +534,19 @@ data class Listing(
             fallbackLocation = locationName
         )
 }
+
+@Keep
+@IgnoreExtraProperties
+data class ListingComment(
+    @DocumentId val id: String = "",
+    val listingId: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    val commentKind: String = "QUESTION",
+    val rating: Int? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -496,3 +637,78 @@ data class ChatMessage(
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class SafetyReport(
+    @DocumentId val id: String = "",
+    val reporterId: String = "",
+    val targetType: String = ReportTargetType.LISTING.name,
+    val targetId: String = "",
+    val targetLabel: String = "",
+    val reason: String = ReportReason.SCAM_PHISHING.name,
+    val details: String = "",
+    val status: String = "OPEN",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BlockedUser(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val blockedUserId: String = "",
+    val blockedName: String = "",
+    val reason: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class VerificationRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val requestedMethod: String = VerificationMethodOption.ID_DOCUMENT.name,
+    val submittedNote: String = "",
+    val countryCode: String = "",
+    val status: String = "PENDING_REVIEW",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CheckoutReceipt(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val itemType: String = CheckoutItemType.PLAN_UPGRADE.name,
+    val itemLabel: String = "",
+    val listingId: String? = null,
+    val amount: Double = 0.0,
+    val currencyCode: String = "EUR",
+    val formattedTotal: String = "",
+    val paymentMethodLabel: String = "",
+    val status: String = "COMPLETED",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class EscrowOrder(
+    @DocumentId val id: String = "",
+    val listingId: String = "",
+    val listingTitle: String = "",
+    val buyerId: String = "",
+    val buyerName: String = "",
+    val sellerId: String = "",
+    val sellerName: String = "",
+    val participantUids: List<String> = emptyList(),
+    val amount: Double = 0.0,
+    val currencyCode: String = "EUR",
+    val formattedAmount: String = "",
+    val safeZoneName: String = "",
+    val status: String = EscrowStatus.ESCROW_HELD.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val statusEnum: EscrowStatus get() = safeEnum(status, EscrowStatus.ESCROW_HELD)
+}

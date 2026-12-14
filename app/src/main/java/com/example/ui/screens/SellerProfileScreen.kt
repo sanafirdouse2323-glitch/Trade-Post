@@ -29,13 +29,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
@@ -74,17 +84,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.location.LocationHelper
+import com.example.location.MapsLauncher
 import com.example.model.AccountType
+import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CheckoutReceipt
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ProfileReview
+import com.example.model.PromotionTier
 import com.example.model.ReviewSentiment
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
+import com.example.model.VerificationMethodOption
+import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
 import com.example.ui.components.BusinessBadge
 import com.example.ui.components.LastSeenLabel
@@ -123,12 +141,27 @@ fun SellerStudioScreen(
     onSignOutClick: () -> Unit,
     modifier: Modifier = Modifier,
     profileReviewsState: UiState<List<ProfileReview>> = UiState.Success(emptyList()),
-    onSetVerification: (Boolean, String) -> Unit = { _, _ -> }
+    verificationRequestsState: UiState<List<VerificationRequest>> = UiState.Success(emptyList()),
+    checkoutReceiptsState: UiState<List<CheckoutReceipt>> = UiState.Success(emptyList()),
+    escrowOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
+    blockedUsersState: UiState<List<BlockedUser>> = UiState.Success(emptyList()),
+    onSubmitVerificationRequest: (VerificationMethodOption, String, String) -> Unit = { _, _, _ -> },
+    onCheckoutPlan: (MonetizationPlan, String, String, String) -> Unit = { plan, _, _, _ -> onSelectPlan(plan) },
+    onToggleListingStatus: (String, ListingStatus) -> Unit = { _, _ -> },
+    onEditListing: (Listing) -> Unit = {},
+    onPromoteListing: (Listing, PromotionTier, Boolean, String) -> Unit = { _, _, _, _ -> },
+    onDeleteListing: (String) -> Unit = {},
+    onAdvanceEscrow: (EscrowOrder, EscrowStatus) -> Unit = { _, _ -> },
+    onUnblockUser: (String) -> Unit = {}
 ) {
+    val studioContext = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBusinessEditorDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
+    var pendingPlanCheckout by remember { mutableStateOf<MonetizationPlan?>(null) }
+    var pendingBoostListing by remember { mutableStateOf<Listing?>(null) }
+    var pendingDeleteListing by remember { mutableStateOf<Listing?>(null) }
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
 
     LaunchedEffect(openBusinessEditorInitially) {
@@ -140,6 +173,8 @@ fun SellerStudioScreen(
     }
 
     val profile = sellerProfile ?: SellerProfile(userId = currentUserId, displayName = "Local Seller")
+    val activeCountry = profile.countryCode.ifBlank { "DE" }
+    val activeCurrency = profile.effectiveCurrencyCode
     val hasActiveBusiness = profile.accountTypeEnum == AccountType.BUSINESS && businessPage?.active == true
     val tabs = listOf("My Ads", "Saved", "Reviews", "Plans & Biz")
 
@@ -335,14 +370,109 @@ fun SellerStudioScreen(
                         }
                     } else {
                         items(myItems, key = { it.id }) { item ->
-                            ListingCard(
-                                listing = item,
-                                isSaved = false,
-                                isOwnListing = true,
-                                onClick = { onListingClick(item) },
-                                onToggleSave = {},
-                                sellerProfile = profile
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ListingCard(
+                                    listing = item,
+                                    isSaved = false,
+                                    isOwnListing = true,
+                                    onClick = { onListingClick(item) },
+                                    onToggleSave = {},
+                                    sellerProfile = profile
+                                )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Status: ${item.statusEnum.label} · ${item.inquiriesCount} inquiries",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = item.promotionTierEnum.badgeText,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (item.statusEnum != ListingStatus.SOLD) {
+                                                val nextStatus = if (item.statusEnum == ListingStatus.ACTIVE) {
+                                                    ListingStatus.PAUSED
+                                                } else {
+                                                    ListingStatus.ACTIVE
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onToggleListingStatus(item.id, nextStatus) },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (item.statusEnum == ListingStatus.ACTIVE) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(if (item.statusEnum == ListingStatus.ACTIVE) "Pause" else "Resume", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onEditListing(item) },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Edit", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            if (item.statusEnum != ListingStatus.SOLD) {
+                                                OutlinedButton(
+                                                    onClick = { pendingBoostListing = item },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Boost", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onToggleListingStatus(item.id, ListingStatus.SOLD) },
+                                                    enabled = !isBusy,
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text("Mark Sold", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { pendingDeleteListing = item },
+                                                enabled = !isBusy,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Delete", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -441,7 +571,7 @@ fun SellerStudioScreen(
                                             text = if (profile.verified) {
                                                 "Verified: ${profile.verificationMethod}"
                                             } else {
-                                                "Unverified profile — verify to boost buyer trust"
+                                                "Not independently verified — submit an official review request"
                                             },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -450,7 +580,7 @@ fun SellerStudioScreen(
                                     OutlinedButton(onClick = { showVerificationDialog = true }) {
                                         Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text(if (profile.verified) "Status" else "Verify")
+                                        Text(if (profile.verified) "Verified" else "Request Audit")
                                     }
                                 }
 
@@ -564,8 +694,10 @@ fun SellerStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Credibility & Verification Card
+                    // Server-Locked Independent Verification Card
                     item {
+                        val requests = (verificationRequestsState as? UiState.Success)?.data.orEmpty()
+                        val latestRequest = requests.firstOrNull()
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(20.dp),
@@ -587,26 +719,64 @@ fun SellerStudioScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                        Text("Profile Credibility", style = MaterialTheme.typography.titleMedium)
+                                        Text("Independent Verification", style = MaterialTheme.typography.titleMedium)
                                     }
                                     VerificationBadge(verified = profile.verified, compact = false)
                                 }
                                 Text(
                                     text = if (profile.verified) {
-                                        "Status: ${profile.verificationMethod}. Verified profiles receive a trust badge on all listings and storefronts."
+                                        "Independently approved (${profile.verificationMethod}). Verified status cannot be forged or toggled by sellers."
                                     } else {
-                                        "Status: Unverified Account. Verify your local contact or business license to display the Verified badge."
+                                        "Verification badges are server-locked and can only be granted after independent ID, Business Registry, or Local Partner audit."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                OutlinedButton(
-                                    onClick = { showVerificationDialog = true },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("manage_verification_button")
-                                ) {
-                                    Text(if (profile.verified) "Update Verification Status" else "Verify Profile Credibility")
+                                if (latestRequest != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "Latest Submission: ${latestRequest.status.replace('_', ' ')}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Method: ${latestRequest.requestedMethod} (${latestRequest.countryCode})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    OutlinedButton(
+                                        onClick = { showVerificationDialog = true },
+                                        enabled = !profile.verified,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("manage_verification_button")
+                                    ) {
+                                        Text(if (profile.verified) "Verified on File" else "Request Verification Audit")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            MapsLauncher.openLocationInGoogleMaps(
+                                                context = studioContext,
+                                                latitude = profile.latitude,
+                                                longitude = profile.longitude,
+                                                label = profile.formattedLocation
+                                            )
+                                        }
+                                    ) {
+                                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("My Map")
+                                    }
                                 }
                             }
                         }
@@ -663,8 +833,10 @@ fun SellerStudioScreen(
                         }
                     }
 
-                    // Monetization & Boost Plans
+                    // Localized Monetization Plans & In-App Checkout
                     item {
+                        val spotlightFee = PromotionTier.SPOTLIGHT.localizedOneTimePriceLabel(activeCurrency, activeCountry)
+                        val featuredFee = PromotionTier.FEATURED_TOP.localizedOneTimePriceLabel(activeCurrency, activeCountry)
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(20.dp),
@@ -686,7 +858,7 @@ fun SellerStudioScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(Icons.Filled.Bolt, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-                                        Text("Monetization & Premium Plans", style = MaterialTheme.typography.titleMedium)
+                                        Text("Plans & Localized Checkout ($activeCurrency)", style = MaterialTheme.typography.titleMedium)
                                     }
                                     Surface(
                                         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -707,7 +879,7 @@ fun SellerStudioScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "Active Plan: ${profile.planEnum.label} -> ${profile.promoCredits} Premium Boost Credits available. You can also pay once ($4.99 Spotlight / $9.99 Featured Top) on any individual ad.",
+                                        text = "Active Plan: ${profile.planEnum.label} · ${profile.promoCredits} Boost Credits. Pay-once boosts in $activeCurrency: $spotlightFee (Spotlight) / $featuredFee (Featured Top).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.padding(12.dp)
@@ -716,11 +888,20 @@ fun SellerStudioScreen(
 
                                 MonetizationPlan.entries.forEach { plan ->
                                     val isCurrent = profile.planEnum == plan
+                                    val localizedMonthly = plan.localizedMonthlyLabel(activeCurrency, activeCountry)
                                     Surface(
                                         color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                                         shape = RoundedCornerShape(14.dp),
-                                        onClick = { if (!isCurrent && !isBusy) onSelectPlan(plan) },
+                                        onClick = {
+                                            if (!isCurrent && !isBusy) {
+                                                if (plan.monthlyPriceUsd <= 0.0) {
+                                                    onCheckoutPlan(plan, activeCurrency, activeCountry, "Free Tier")
+                                                } else {
+                                                    pendingPlanCheckout = plan
+                                                }
+                                            }
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .border(
@@ -751,10 +932,159 @@ fun SellerStudioScreen(
                                                 )
                                             }
                                             Text(
-                                                text = plan.monthlyLabel,
+                                                text = localizedMonthly,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.primary
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Buyer Protection & Escrow Orders Tracker
+                    val escrowList = (escrowOrdersState as? UiState.Success)?.data.orEmpty()
+                    if (escrowList.isNotEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                        Text("Buyer Protection & Escrow (${escrowList.size})", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    escrowList.take(5).forEach { order ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                                    Text(order.listingTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                                    Text(order.formattedAmount, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                                }
+                                                Text(
+                                                    text = "${order.statusEnum.label} · Meetup: ${order.safeZoneName}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    if (order.safeZoneName.isNotBlank()) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                MapsLauncher.openDirectionsInGoogleMaps(
+                                                                    context = studioContext,
+                                                                    latitude = null,
+                                                                    longitude = null,
+                                                                    destinationLabel = order.safeZoneName
+                                                                )
+                                                            },
+                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                                        ) {
+                                                            Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("Directions", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                    if (order.statusEnum == EscrowStatus.ESCROW_HELD) {
+                                                        OutlinedButton(
+                                                            onClick = { onAdvanceEscrow(order, EscrowStatus.MEETUP_SCHEDULED) },
+                                                            enabled = !isBusy
+                                                        ) {
+                                                            Text("Schedule Meetup", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                    if (order.buyerId == currentUserId &&
+                                                        (order.statusEnum == EscrowStatus.MEETUP_SCHEDULED || order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED)
+                                                    ) {
+                                                        Button(
+                                                            onClick = { onAdvanceEscrow(order, EscrowStatus.RELEASED) },
+                                                            enabled = !isBusy
+                                                        ) {
+                                                            Text("Confirm & Release", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // In-App Checkout Receipts History
+                    val receipts = (checkoutReceiptsState as? UiState.Success)?.data.orEmpty()
+                    if (receipts.isNotEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        Text("In-App Checkout Receipts", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    receipts.take(5).forEach { r ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(r.itemLabel, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                                Text("${r.paymentMethodLabel} · ${r.status}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Text(r.formattedTotal, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Blocked Users Management
+                    val blockedList = (blockedUsersState as? UiState.Success)?.data.orEmpty()
+                    if (blockedList.isNotEmpty()) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(20.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                            ) {
+                                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Icon(Icons.Filled.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                        Text("Blocked Accounts (${blockedList.size})", style = MaterialTheme.typography.titleMedium)
+                                    }
+                                    blockedList.forEach { blocked ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(blocked.blockedName, style = MaterialTheme.typography.bodyMedium)
+                                                if (blocked.reason.isNotBlank()) {
+                                                    Text(blocked.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                            TextButton(onClick = { onUnblockUser(blocked.blockedUserId) }, enabled = !isBusy) {
+                                                Text("Unblock")
+                                            }
                                         }
                                     }
                                 }
@@ -840,75 +1170,186 @@ fun SellerStudioScreen(
     }
 
     if (showVerificationDialog) {
-        var desiredVerified by remember(showVerificationDialog) { mutableStateOf(profile.verified) }
-        var selectedMethod by remember(showVerificationDialog) {
-            mutableStateOf(
-                profile.verificationMethod.takeIf { it.isNotBlank() && it != "Unverified Account" }
-                    ?: "Phone & Local ID Checked"
-            )
-        }
-        val methods = listOf(
-            "Phone & Local ID Checked",
-            "Registered Local Business",
-            "Community Trusted Seller"
-        )
+        var selectedOption by remember(showVerificationDialog) { mutableStateOf(VerificationMethodOption.ID_DOCUMENT) }
+        var submissionNote by remember(showVerificationDialog) { mutableStateOf("") }
 
         AlertDialog(
             onDismissRequest = { showVerificationDialog = false },
-            title = { Text("Profile Credibility & Verification") },
+            title = { Text("Request Independent Verification") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "Self-verification is disabled to protect buyers. Submit a verification audit request; a badge is only granted after independent server-side review.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Verification Method", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Mark profile as Verified", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = desiredVerified,
-                            onCheckedChange = { desiredVerified = it },
-                            modifier = Modifier.testTag("toggle_verified_switch")
-                        )
-                    }
-                    if (desiredVerified) {
-                        Text("Verification Method", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            methods.forEach { method ->
-                                FilterChip(
-                                    selected = selectedMethod == method,
-                                    onClick = { selectedMethod = method },
-                                    label = { Text(method) }
-                                )
-                            }
+                        VerificationMethodOption.entries.forEach { method ->
+                            FilterChip(
+                                selected = selectedOption == method,
+                                onClick = { selectedOption = method },
+                                label = { Text(method.label, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
-                    } else {
-                        Text(
-                            text = "Your profile and ads will display an UNVERIFIED badge until verified.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
+                    Text(
+                        text = selectedOption.description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    OutlinedTextField(
+                        value = submissionNote,
+                        onValueChange = { if (it.length <= 240) submissionNote = it },
+                        label = { Text("Business Registry / Reference Note") },
+                        placeholder = { Text("e.g. HRB 123456 Berlin or storefront details") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         showVerificationDialog = false
-                        onSetVerification(
-                            desiredVerified,
-                            if (desiredVerified) selectedMethod else "Unverified Account"
-                        )
+                        onSubmitVerificationRequest(selectedOption, submissionNote, activeCountry)
                     },
-                    modifier = Modifier.testTag("save_verification_button")
+                    modifier = Modifier.testTag("submit_verification_request_button")
                 ) {
-                    Text("Save Status")
+                    Text("Submit for Review")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showVerificationDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingPlanCheckout?.let { plan ->
+        val paymentMethods = listOf("Google Pay", "Credit / Debit Card", "SEPA / Local Bank")
+        var selectedPaymentMethod by remember(plan) { mutableStateOf(paymentMethods.first()) }
+        val localFee = plan.localizedMonthlyLabel(activeCurrency, activeCountry)
+        AlertDialog(
+            onDismissRequest = { pendingPlanCheckout = null },
+            title = { Text("In-App Plan Checkout") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "${plan.label} · $localFee ($activeCurrency)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = plan.perks,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text("Payment Method", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        paymentMethods.forEach { method ->
+                            FilterChip(
+                                selected = selectedPaymentMethod == method,
+                                onClick = { selectedPaymentMethod = method },
+                                label = { Text(method, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPlanCheckout = null
+                        onCheckoutPlan(plan, activeCurrency, activeCountry, selectedPaymentMethod)
+                    },
+                    modifier = Modifier.testTag("confirm_plan_checkout_button")
+                ) {
+                    Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Pay $localFee")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPlanCheckout = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingBoostListing?.let { target ->
+        val itemCurrency = target.effectiveCurrencyCode
+        val itemCountry = target.countryCode.ifBlank { activeCountry }
+        AlertDialog(
+            onDismissRequest = { pendingBoostListing = null },
+            title = { Text("Boost \"${target.title}\"") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Available credits: ${profile.promoCredits} cr · Local currency: $itemCurrency",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(PromotionTier.SPOTLIGHT, PromotionTier.FEATURED_TOP).forEach { tier ->
+                        val hasCredits = profile.promoCredits >= tier.creditCost
+                        val fee = tier.localizedOneTimePriceLabel(itemCurrency, itemCountry)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(tier.label, style = MaterialTheme.typography.titleSmall)
+                                Text(tier.localizedSummary(itemCurrency, itemCountry), style = MaterialTheme.typography.bodySmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            pendingBoostListing = null
+                                            onPromoteListing(target, tier, false, "Plan Credits")
+                                        },
+                                        enabled = hasCredits,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Use ${tier.creditCost} cr")
+                                    }
+                                    Button(
+                                        onClick = {
+                                            pendingBoostListing = null
+                                            onPromoteListing(target, tier, true, "Google Pay · LocalTrust Checkout")
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(fee)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingBoostListing = null }) { Text("Close") }
+            }
+        )
+    }
+
+    pendingDeleteListing?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteListing = null },
+            title = { Text("Delete Listing?") },
+            text = { Text("Remove \"${target.title}\" permanently from LocalTrust?") },
+            confirmButton = {
+                Button(onClick = {
+                    pendingDeleteListing = null
+                    onDeleteListing(target.id)
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteListing = null }) { Text("Cancel") }
             }
         )
     }
@@ -1327,7 +1768,7 @@ fun SellerStudioScreen(
                     }
                     item {
                         Text(
-                            text = "SEO Link: tradepost.local/b/${toSeoSlug(bizName.ifBlank { "my-studio" })}",
+                            text = "SEO Link: https://localtrust.app/b/${toSeoSlug(bizName.ifBlank { "my-studio" })}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

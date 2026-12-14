@@ -6,10 +6,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,12 +23,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
@@ -33,7 +40,9 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,13 +55,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,11 +72,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.ai.AiListingAnalysis
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
@@ -108,7 +123,10 @@ fun PostListingScreen(
         payOneTime: Boolean,
         latitude: Double?,
         longitude: Double?,
-        region: RegionSelection
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
     ) -> Unit,
     onUpdateExisting: (
         listingId: String,
@@ -123,7 +141,10 @@ fun PostListingScreen(
         status: ListingStatus,
         latitude: Double?,
         longitude: Double?,
-        region: RegionSelection
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
     ) -> Unit,
     defaultRegion: RegionSelection = RegionSelection(),
     activePlan: MonetizationPlan = MonetizationPlan.FREE,
@@ -133,9 +154,12 @@ fun PostListingScreen(
         description: String,
         category: ListingCategory,
         priceText: String,
+        currencyCode: String,
+        currencySymbol: String,
+        countryName: String,
         bitmap: Bitmap?,
         doc: LoadedDocumentBytes?
-    ) -> Unit = { _, _, _, _, _, _ -> },
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onClearAiAnalysis: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -181,6 +205,52 @@ fun PostListingScreen(
     var capturedLon by remember(editKey) { mutableStateOf(existingListing?.longitude) }
     var gpsStatusMessage by remember { mutableStateOf<String?>(null) }
     var isLocatingGps by remember { mutableStateOf(false) }
+
+    val activeCurrencyCode = remember(regionSelection.countryCode, existingListing?.currencyCode) {
+        if (existingListing != null && existingListing.countryCode.equals(regionSelection.countryCode, ignoreCase = true)) {
+            existingListing.effectiveCurrencyCode
+        } else {
+            MarketplaceRegions.currencyCodeForCountry(regionSelection.countryCode)
+        }
+    }
+    val activeCurrencySymbol = remember(activeCurrencyCode, regionSelection.countryCode) {
+        MarketplaceRegions.currencySymbolFor(activeCurrencyCode, regionSelection.countryCode)
+    }
+    val activeCountryName = remember(regionSelection.countryCode, regionSelection.countryName) {
+        regionSelection.countryName.ifBlank {
+            MarketplaceRegions.findCountry(regionSelection.countryCode)?.name ?: "Germany"
+        }
+    }
+
+    val photoUrls = remember(editKey) {
+        mutableStateListOf<String>().apply {
+            existingListing?.photoUrls?.let { addAll(it) }
+        }
+    }
+    var isEncodingPhotos by remember { mutableStateOf(false) }
+    var photoPickerError by remember { mutableStateOf<String?>(null) }
+
+    val recommendedSafeZones = remember(
+        regionSelection.countryCode,
+        regionSelection.city,
+        locationName,
+        capturedLat,
+        capturedLon
+    ) {
+        MarketplaceRegions.safeMeetupZonesFor(
+            countryCode = regionSelection.countryCode,
+            cityName = regionSelection.city,
+            fallbackNeighborhood = locationName,
+            fallbackLat = capturedLat,
+            fallbackLon = capturedLon
+        )
+    }
+    var safeZoneName by remember(editKey) {
+        mutableStateOf(existingListing?.safeZoneName ?: "")
+    }
+    var buyerProtectionEnabled by remember(editKey) {
+        mutableStateOf(existingListing?.buyerProtectionEnabled ?: true)
+    }
 
     var tagsText by remember(editKey) {
         mutableStateOf(existingListing?.tags?.joinToString(", ") ?: "")
@@ -245,6 +315,32 @@ fun PostListingScreen(
         }
     }
 
+    val multiPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(5)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                isEncodingPhotos = true
+                photoPickerError = null
+                try {
+                    for (uri in uris) {
+                        if (photoUrls.size >= 5) break
+                        MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri)
+                            .onSuccess { encoded ->
+                                if (encoded !in photoUrls) {
+                                    photoUrls.add(encoded)
+                                }
+                            }.onFailure { err ->
+                                photoPickerError = err.localizedMessage ?: "Could not process photo."
+                            }
+                    }
+                } finally {
+                    isEncodingPhotos = false
+                }
+            }
+        }
+    }
+
     var aiPickerError by remember { mutableStateOf<String?>(null) }
     val aiPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -254,7 +350,17 @@ fun PostListingScreen(
                 MediaPickerUtils.loadScaledBitmap(context, uri)
                     .onSuccess { bmp ->
                         aiPickerError = null
-                        onAiAnalyzeListing(title, description, category, priceText, bmp, null)
+                        onAiAnalyzeListing(
+                            title,
+                            description,
+                            category,
+                            priceText,
+                            activeCurrencyCode,
+                            activeCurrencySymbol,
+                            activeCountryName,
+                            bmp,
+                            null
+                        )
                     }.onFailure { err ->
                         aiPickerError = err.localizedMessage
                     }
@@ -269,7 +375,17 @@ fun PostListingScreen(
                 MediaPickerUtils.loadInlineBytes(context, uri, "application/pdf")
                     .onSuccess { doc ->
                         aiPickerError = null
-                        onAiAnalyzeListing(title, description, category, priceText, null, doc)
+                        onAiAnalyzeListing(
+                            title,
+                            description,
+                            category,
+                            priceText,
+                            activeCurrencyCode,
+                            activeCurrencySymbol,
+                            activeCountryName,
+                            null,
+                            doc
+                        )
                     }.onFailure { err ->
                         aiPickerError = err.localizedMessage
                     }
@@ -335,7 +451,10 @@ fun PostListingScreen(
                                 status,
                                 capturedLat,
                                 capturedLon,
-                                regionSelection
+                                regionSelection,
+                                photoUrls.toList(),
+                                safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() },
+                                buyerProtectionEnabled
                             )
                         } else if (effectivePayOneTime) {
                             showOneTimeCheckoutDialog = true
@@ -353,7 +472,10 @@ fun PostListingScreen(
                                 false,
                                 capturedLat,
                                 capturedLon,
-                                regionSelection
+                                regionSelection,
+                                photoUrls.toList(),
+                                safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() },
+                                buyerProtectionEnabled
                             )
                         }
                     },
@@ -366,12 +488,13 @@ fun PostListingScreen(
                         .height(52.dp)
                         .testTag("publish_listing_button")
                 ) {
+                    val localizedOneTime = selectedTier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)
                     Text(
                         text = when {
                             isBusy -> "Saving..."
                             isEditing -> "Save Changes"
                             selectedTier != PromotionTier.NONE && effectivePayOneTime ->
-                                "Publish & Pay ${selectedTier.oneTimePriceLabel}"
+                                "Publish & Pay $localizedOneTime"
                             selectedTier != PromotionTier.NONE ->
                                 "Publish & Boost (${selectedTier.creditCost} plan cr)"
                             else -> "Publish Listing"
@@ -423,13 +546,23 @@ fun PostListingScreen(
                         OutlinedButton(
                             onClick = {
                                 aiPickerError = null
-                                onAiAnalyzeListing(title, description, category, priceText, null, null)
+                                onAiAnalyzeListing(
+                                    title,
+                                    description,
+                                    category,
+                                    priceText,
+                                    activeCurrencyCode,
+                                    activeCurrencySymbol,
+                                    activeCountryName,
+                                    null,
+                                    null
+                                )
                             },
                             enabled = aiAnalysisState !is AiTaskState.Loading
                         ) {
                             Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Score & Check")
+                            Text("Score & Check ($activeCurrencyCode)")
                         }
                         OutlinedButton(
                             onClick = {
@@ -459,7 +592,7 @@ fun PostListingScreen(
                         is AiTaskState.Loading -> {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Analyzing with Gemini...", style = MaterialTheme.typography.bodySmall)
+                                Text("Analyzing in $activeCurrencyCode with Gemini...", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         is AiTaskState.Error -> {
@@ -467,6 +600,11 @@ fun PostListingScreen(
                         }
                         is AiTaskState.Success -> {
                             val result = aiAnalysisState.data
+                            val suggestedPriceFormatted = MarketplaceRegions.formatCurrencyAmount(
+                                amount = result.suggestedPrice,
+                                currencyCode = result.currencyCode.ifBlank { activeCurrencyCode },
+                                countryCode = regionSelection.countryCode
+                            )
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(12.dp),
@@ -488,6 +626,13 @@ fun PostListingScreen(
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.secondary,
                                             fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (result.suggestedPrice > 0.0) {
+                                        Text(
+                                            text = "Suggested local price (${result.currencyCode.ifBlank { activeCurrencyCode }}): $suggestedPriceFormatted",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary
                                         )
                                     }
                                     result.tips.forEach { tip ->
@@ -520,6 +665,91 @@ fun PostListingScreen(
                             }
                         }
                         else -> Unit
+                    }
+                }
+            }
+
+            // Multi-Photo Gallery Uploader
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Add up to 5 real photos so buyers can swipe through angles and condition.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                multiPhotoLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            enabled = !isEncodingPhotos && photoUrls.size < 5,
+                            modifier = Modifier.testTag("post_add_photos_button")
+                        ) {
+                            if (isEncodingPhotos) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isEncodingPhotos) "Adding..." else "Add Photos")
+                        }
+                    }
+
+                    photoPickerError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+
+                    if (photoUrls.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(photoUrls) { index, photoRef ->
+                                Box(modifier = Modifier.size(92.dp)) {
+                                    AsyncImage(
+                                        model = MediaPickerUtils.decodeDisplayModel(photoRef),
+                                        contentDescription = "Listing photo ${index + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .clickable { photoUrls.removeAt(index) }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Remove photo",
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -722,20 +952,11 @@ fun PostListingScreen(
                         }
                     }
 
-                    val activeCurrencySymbol = MarketplaceRegions.currencySymbolFor(
-                        currencyCode = if (existingListing != null && existingListing.countryCode.equals(regionSelection.countryCode, ignoreCase = true)) {
-                            existingListing.effectiveCurrencyCode
-                        } else {
-                            MarketplaceRegions.currencyCodeForCountry(regionSelection.countryCode)
-                        },
-                        countryCode = regionSelection.countryCode
-                    )
-
                     if (priceType != PriceType.FREE) {
                         OutlinedTextField(
                             value = priceText,
                             onValueChange = { priceText = sanitizeDecimalInput(it) },
-                            label = { Text("Price ($activeCurrencySymbol)") },
+                            label = { Text("Price ($activeCurrencySymbol · $activeCurrencyCode)") },
                             placeholder = { Text("e.g. 45") },
                             isError = showValidationErrors && priceInvalid,
                             supportingText = if (showValidationErrors && priceInvalid) {
@@ -746,6 +967,74 @@ fun PostListingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("post_price_input")
+                        )
+                    }
+                }
+            }
+
+            // Safe Meetup Zone & Buyer Protection Escrow Settings
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Text("Safe Meetup & Buyer Protection", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "Pick a well-lit public Safe-Exchange Zone near you or type a preferred public venue.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recommendedSafeZones.forEach { zone ->
+                            val selected = safeZoneName == zone.name
+                            FilterChip(
+                                selected = selected,
+                                onClick = { safeZoneName = zone.name },
+                                label = { Text(zone.name, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = safeZoneName,
+                        onValueChange = { if (it.length <= 100) safeZoneName = it },
+                        label = { Text("Preferred Safe Meetup Zone") },
+                        placeholder = { Text(recommendedSafeZones.firstOrNull()?.name ?: "Central Station / Police Safe Zone") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text("Enable In-App Escrow Protection", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Hold funds in LocalTrust escrow until buyer confirms item inspection",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = buyerProtectionEnabled,
+                            onCheckedChange = { buyerProtectionEnabled = it },
+                            modifier = Modifier.testTag("post_escrow_switch")
                         )
                     }
                 }
@@ -927,7 +1216,7 @@ fun PostListingScreen(
                                             Text(tier.label, style = MaterialTheme.typography.titleSmall)
                                         }
                                         Text(
-                                            text = tier.summary,
+                                            text = tier.localizedSummary(activeCurrencyCode, regionSelection.countryCode),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -940,7 +1229,7 @@ fun PostListingScreen(
                                         )
                                         if (tier != PromotionTier.NONE) {
                                             Text(
-                                                text = "or ${tier.oneTimePriceLabel}",
+                                                text = "or ${tier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.tertiary
                                             )
@@ -952,6 +1241,7 @@ fun PostListingScreen(
 
                         if (selectedTier != PromotionTier.NONE) {
                             val hasCredits = availablePromoCredits >= selectedTier.creditCost
+                            val localizedTierFee = selectedTier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)
                             Text(
                                 text = "Payment Method for ${selectedTier.badgeText}",
                                 style = MaterialTheme.typography.labelLarge
@@ -974,7 +1264,7 @@ fun PostListingScreen(
                                     leadingIcon = {
                                         Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
                                     },
-                                    label = { Text("Pay One-Time (${selectedTier.oneTimePriceLabel})") }
+                                    label = { Text("Pay One-Time ($localizedTierFee)") }
                                 )
                             }
                         }
@@ -1001,12 +1291,13 @@ fun PostListingScreen(
     }
 
     if (showOneTimeCheckoutDialog) {
+        val localizedFee = selectedTier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)
         AlertDialog(
             onDismissRequest = { showOneTimeCheckoutDialog = false },
             title = { Text("Confirm One-Time Premium Listing") },
             text = {
                 Text(
-                    "Upgrade \"${title.trim()}\" to ${selectedTier.label} for a one-time payment of ${selectedTier.oneTimePriceLabel}. No monthly subscription required."
+                    "Upgrade \"${title.trim()}\" to ${selectedTier.label} for a one-time payment of $localizedFee ($activeCurrencyCode). No monthly subscription required."
                 )
             },
             confirmButton = {
@@ -1026,12 +1317,15 @@ fun PostListingScreen(
                             true,
                             capturedLat,
                             capturedLon,
-                            regionSelection
+                            regionSelection,
+                            photoUrls.toList(),
+                            safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() },
+                            buyerProtectionEnabled
                         )
                     },
                     modifier = Modifier.testTag("confirm_one_time_publish_button")
                 ) {
-                    Text("Pay ${selectedTier.oneTimePriceLabel} & Publish")
+                    Text("Pay $localizedFee & Publish")
                 }
             },
             dismissButton = {

@@ -12,13 +12,19 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
+import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
+import com.example.model.EscrowOrder
 import com.example.model.Listing
+import com.example.model.ListingComment
 import com.example.model.ProfileReview
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
+import com.example.model.VerificationRequest
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
@@ -190,7 +196,7 @@ data class ListingEntity(
     val category: String,
     val price: Double,
     val priceType: String,
-    val currencyCode: String = "USD",
+    val currencyCode: String = "EUR",
     val locationName: String,
     val countryCode: String = "",
     val countryName: String = "",
@@ -199,6 +205,9 @@ data class ListingEntity(
     val locality: String = "",
     val attributes: Map<String, String>,
     val tags: List<String>,
+    val photoUrls: List<String> = emptyList(),
+    val safeZoneName: String = "",
+    val buyerProtectionEnabled: Boolean = true,
     val seoSlug: String,
     val promotionTier: String,
     val promoted: Boolean,
@@ -235,6 +244,9 @@ data class ListingEntity(
         locality = locality,
         attributes = attributes,
         tags = tags,
+        photoUrls = photoUrls,
+        safeZoneName = safeZoneName,
+        buyerProtectionEnabled = buyerProtectionEnabled,
         seoSlug = seoSlug,
         promotionTier = promotionTier,
         promoted = promoted,
@@ -250,6 +262,29 @@ data class ListingEntity(
         sellerLastSeenAt = if (sellerLastSeenAtMillis > 0L) sellerLastSeenAtMillis.toTimestamp() else null,
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
+    )
+}
+
+@Entity(tableName = "listing_comments")
+data class ListingCommentEntity(
+    @PrimaryKey val id: String,
+    val listingId: String,
+    val authorId: String,
+    val authorName: String,
+    val text: String,
+    val commentKind: String = "QUESTION",
+    val rating: Int? = null,
+    val createdAtMillis: Long
+) {
+    fun toModel(): ListingComment = ListingComment(
+        id = id,
+        listingId = listingId,
+        authorId = authorId,
+        authorName = authorName,
+        text = text,
+        commentKind = commentKind,
+        rating = rating,
+        createdAt = createdAtMillis.toTimestamp()
     )
 }
 
@@ -285,7 +320,7 @@ data class SavedListingEntity(
     val title: String,
     val price: Double,
     val priceType: String,
-    val currencyCode: String = "USD",
+    val currencyCode: String = "EUR",
     val category: String,
     val sellerName: String,
     val locationName: String,
@@ -376,6 +411,136 @@ data class ChatMessageEntity(
     )
 }
 
+@Entity(tableName = "safety_reports")
+data class SafetyReportEntity(
+    @PrimaryKey val id: String,
+    val reporterId: String,
+    val targetType: String,
+    val targetId: String,
+    val targetLabel: String,
+    val reason: String,
+    val details: String,
+    val status: String = "OPEN",
+    val createdAtMillis: Long
+) {
+    fun toModel(): SafetyReport = SafetyReport(
+        id = id,
+        reporterId = reporterId,
+        targetType = targetType,
+        targetId = targetId,
+        targetLabel = targetLabel,
+        reason = reason,
+        details = details,
+        status = status,
+        createdAt = createdAtMillis.toTimestamp()
+    )
+}
+
+@Entity(tableName = "blocked_users")
+data class BlockedUserEntity(
+    @PrimaryKey val blockedUserId: String,
+    val userId: String,
+    val blockedName: String,
+    val reason: String,
+    val createdAtMillis: Long
+) {
+    fun toModel(): BlockedUser = BlockedUser(
+        id = blockedUserId,
+        userId = userId,
+        blockedUserId = blockedUserId,
+        blockedName = blockedName,
+        reason = reason,
+        createdAt = createdAtMillis.toTimestamp()
+    )
+}
+
+@Entity(tableName = "verification_requests")
+data class VerificationRequestEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val requestedMethod: String,
+    val submittedNote: String,
+    val countryCode: String,
+    val status: String = "PENDING_REVIEW",
+    val createdAtMillis: Long
+) {
+    fun toModel(): VerificationRequest = VerificationRequest(
+        id = id,
+        userId = userId,
+        requestedMethod = requestedMethod,
+        submittedNote = submittedNote,
+        countryCode = countryCode,
+        status = status,
+        createdAt = createdAtMillis.toTimestamp()
+    )
+}
+
+@Entity(tableName = "checkout_receipts")
+data class CheckoutReceiptEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val itemType: String,
+    val itemLabel: String,
+    val listingId: String? = null,
+    val amount: Double,
+    val currencyCode: String,
+    val formattedTotal: String,
+    val paymentMethodLabel: String,
+    val status: String = "COMPLETED",
+    val createdAtMillis: Long
+) {
+    fun toModel(): CheckoutReceipt = CheckoutReceipt(
+        id = id,
+        userId = userId,
+        itemType = itemType,
+        itemLabel = itemLabel,
+        listingId = listingId,
+        amount = amount,
+        currencyCode = currencyCode,
+        formattedTotal = formattedTotal,
+        paymentMethodLabel = paymentMethodLabel,
+        status = status,
+        createdAt = createdAtMillis.toTimestamp()
+    )
+}
+
+@Entity(tableName = "escrow_orders")
+data class EscrowOrderEntity(
+    @PrimaryKey val id: String,
+    val listingId: String,
+    val listingTitle: String,
+    val buyerId: String,
+    val buyerName: String,
+    val sellerId: String,
+    val sellerName: String,
+    val participantUids: List<String>,
+    val amount: Double,
+    val currencyCode: String,
+    val formattedAmount: String,
+    val safeZoneName: String,
+    val status: String,
+    val createdAtMillis: Long,
+    val updatedAtMillis: Long
+) {
+    fun toModel(): EscrowOrder = EscrowOrder(
+        id = id,
+        listingId = listingId,
+        listingTitle = listingTitle,
+        buyerId = buyerId,
+        buyerName = buyerName,
+        sellerId = sellerId,
+        sellerName = sellerName,
+        participantUids = participantUids,
+        amount = amount,
+        currencyCode = currencyCode,
+        formattedAmount = formattedAmount,
+        safeZoneName = safeZoneName,
+        status = status,
+        createdAt = createdAtMillis.toTimestamp(),
+        updatedAt = updatedAtMillis.toTimestamp()
+    )
+}
+
 @Dao
 interface TradePostDao {
     @Query("SELECT * FROM listings WHERE status = 'ACTIVE' ORDER BY createdAtMillis DESC")
@@ -401,6 +566,15 @@ interface TradePostDao {
 
     @Query("DELETE FROM listings WHERE id = :listingId")
     suspend fun deleteListingById(listingId: String)
+
+    @Query("SELECT * FROM listing_comments WHERE listingId = :listingId ORDER BY createdAtMillis DESC")
+    fun observeListingComments(listingId: String): Flow<List<ListingCommentEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertListingComment(comment: ListingCommentEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertListingComments(comments: List<ListingCommentEntity>)
 
     @Query("SELECT * FROM saved_listings WHERE userId = :userId ORDER BY savedAtMillis DESC")
     fun observeSavedListings(userId: String): Flow<List<SavedListingEntity>>
@@ -470,6 +644,39 @@ interface TradePostDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: ChatMessageEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSafetyReport(report: SafetyReportEntity)
+
+    @Query("SELECT * FROM blocked_users WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeBlockedUsers(userId: String): Flow<List<BlockedUserEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBlockedUser(blocked: BlockedUserEntity)
+
+    @Query("DELETE FROM blocked_users WHERE userId = :userId AND blockedUserId = :blockedUserId")
+    suspend fun deleteBlockedUser(userId: String, blockedUserId: String)
+
+    @Query("SELECT * FROM verification_requests WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeVerificationRequests(userId: String): Flow<List<VerificationRequestEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertVerificationRequest(request: VerificationRequestEntity)
+
+    @Query("SELECT * FROM checkout_receipts WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeCheckoutReceipts(userId: String): Flow<List<CheckoutReceiptEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCheckoutReceipt(receipt: CheckoutReceiptEntity)
+
+    @Query("SELECT * FROM escrow_orders ORDER BY updatedAtMillis DESC")
+    fun observeAllEscrowOrders(): Flow<List<EscrowOrderEntity>>
+
+    @Query("SELECT * FROM escrow_orders WHERE id = :orderId LIMIT 1")
+    suspend fun getEscrowOrderById(orderId: String): EscrowOrderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEscrowOrder(order: EscrowOrderEntity)
 }
 
 @Database(
@@ -477,12 +684,18 @@ interface TradePostDao {
         SellerProfileEntity::class,
         BusinessPageEntity::class,
         ListingEntity::class,
+        ListingCommentEntity::class,
         ProfileReviewEntity::class,
         SavedListingEntity::class,
         ConversationEntity::class,
-        ChatMessageEntity::class
+        ChatMessageEntity::class,
+        SafetyReportEntity::class,
+        BlockedUserEntity::class,
+        VerificationRequestEntity::class,
+        CheckoutReceiptEntity::class,
+        EscrowOrderEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)

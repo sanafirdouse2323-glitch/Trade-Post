@@ -27,7 +27,9 @@ import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NearMe
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ThumbDown
@@ -46,9 +48,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
 import com.example.model.Listing
 import com.example.model.ListingCategory
@@ -353,6 +358,78 @@ fun DistancePill(
     }
 }
 
+@Composable
+fun BuyerProtectionBadge(
+    compact: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+        shape = RoundedCornerShape(50),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 3.dp else 4.dp
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Security,
+                contentDescription = "Buyer Protection Escrow",
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Text(
+                text = if (compact) "ESCROW" else "BUYER PROTECTION",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun SafeZonePill(
+    zoneName: String,
+    compact: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    if (zoneName.isBlank()) return
+    Surface(
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(50),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 3.dp else 4.dp
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Filled.LocationOn,
+                contentDescription = "Safe Meetup Zone",
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Text(
+                text = if (compact) "Safe Zone" else zoneName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ListingCard(
@@ -406,6 +483,14 @@ fun ListingCard(
                         PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
                     }
 
+                    if (listing.buyerProtectionEnabled) {
+                        BuyerProtectionBadge(compact = true)
+                    }
+
+                    if (listing.safeZoneName.isNotBlank()) {
+                        SafeZonePill(zoneName = listing.safeZoneName, compact = true)
+                    }
+
                     if (listing.statusEnum != ListingStatus.ACTIVE) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -431,6 +516,51 @@ fun ListingCard(
                             contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
                             tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+
+            if (listing.photoUrls.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    AsyncImage(
+                        model = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first()),
+                        contentDescription = "${listing.title} photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(148.dp)
+                    )
+                    if (listing.photoUrls.size > 1) {
+                        Surface(
+                            color = Color(0xB31C1917),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "${listing.photoUrls.size} photos",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -719,7 +849,7 @@ fun SeoPreviewCard(
                 )
             }
             Text(
-                text = "tradepost.local/$slugPrefix/$slug",
+                text = "https://localtrust.app/$slugPrefix/$slug",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary
             )

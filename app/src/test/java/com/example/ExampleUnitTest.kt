@@ -3,11 +3,16 @@ package com.example
 import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
+import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
+import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
@@ -15,9 +20,13 @@ import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
 import com.example.model.ProfileReview
 import com.example.model.PromotionTier
+import com.example.model.ReportReason
+import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
+import com.example.model.VerificationMethodOption
+import com.example.model.VerificationRequest
 import com.example.model.formatDistanceMiles
 import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
@@ -172,7 +181,11 @@ class ExampleUnitTest {
             backgroundScope.launch { vm.viewedProfileReviewsState.collect {} },
             backgroundScope.launch { vm.conversationsState.collect {} },
             backgroundScope.launch { vm.activeConversationState.collect {} },
-            backgroundScope.launch { vm.activeMessagesState.collect {} }
+            backgroundScope.launch { vm.activeMessagesState.collect {} },
+            backgroundScope.launch { vm.verificationRequestsState.collect {} },
+            backgroundScope.launch { vm.checkoutReceiptsState.collect {} },
+            backgroundScope.launch { vm.escrowOrdersState.collect {} },
+            backgroundScope.launch { vm.blockedUsersState.collect {} }
         )
 
         // 1. Seed starter catalog & search/category filtering
@@ -267,10 +280,12 @@ class ExampleUnitTest {
         assertEquals(AccountType.BUSINESS, vm.mySellerProfile.value?.accountTypeEnum)
         assertEquals("Craft Corner", vm.myBusinessPage.value?.businessName)
 
-        // 5. Verification status toggle
-        vm.setSellerVerification(true, "Registered Local Business")
-        assertTrue(vm.mySellerProfile.value?.verified == true)
-        assertEquals("Registered Local Business", vm.mySellerProfile.value?.verificationMethod)
+        // 5. Server-locked Verification Request (never self-verifies profile directly)
+        vm.submitVerificationRequest(VerificationMethodOption.BUSINESS_REGISTRY, "HRB 991234", "DE")
+        assertFalse(vm.mySellerProfile.value?.verified == true)
+        val verReqs = (vm.verificationRequestsState.value as UiState.Success).data
+        assertEquals(1, verReqs.size)
+        assertEquals("PENDING_REVIEW", verReqs.first().status)
 
         // 6. Reviews (Positive & Negative) on external profile
         vm.loadSellerAndBusiness("other_seller", null)
@@ -559,9 +574,14 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         )
     )
     private val reviews = MutableStateFlow<List<ProfileReview>>(emptyList())
+    private val comments = MutableStateFlow<List<ListingComment>>(emptyList())
     private val saved = MutableStateFlow<List<SavedListing>>(emptyList())
     private val conversations = MutableStateFlow<List<Conversation>>(emptyList())
     private val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    private val blockedUsers = MutableStateFlow<List<BlockedUser>>(emptyList())
+    private val verificationRequests = MutableStateFlow<List<VerificationRequest>>(emptyList())
+    private val checkoutReceipts = MutableStateFlow<List<CheckoutReceipt>>(emptyList())
+    private val escrowOrders = MutableStateFlow<List<EscrowOrder>>(emptyList())
     private var idSeq = 1
 
     override fun observeActiveListings(): Flow<List<Listing>> =
@@ -587,6 +607,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     override fun observeProfileReviews(targetUserId: String): Flow<List<ProfileReview>> =
         reviews.map { list -> list.filter { it.targetUserId == targetUserId } }
 
+    override fun observeListingComments(listingId: String): Flow<List<ListingComment>> =
+        comments.map { list -> list.filter { it.listingId == listingId } }
+
     override fun observeConversations(userId: String): Flow<List<Conversation>> =
         conversations.map { list -> list.filter { userId in it.participantUids } }
 
@@ -595,6 +618,18 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
 
     override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         messages.map { list -> list.filter { it.conversationId == conversationId } }
+
+    override fun observeBlockedUsers(userId: String): Flow<List<BlockedUser>> =
+        blockedUsers.map { list -> list.filter { it.userId == userId } }
+
+    override fun observeVerificationRequests(userId: String): Flow<List<VerificationRequest>> =
+        verificationRequests.map { list -> list.filter { it.userId == userId } }
+
+    override fun observeCheckoutReceipts(userId: String): Flow<List<CheckoutReceipt>> =
+        checkoutReceipts.map { list -> list.filter { it.userId == userId } }
+
+    override fun observeEscrowOrders(userId: String): Flow<List<EscrowOrder>> =
+        escrowOrders.map { list -> list.filter { userId in it.participantUids } }
 
     override suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?> =
         Result.success(sellers.value.firstOrNull { it.userId == userId })
@@ -650,9 +685,20 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         return Result.success(Unit)
     }
 
-    override suspend fun setSellerVerification(verified: Boolean, verificationMethod: String): Result<Unit> {
-        sellers.update { list ->
-            list.map { if (it.userId == uid) it.copy(verified = verified, verificationMethod = verificationMethod) else it }
+    override suspend fun submitVerificationRequest(
+        method: VerificationMethodOption,
+        submittedNote: String,
+        countryCode: String
+    ): Result<Unit> {
+        verificationRequests.update {
+            it + VerificationRequest(
+                id = "ver_${idSeq++}",
+                userId = uid,
+                requestedMethod = method.name,
+                submittedNote = submittedNote,
+                countryCode = countryCode,
+                status = "PENDING_REVIEW"
+            )
         }
         return Result.success(Unit)
     }
@@ -728,7 +774,10 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         state: String,
         city: String,
         locality: String,
-        currencyCode: String
+        currencyCode: String,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -756,6 +805,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 locality = locality,
                 attributes = attributes,
                 tags = tags,
+                photoUrls = photoUrls,
+                safeZoneName = safeZoneName,
+                buyerProtectionEnabled = buyerProtectionEnabled,
                 promotionTier = promotionTier.name,
                 promoted = promotionTier != PromotionTier.NONE,
                 premiumPaymentMode = mode.name,
@@ -793,22 +845,31 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         state: String,
         city: String,
         locality: String,
-        currencyCode: String
+        currencyCode: String,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
     ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit> {
+        listings.update { list ->
+            list.map { if (it.id == listingId) it.copy(status = nextStatus.name) else it }
+        }
+        return Result.success(Unit)
+    }
 
     override suspend fun promoteListing(
         listingId: String,
         tier: PromotionTier,
         sellerProfile: SellerProfile,
-        payOneTime: Boolean
+        payOneTime: Boolean,
+        currencyCode: String,
+        countryCode: String,
+        paymentMethodLabel: String
     ): Result<Unit> = Result.success(Unit)
 
-    override suspend fun markListingSold(listingId: String): Result<Unit> {
-        listings.update { list ->
-            list.map { if (it.id == listingId) it.copy(status = ListingStatus.SOLD.name) else it }
-        }
-        return Result.success(Unit)
-    }
+    override suspend fun markListingSold(listingId: String): Result<Unit> =
+        toggleListingStatus(listingId, ListingStatus.SOLD)
 
     override suspend fun deleteListing(listingId: String): Result<Unit> {
         listings.update { list -> list.filterNot { it.id == listingId } }
@@ -818,13 +879,27 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     override suspend fun selectMonetizationPlan(
         plan: MonetizationPlan,
         currentCredits: Long,
-        hasBusinessPage: Boolean
+        hasBusinessPage: Boolean,
+        currencyCode: String,
+        countryCode: String,
+        paymentMethodLabel: String
     ): Result<Unit> {
         sellers.update { list ->
             list.map {
                 if (it.userId == uid) it.copy(monetizationPlan = plan.name, promoCredits = it.promoCredits + plan.bonusCredits)
                 else it
             }
+        }
+        checkoutReceipts.update {
+            it + CheckoutReceipt(
+                id = "rcpt_${idSeq++}",
+                userId = uid,
+                itemLabel = plan.label,
+                amount = plan.localizedMonthlyAmount(currencyCode, countryCode),
+                currencyCode = currencyCode,
+                formattedTotal = plan.localizedMonthlyLabel(currencyCode, countryCode),
+                paymentMethodLabel = paymentMethodLabel
+            )
         }
         return Result.success(Unit)
     }
@@ -917,6 +992,80 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                         offerAmount = offerPrice ?: it.offerAmount
                     )
                 } else it
+            }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun postListingComment(
+        listingId: String,
+        authorName: String,
+        text: String,
+        commentKind: String,
+        rating: Int?
+    ): Result<Unit> {
+        comments.update {
+            it + ListingComment(
+                id = "cmt_${idSeq++}",
+                listingId = listingId,
+                authorId = uid,
+                authorName = authorName,
+                text = text,
+                commentKind = commentKind,
+                rating = rating
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun submitSafetyReport(
+        targetType: ReportTargetType,
+        targetId: String,
+        targetLabel: String,
+        reason: ReportReason,
+        details: String
+    ): Result<Unit> = Result.success(Unit)
+
+    override suspend fun blockUser(blockedUserId: String, blockedName: String, reason: String): Result<Unit> {
+        blockedUsers.update {
+            it.filterNot { b -> b.blockedUserId == blockedUserId } +
+                BlockedUser(id = blockedUserId, userId = uid, blockedUserId = blockedUserId, blockedName = blockedName, reason = reason)
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun unblockUser(blockedUserId: String): Result<Unit> {
+        blockedUsers.update { it.filterNot { b -> b.blockedUserId == blockedUserId } }
+        return Result.success(Unit)
+    }
+
+    override suspend fun createEscrowOrder(listing: Listing, buyerName: String, safeZoneName: String): Result<String> {
+        val id = "esc_${idSeq++}"
+        escrowOrders.update {
+            it + EscrowOrder(
+                id = id,
+                listingId = listing.id,
+                listingTitle = listing.title,
+                buyerId = uid,
+                buyerName = buyerName,
+                sellerId = listing.sellerId,
+                sellerName = listing.sellerName,
+                participantUids = listOf(uid, listing.sellerId),
+                amount = listing.price,
+                currencyCode = listing.effectiveCurrencyCode,
+                formattedAmount = listing.formattedPrice,
+                safeZoneName = safeZoneName,
+                status = EscrowStatus.ESCROW_HELD.name
+            )
+        }
+        return Result.success(id)
+    }
+
+    override suspend fun advanceEscrowOrder(order: EscrowOrder, nextStatus: EscrowStatus, safeZoneName: String?): Result<Unit> {
+        escrowOrders.update { list ->
+            list.map {
+                if (it.id == order.id) it.copy(status = nextStatus.name, safeZoneName = safeZoneName ?: it.safeZoneName)
+                else it
             }
         }
         return Result.success(Unit)

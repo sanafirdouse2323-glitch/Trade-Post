@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,19 +38,30 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AddComment
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -66,10 +81,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,14 +98,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ai.LiveVoiceTranslator
 import com.example.location.MapsLauncher
 import com.example.model.ChatMessage
 import com.example.model.Conversation
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
+import com.example.model.ReportReason
+import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
@@ -99,6 +122,7 @@ import com.example.ui.components.categoryTint
 import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -790,9 +814,15 @@ fun ChatThreadScreen(
     onClearTranslateState: () -> Unit = {},
     onViewSellerProfile: (sellerId: String, businessId: String?) -> Unit = { _, _ -> },
     isSigningInToCloud: Boolean = false,
-    onSignInWithGoogleClick: () -> Unit = {}
+    onSignInWithGoogleClick: () -> Unit = {},
+    activeEscrowOrder: EscrowOrder? = null,
+    onTranslateAudio: (audioBytes: ByteArray, mimeType: String, targetLang: String) -> Unit = { _, _, _ -> },
+    onAdvanceEscrow: (EscrowOrder, EscrowStatus) -> Unit = { _, _ -> },
+    onReportChat: (ReportReason, String) -> Unit = { _, _ -> },
+    onBlockUser: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isBuyer = conversation.buyerId == currentUserId
     val counterpartId = if (isBuyer) conversation.sellerId else conversation.buyerId
     val counterpartName = if (isBuyer) conversation.sellerName else conversation.buyerName
@@ -801,7 +831,37 @@ fun ChatThreadScreen(
     var offerText by remember(conversation.id) { mutableStateOf("") }
     var messageToTranslate by remember(conversation.id) { mutableStateOf<String?>(null) }
     var selectedTargetLang by remember(conversation.id) { mutableStateOf("English") }
+    var showSafetyMenu by remember { mutableStateOf(false) }
+    var showReportDialog by remember { mutableStateOf(false) }
+    var showBlockDialog by remember { mutableStateOf(false) }
+    var showVoiceTranslator by remember(conversation.id) { mutableStateOf(false) }
+    var isRecordingVoice by remember { mutableStateOf(false) }
+    var voiceError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+
+    val voiceTranslator = remember { LiveVoiceTranslator(context) }
+    DisposableEffect(Unit) {
+        onDispose { voiceTranslator.release() }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceTranslator.startRecording()
+                .onSuccess {
+                    isRecordingVoice = true
+                    voiceError = null
+                }
+                .onFailure { err ->
+                    isRecordingVoice = false
+                    voiceError = err.localizedMessage ?: "Microphone unavailable."
+                }
+        } else {
+            isRecordingVoice = false
+            voiceError = "Microphone permission is required for live voice translation."
+        }
+    }
 
     val quickReplies = if (isBuyer) {
         listOf("Is this still available?", "Can we meet today?", "What's your best price?", "Safe public meetup spot?")
@@ -825,6 +885,24 @@ fun ChatThreadScreen(
     }
 
     val messageList = (messagesState as? UiState.Success)?.data.orEmpty()
+    val scamWarnings = remember(messageList, currentUserId) {
+        messageList
+            .filter { it.senderId != currentUserId }
+            .flatMap { ScamSafetyDetector.detectWarnings(it.text) }
+            .distinct()
+    }
+    val recommendedSafeZones = remember(listing?.id, listing?.countryCode, listing?.city) {
+        MarketplaceRegions.safeMeetupZonesFor(
+            countryCode = listing?.countryCode,
+            cityName = listing?.city,
+            fallbackNeighborhood = listing?.locationName ?: conversation.listingTitle,
+            fallbackLat = listing?.latitude,
+            fallbackLon = listing?.longitude
+        )
+    }
+    val primarySafeZone = listing?.safeZoneName?.takeIf { it.isNotBlank() }
+        ?: recommendedSafeZones.firstOrNull()?.name.orEmpty()
+
     LaunchedEffect(messageList.size, messageList.lastOrNull()?.id) {
         if (messageList.isNotEmpty()) {
             listState.animateScrollToItem(messageList.lastIndex)
@@ -922,6 +1000,16 @@ fun ChatThreadScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showVoiceTranslator = !showVoiceTranslator },
+                        modifier = Modifier.testTag("chat_voice_translator_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mic,
+                            contentDescription = "Live spoken voice translator",
+                            tint = if (showVoiceTranslator) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (!isCloudSignedIn) {
                         TextButton(
                             onClick = onSignInWithGoogleClick,
@@ -935,6 +1023,35 @@ fun ChatThreadScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Go Live", style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showSafetyMenu = true },
+                            modifier = Modifier.testTag("chat_safety_menu_button")
+                        ) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Chat safety options")
+                        }
+                        DropdownMenu(
+                            expanded = showSafetyMenu,
+                            onDismissRequest = { showSafetyMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Report Conversation") },
+                                leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
+                                onClick = {
+                                    showSafetyMenu = false
+                                    showReportDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Block $counterpartName") },
+                                leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null) },
+                                onClick = {
+                                    showSafetyMenu = false
+                                    showBlockDialog = true
+                                }
+                            )
                         }
                     }
                 },
@@ -1168,6 +1285,265 @@ fun ChatThreadScreen(
                 }
             }
 
+            // Live Voice Translator Panel (Speech -> Gemini Translation -> Spoken TTS)
+            AnimatedVisibility(visible = showVoiceTranslator) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.75.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Live Spoken Voice Translator",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = {
+                                    voiceTranslator.cancelRecording()
+                                    isRecordingVoice = false
+                                    showVoiceTranslator = false
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close voice translator", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf("English", "German", "French", "Spanish", "Swedish", "Malay", "Arabic")) { lang ->
+                                FilterChip(
+                                    selected = selectedTargetLang == lang,
+                                    onClick = { selectedTargetLang = lang },
+                                    label = { Text(lang, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (isRecordingVoice) {
+                                        isRecordingVoice = false
+                                        scope.launch {
+                                            voiceTranslator.stopRecordingAsWav()
+                                                .onSuccess { wav ->
+                                                    voiceError = null
+                                                    onTranslateAudio(wav, "audio/wav", selectedTargetLang)
+                                                }
+                                                .onFailure { err ->
+                                                    voiceError = err.localizedMessage
+                                                }
+                                        }
+                                    } else {
+                                        onClearTranslateState()
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            voiceTranslator.startRecording()
+                                                .onSuccess {
+                                                    isRecordingVoice = true
+                                                    voiceError = null
+                                                }
+                                                .onFailure { err ->
+                                                    voiceError = err.localizedMessage
+                                                }
+                                        } else {
+                                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("chat_voice_record_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecordingVoice) Icons.Filled.Stop else Icons.Filled.Mic,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isRecordingVoice) "Stop & Translate" else "Speak to Translate")
+                            }
+                            if (translateState is AiTaskState.Success && translateState.data.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = { voiceTranslator.speakTranslation(translateState.data, selectedTargetLang) }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Play")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        messageText = translateState.data.take(480)
+                                        showVoiceTranslator = false
+                                    }
+                                ) {
+                                    Text("Use")
+                                }
+                            }
+                        }
+                        voiceError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        when (translateState) {
+                            is AiTaskState.Loading -> Text("Translating voice to $selectedTargetLang...", style = MaterialTheme.typography.bodySmall)
+                            is AiTaskState.Streaming -> Text(translateState.partialText, style = MaterialTheme.typography.bodySmall)
+                            is AiTaskState.Success -> Text(translateState.data, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            is AiTaskState.Error -> Text(translateState.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            is AiTaskState.Idle -> Unit
+                        }
+                    }
+                }
+            }
+
+            // Real-Time Scam & Phishing Alert Banner
+            if (scamWarnings.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f))
+                        .testTag("chat_scam_alert_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Safety Alert: Keep payments inside LocalTrust",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = scamWarnings.first(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        TextButton(onClick = { showReportDialog = true }) {
+                            Text("Report", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            // Safe Meetup Zone & Buyer Protection Escrow Strip
+            if (activeEscrowOrder != null || primarySafeZone.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.75.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (activeEscrowOrder != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        text = "${activeEscrowOrder.statusEnum.label} · ${activeEscrowOrder.formattedAmount}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                val nextAction = when {
+                                    isBuyer && activeEscrowOrder.statusEnum in listOf(
+                                        EscrowStatus.ESCROW_HELD,
+                                        EscrowStatus.MEETUP_SCHEDULED,
+                                        EscrowStatus.DELIVERED_CONFIRMED
+                                    ) -> "Confirm & Release" to EscrowStatus.RELEASED
+                                    !isBuyer && activeEscrowOrder.statusEnum == EscrowStatus.ESCROW_HELD ->
+                                        "Schedule Meetup" to EscrowStatus.MEETUP_SCHEDULED
+                                    !isBuyer && activeEscrowOrder.statusEnum == EscrowStatus.MEETUP_SCHEDULED ->
+                                        "Mark Handover" to EscrowStatus.DELIVERED_CONFIRMED
+                                    else -> null
+                                }
+                                if (nextAction != null) {
+                                    FilledTonalButton(
+                                        onClick = { onAdvanceEscrow(activeEscrowOrder, nextAction.second) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(nextAction.first, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                        if (primarySafeZone.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Safe Zone: $primarySafeZone",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        val matchedZone = recommendedSafeZones.firstOrNull()
+                                        MapsLauncher.openDirectionsInGoogleMaps(
+                                            context = context,
+                                            latitude = matchedZone?.latitude ?: listing?.latitude,
+                                            longitude = matchedZone?.longitude ?: listing?.longitude,
+                                            destinationLabel = primarySafeZone
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Route", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val spotMsg = "Let's meet at Safe Meetup Zone: $primarySafeZone"
+                                        if (onSendWithResult != null) {
+                                            onSendWithResult(spotMsg, null, {})
+                                        } else {
+                                            onSendMessage(spotMsg, null)
+                                        }
+                                    },
+                                    enabled = !isSending,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Share Spot", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             when (messagesState) {
                 is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
@@ -1349,7 +1725,7 @@ fun ChatThreadScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(original, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf("English", "Spanish", "French", "Arabic", "Hindi")) { lang ->
+                        items(listOf("English", "German", "Spanish", "French", "Arabic", "Hindi")) { lang ->
                             FilterChip(
                                 selected = selectedTargetLang == lang,
                                 onClick = {
@@ -1363,7 +1739,18 @@ fun ChatThreadScreen(
                     when (translateState) {
                         is AiTaskState.Loading -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
                         is AiTaskState.Streaming -> Text(translateState.partialText, style = MaterialTheme.typography.bodyMedium)
-                        is AiTaskState.Success -> Text(translateState.data, style = MaterialTheme.typography.bodyMedium)
+                        is AiTaskState.Success -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(translateState.data, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(
+                                    onClick = { voiceTranslator.speakTranslation(translateState.data, selectedTargetLang) }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Speak Translation")
+                                }
+                            }
+                        }
                         is AiTaskState.Error -> Text(translateState.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         is AiTaskState.Idle -> Unit
                     }
@@ -1376,6 +1763,92 @@ fun ChatThreadScreen(
                         onClearTranslateState()
                     }
                 ) { Text("Close") }
+            }
+        )
+    }
+
+    if (showReportDialog) {
+        var selectedReason by remember { mutableStateOf(ReportReason.SCAM_PHISHING) }
+        var details by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showReportDialog = false },
+            title = { Text("Report Conversation") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Report suspicious links, off-platform payment requests, or harassment to Trust & Safety.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ReportReason.entries.forEach { reason ->
+                            FilterChip(
+                                selected = selectedReason == reason,
+                                onClick = { selectedReason = reason },
+                                label = { Text(reason.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = details,
+                        onValueChange = { if (it.length <= 300) details = it },
+                        label = { Text("Details (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReportDialog = false
+                        onReportChat(selectedReason, details.trim())
+                    }
+                ) {
+                    Text("Submit Report")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReportDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBlockDialog) {
+        var reason by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showBlockDialog = false },
+            title = { Text("Block $counterpartName?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Blocking hides $counterpartName's listings and storefront from your feed. You can unblock them anytime from Studio.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { if (it.length <= 160) reason = it },
+                        label = { Text("Reason (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showBlockDialog = false
+                        onBlockUser(reason.trim())
+                    }
+                ) {
+                    Text("Block User")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBlockDialog = false }) { Text("Cancel") }
             }
         )
     }

@@ -2,7 +2,7 @@
   "entities": {
     "SellerProfile": {
       "title": "SellerProfile",
-      "description": "Public seller or business owner profile with credibility, ratings, last seen, and optional GPS neighborhood.",
+      "description": "Public seller or business owner profile with credibility, ratings, last seen, server-locked verification status, and optional GPS neighborhood.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -85,7 +85,7 @@
     },
     "Listing": {
       "title": "Listing",
-      "description": "Marketplace classified ad across mixed categories with custom attribute fields, optional GPS coordinates, and plan-credit or one-time premium promotion.",
+      "description": "Marketplace classified ad across mixed categories with multi-photo URLs, safe meetup pin, buyer protection flag, custom attributes, GPS, and localized promotions.",
       "type": "object",
       "properties": {
         "sellerId": { "type": "string" },
@@ -106,6 +106,9 @@
         "locality": { "type": "string" },
         "attributes": { "type": "object" },
         "tags": { "type": "array" },
+        "photoUrls": { "type": "array" },
+        "safeZoneName": { "type": "string" },
+        "buyerProtectionEnabled": { "type": "boolean" },
         "seoSlug": { "type": "string" },
         "promotionTier": { "type": "string", "enum": ["NONE", "SPOTLIGHT", "FEATURED_TOP"] },
         "promoted": { "type": "boolean" },
@@ -123,6 +126,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sellerId", "sellerName", "sellerAccountType", "title", "description", "category", "price", "priceType", "locationName", "attributes", "tags", "seoSlug", "promotionTier", "promoted", "status", "inquiriesCount", "createdAt", "updatedAt"]
+    },
+    "ListingComment": {
+      "title": "ListingComment",
+      "description": "Public buyer question or product comment attached to a specific listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "commentKind": { "type": "string", "enum": ["QUESTION", "REVIEW"] },
+        "rating": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "authorId", "authorName", "text", "commentKind", "createdAt"]
     },
     "SavedListing": {
       "title": "SavedListing",
@@ -183,12 +201,95 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "senderId", "senderName", "text", "participantUids", "createdAt"]
+    },
+    "SafetyReport": {
+      "title": "SafetyReport",
+      "description": "Abuse, phishing, counterfeit, or scam report submitted by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["LISTING", "SELLER", "MESSAGE"] },
+        "targetId": { "type": "string" },
+        "targetLabel": { "type": "string" },
+        "reason": { "type": "string", "enum": ["SCAM_PHISHING", "COUNTERFEIT", "PROHIBITED_ITEM", "HARASSMENT", "OFF_PLATFORM_PAYMENT", "MISLEADING"] },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Per-user block entry to hide a seller/buyer and their listings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "blockedUserId": { "type": "string" },
+        "blockedName": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "blockedUserId", "blockedName", "createdAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Independent identity or business verification submission held in PENDING_REVIEW until backend reviewer approval.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "requestedMethod": { "type": "string", "enum": ["ID_DOCUMENT", "BUSINESS_REGISTRY", "COMMUNITY_VOUCH"] },
+        "submittedNote": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "requestedMethod", "submittedNote", "countryCode", "status", "createdAt"]
+    },
+    "CheckoutReceipt": {
+      "title": "CheckoutReceipt",
+      "description": "Immutable localized checkout receipt for subscription upgrades and premium listing boosts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["PLAN_UPGRADE", "PROMO_BOOST"] },
+        "itemLabel": { "type": "string" },
+        "listingId": { "type": "string" },
+        "amount": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "formattedTotal": { "type": "string" },
+        "paymentMethodLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["COMPLETED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "itemType", "itemLabel", "amount", "currencyCode", "formattedTotal", "paymentMethodLabel", "status", "createdAt"]
+    },
+    "EscrowOrder": {
+      "title": "EscrowOrder",
+      "description": "Buyer-protected escrow order tracking pickup/delivery milestone and safe-zone meetup.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "buyerId": { "type": "string" },
+        "buyerName": { "type": "string" },
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "amount": { "type": "number" },
+        "currencyCode": { "type": "string" },
+        "formattedAmount": { "type": "string" },
+        "safeZoneName": { "type": "string" },
+        "status": { "type": "string", "enum": ["ESCROW_HELD", "MEETUP_SCHEDULED", "DELIVERED_CONFIRMED", "RELEASED", "DISPUTED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "listingTitle", "buyerId", "buyerName", "sellerId", "sellerName", "participantUids", "amount", "currencyCode", "formattedAmount", "safeZoneName", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/sellers/{userId}": {
       "schema": { "$ref": "#/entities/SellerProfile" },
-      "description": "Public seller and business-owner profiles keyed by UID."
+      "description": "Public seller and business-owner profiles keyed by UID (verified is server-locked)."
     },
     "/sellers/{userId}/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/ProfileReview" },
@@ -196,15 +297,27 @@
     },
     "/businesses/{businessId}": {
       "schema": { "$ref": "#/entities/BusinessPage" },
-      "description": "Dedicated company storefront pages for professional sellers."
+      "description": "Dedicated company storefront pages for professional sellers (verified is server-locked)."
     },
     "/listings/{listingId}": {
       "schema": { "$ref": "#/entities/Listing" },
-      "description": "Classified listings across all categories with custom attributes, GPS coordinates, and promotions."
+      "description": "Classified listings across all categories with photos, safe meetup zones, custom attributes, GPS coordinates, and localized promotions."
+    },
+    "/listings/{listingId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ListingComment" },
+      "description": "Buyer Q&A comments and listing reviews."
     },
     "/users/{userId}/saved/{listingId}": {
       "schema": { "$ref": "#/entities/SavedListing" },
       "description": "Per-user saved/bookmarked marketplace listings."
+    },
+    "/users/{userId}/blocked/{blockedUserId}": {
+      "schema": { "$ref": "#/entities/BlockedUser" },
+      "description": "Per-user list of blocked sellers/buyers."
+    },
+    "/users/{userId}/checkouts/{checkoutId}": {
+      "schema": { "$ref": "#/entities/CheckoutReceipt" },
+      "description": "Per-user localized checkout receipts for plan upgrades and listing promotions."
     },
     "/conversations/{conversationId}": {
       "schema": { "$ref": "#/entities/Conversation" },
@@ -213,6 +326,18 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Real-time messages inside a buyer-seller conversation."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SafetyReport" },
+      "description": "Safety, scam, and abuse reports submitted by users."
+    },
+    "/verificationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Pending seller verification submissions reviewed out-of-band."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/EscrowOrder" },
+      "description": "Buyer-protected escrow orders tracking meetup, delivery confirmation, and fund release."
     }
   }
 }

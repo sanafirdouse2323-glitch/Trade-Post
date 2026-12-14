@@ -5,6 +5,8 @@ import android.util.Log
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.safeEnum
+import com.example.util.ParsedSvgDocument
+import com.example.util.SvgStudioUtils
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -30,7 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 
-private const val TAG = "TradePostAiService"
+private const val TAG = "LocalTrustAiService"
 private const val PRIMARY_MODEL_NAME = "gemini-4-hydrogen"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
 private const val IMAGE_MODEL_NAME = "gemini-nano-banana-2.1"
@@ -60,6 +62,7 @@ data class AiListingAnalysis(
     val suggestedDescription: String,
     val suggestedCategory: ListingCategory,
     val suggestedPrice: Double,
+    val currencyCode: String,
     val suggestedTags: List<String>,
     val tips: List<String>
 )
@@ -85,9 +88,10 @@ class TradePostAiService {
 
     private val chatSystemInstruction = content {
         text(
-            "You are TradePost AI, a helpful local classifieds, services, and community marketplace advisor. " +
-                "Help buyers compare local items, spot red flags, negotiate politely, and help sellers write " +
-                "clear, trustworthy listings with fair local pricing. Keep answers concise, practical, and honest."
+            "You are LocalTrust AI, a security-minded local classifieds, services, and community marketplace advisor. " +
+                "Help buyers compare local items, spot off-platform payment or phishing red flags, choose well-lit public " +
+                "Safe Meetup Zones, use in-app Buyer Protection Escrow, and help sellers write clear, trustworthy listings " +
+                "with fair local pricing in their local currency. Keep answers concise, practical, and honest."
         )
     }
 
@@ -145,9 +149,9 @@ class TradePostAiService {
             "suggestedDescription" to Schema.string(description = "Helpful marketplace description"),
             "suggestedCategory" to Schema.enumeration(
                 values = ListingCategory.entries.map { it.name },
-                description = "Best matching TradePost category"
+                description = "Best matching LocalTrust category"
             ),
-            "suggestedPrice" to Schema.double(description = "Fair local USD price estimate (0 if free/community)"),
+            "suggestedPrice" to Schema.double(description = "Fair local market price estimate in the requested local currency (0 if free/community)"),
             "suggestedTags" to Schema.array(
                 items = Schema.string(),
                 description = "Up to 5 short lowercase search tags"
@@ -283,10 +287,11 @@ class TradePostAiService {
         return false
     }
 
-    private fun stripJsonCodeFences(raw: String): String {
+    private fun stripCodeFences(raw: String): String {
         val trimmed = raw.trim()
         if (!trimmed.startsWith("```")) return trimmed
-        val withoutStart = trimmed.removePrefix("```json").removePrefix("```JSON").removePrefix("```").trimStart()
+        val firstNewline = trimmed.indexOf('\n')
+        val withoutStart = if (firstNewline >= 0) trimmed.substring(firstNewline + 1) else trimmed.removePrefix("```")
         val endIndex = withoutStart.lastIndexOf("```")
         return if (endIndex >= 0) withoutStart.substring(0, endIndex).trim() else withoutStart.trim()
     }
@@ -322,7 +327,7 @@ class TradePostAiService {
             content(if (isUser) "user" else "model") { text(msg) }
         }
         val contextualPrompt = if (marketplaceSnapshot.isNotBlank()) {
-            "Current TradePost marketplace context:\n$marketplaceSnapshot\n\nUser question: $userMessage"
+            "Current LocalTrust marketplace context:\n$marketplaceSnapshot\n\nUser question: $userMessage"
         } else {
             userMessage
         }
@@ -347,10 +352,16 @@ class TradePostAiService {
         description: String,
         category: ListingCategory,
         priceText: String,
+        currencyCode: String = "EUR",
+        currencySymbol: String = "€",
+        countryName: String = "Germany",
         photoBitmap: Bitmap? = null,
         docBytes: ByteArray? = null,
         docMimeType: String? = null
     ): AiListingAnalysis {
+        val cleanCurrency = currencyCode.trim().uppercase().ifBlank { "EUR" }
+        val cleanSymbol = currencySymbol.trim().ifBlank { "€" }
+        val cleanCountry = countryName.trim().ifBlank { "Local Market" }
         val promptContent = content {
             if (photoBitmap != null) {
                 image(photoBitmap)
@@ -360,15 +371,16 @@ class TradePostAiService {
             }
             text(
                 buildString {
-                    appendLine("Evaluate and/or draft a TradePost local marketplace listing.")
+                    appendLine("Evaluate and/or draft a LocalTrust classified listing in $cleanCountry.")
+                    appendLine("Local currency: $cleanCurrency ($cleanSymbol). ALL suggested prices must be strictly in $cleanCurrency, NOT USD unless the market is the United States.")
                     appendLine("Current category: ${category.name}")
                     if (title.isNotBlank()) appendLine("Current title: $title")
                     if (description.isNotBlank()) appendLine("Current description: $description")
-                    if (priceText.isNotBlank()) appendLine("Current price ($): $priceText")
+                    if (priceText.isNotBlank()) appendLine("Current asking price ($cleanCurrency $cleanSymbol): $priceText")
                     appendLine(
-                        "Return JSON scoring quality/trustworthiness (0-100), a short decision verdict " +
+                        "Return JSON scoring quality/completeness/safety (0-100), a short verdict " +
                             "('Ready', 'Needs Polish', or 'Review Price'), improved title/description, " +
-                            "best matching category, realistic local USD price, tags, and up to 3 tips."
+                            "best matching category, realistic local market price in $cleanCurrency ($cleanSymbol), tags, and up to 3 tips."
                     )
                 }
             )
@@ -385,7 +397,7 @@ class TradePostAiService {
             throw IllegalStateException("Model returned an empty analysis response.")
         }
 
-        val json = JSONObject(stripJsonCodeFences(jsonText))
+        val json = JSONObject(stripCodeFences(jsonText))
         val tagsArr = json.optJSONArray("suggestedTags")
         val tipsArr = json.optJSONArray("tips")
         return AiListingAnalysis(
@@ -395,6 +407,7 @@ class TradePostAiService {
             suggestedDescription = json.optString("suggestedDescription", description),
             suggestedCategory = safeEnum(json.optString("suggestedCategory"), category),
             suggestedPrice = json.optDouble("suggestedPrice", priceText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            currencyCode = cleanCurrency,
             suggestedTags = if (tagsArr != null) {
                 (0 until tagsArr.length()).mapNotNull { idx -> tagsArr.optString(idx).takeIf { it.isNotBlank() } }
             } else emptyList(),
@@ -411,13 +424,13 @@ class TradePostAiService {
         if (listings.isEmpty()) return emptyList()
         val catalogLines = listings.take(40).joinToString("\n") { item ->
             "- id=${item.id} | title=${item.title} | cat=${item.categoryEnum.shortLabel} | " +
-                "price=${item.formattedPrice} | area=${item.locationName} | " +
-                "verified=${item.sellerVerified} | rating=${item.sellerRating} | " +
+                "price=${item.formattedPrice} | area=${item.locationName} | safeZone=${item.safeZoneName} | " +
+                "escrow=${item.buyerProtectionEnabled} | rating=${item.sellerRating} | " +
                 "tags=${item.tags.joinToString(",")} | desc=${item.description.take(120)}"
         }
 
         val prompt = """
-            Match the buyer's request against the active TradePost listings below.
+            Match the buyer's request against the active LocalTrust listings below.
             Return only genuinely relevant matches sorted by matchScore (0-100) descending (max 8 matches).
             Buyer request: "$query"
 
@@ -436,7 +449,7 @@ class TradePostAiService {
             throw IllegalStateException("Model returned an empty match result.")
         }
 
-        val root = JSONObject(stripJsonCodeFences(jsonText))
+        val root = JSONObject(stripCodeFences(jsonText))
         val arr = root.optJSONArray("matches") ?: return emptyList()
         val validIds = listings.map { it.id }.toSet()
         return (0 until arr.length()).mapNotNull { i ->
@@ -472,6 +485,51 @@ class TradePostAiService {
             model.generateContent(query)
         }
 
+        return extractGroundedAnswer(response)
+    }
+
+    suspend fun runDeepValuationResearch(
+        itemQuery: String,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String
+    ): GroundedAnswer {
+        val prompt = """
+            Conduct deep market valuation research for selling or buying this item locally in $countryName:
+            Item: "$itemQuery"
+            
+            Provide a structured report using $currencyCode ($currencySymbol) for ALL prices:
+            1. Used / Resale Fair Market Price Band (Low / Median / Mint) in $currencyCode ($currencySymbol)
+            2. New Retail Benchmark & Depreciation Notes
+            3. Key Condition & Counterfeit Checks Before Handover
+            4. Optimal Pricing Strategy & Suggested Asking Price in $currencyCode ($currencySymbol)
+        """.trimIndent()
+        val response = runWithFallback(primarySearchGroundedModel, fallbackSearchGroundedModel) { model ->
+            model.generateContent(prompt)
+        }
+        return extractGroundedAnswer(response)
+    }
+
+    suspend fun findSafeMeetupAndRoute(
+        locationLabel: String,
+        categoryName: String,
+        latitude: Double?,
+        longitude: Double?
+    ): GroundedAnswer {
+        val prompt = """
+            Recommend 3 safe, well-lit, CCTV-monitored public meetup spots near "$locationLabel" for a LocalTrust $categoryName exchange
+            (such as police station lobbies, major transit stations, municipal plazas, or busy bank/shopping atriums).
+            For each spot include why it is safe for buyer-seller inspection, transit/parking access, and practical handover safety tips.
+        """.trimIndent()
+        val primary = createMapsGroundedModel(PRIMARY_MODEL_NAME, ThinkingLevel.LOW, latitude, longitude)
+        val fallback = createMapsGroundedModel(FALLBACK_MODEL_NAME, ThinkingLevel.MINIMAL, latitude, longitude)
+        val response = runWithFallback(primary, fallback) { model ->
+            model.generateContent(prompt)
+        }
+        return extractGroundedAnswer(response)
+    }
+
+    private fun extractGroundedAnswer(response: com.google.firebase.ai.type.GenerateContentResponse): GroundedAnswer {
         val text = response.text.orEmpty()
         if (text.isBlank()) {
             throw IllegalStateException("Grounded query returned an empty response.")
@@ -497,6 +555,40 @@ class TradePostAiService {
         }.distinctBy { it.uri }
 
         return GroundedAnswer(text = text, sources = sources)
+    }
+
+    suspend fun generateEditableSvgFlyer(
+        headline: String,
+        subtitle: String,
+        priceLabel: String,
+        locationLabel: String,
+        themeStyle: String
+    ): ParsedSvgDocument {
+        val prompt = """
+            Generate a clean, modern, layered SVG marketplace flyer strictly inside <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">...</svg>.
+            Use ONLY <g id="..."> groups containing simple <rect>, <circle>, and <text> elements with explicit x, y, width, height, rx/r, font-size, and 6-digit hex fill="#RRGGBB" attributes so every layer can be edited individually in-app.
+            Do NOT use CSS classes, <style>, gradients, paths, or markdown code fences.
+            Design style: $themeStyle
+            Include these text elements with meaningful id attributes:
+            - brand_badge: LOCALTRUST MARKETPLACE
+            - headline_text: ${headline.ifBlank { "Neighborhood Deal" }.take(38)}
+            - subtitle_text: ${subtitle.ifBlank { "Buyer Protection & Safe Meetup" }.take(54)}
+            - price_pill: ${priceLabel.ifBlank { "€180" }.take(18)}
+            - location_footer: ${locationLabel.ifBlank { "Mitte, Berlin" }.take(34)}
+        """.trimIndent()
+
+        val raw = runWithFallback(primaryGeneralModel, fallbackGeneralModel) { model ->
+            model.generateContent(prompt).text.orEmpty()
+        }
+        val cleaned = SvgStudioUtils.sanitizeSvgFragment(stripCodeFences(raw))
+        val parsed = SvgStudioUtils.parseSvg(cleaned)
+        return if (parsed.layers.isNotEmpty()) {
+            parsed
+        } else {
+            SvgStudioUtils.parseSvg(
+                SvgStudioUtils.defaultTemplateSvg(headline, subtitle, priceLabel, locationLabel)
+            )
+        }
     }
 
     suspend fun analyzeDocumentOrPhoto(
@@ -546,9 +638,9 @@ class TradePostAiService {
                 inlineData(audioBytes, audioMimeType)
                 text(
                     buildString {
-                        append("Transcribe this audio accurately. ")
+                        append("Transcribe this buyer-seller audio accurately. ")
                         if (targetLanguage != "Original") {
-                            append("Then translate the transcript naturally into $targetLanguage.")
+                            append("Then translate it naturally into $targetLanguage preserving prices and meetup details. Format cleanly as:\nOriginal: ...\nTranslation ($targetLanguage): ...")
                         }
                         if (inputText.isNotBlank()) {
                             append("\nAdditional context: $inputText")
@@ -587,9 +679,9 @@ class TradePostAiService {
         reviewComments: List<String>
     ): String {
         val prompt = buildString {
-            appendLine("Summarize the buyer credibility of this TradePost seller in 2-3 concise sentences.")
+            appendLine("Summarize the buyer credibility of this LocalTrust seller in 2-3 concise sentences.")
             appendLine("Seller: $sellerName ($accountTypeLabel)")
-            appendLine("Verification status: ${if (verified) "Verified" else "Unverified"}")
+            appendLine("Verification status: ${if (verified) "Independently Verified" else "Not Independently Verified"}")
             appendLine("Feedback tally: $positiveCount positive, $negativeCount negative")
             if (reviewComments.isNotEmpty()) {
                 appendLine("Recent reviews:")

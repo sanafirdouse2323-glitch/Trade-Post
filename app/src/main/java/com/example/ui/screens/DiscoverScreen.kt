@@ -201,12 +201,12 @@ fun DiscoverScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "TradePost",
+                        text = "LocalTrust",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Local classifieds, services & community",
+                        text = "Verified local classifieds, safe meetups & AI",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -815,97 +815,95 @@ private fun EmptyDiscoverState(
     onPostListingClick: () -> Unit,
     onSeedStarterClick: () -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 92.dp),
+    Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 92.dp)
     ) {
-        item {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(132.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+        ) {
+            AsyncImage(
+                model = R.drawable.img_hero_marketplace,
+                contentDescription = "Neighborhood market",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(132.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
-            ) {
-                AsyncImage(
-                    model = R.drawable.img_hero_marketplace,
-                    contentDescription = "Neighborhood market",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xB81C1917)),
-                                startY = 80f
-                            )
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xB81C1917)),
+                            startY = 80f
                         )
-                )
-                Text(
-                    text = if (hasActiveFilters) "No listings match those filters" else "Your local square is ready",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                )
-            }
+                    )
+            )
+            Text(
+                text = if (hasActiveFilters) "No listings match those filters" else "Your local square is ready",
+                style = MaterialTheme.typography.headlineSmall,
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+            )
         }
 
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = if (hasActiveFilters) {
-                            "Try clearing a category attribute filter, GPS radius, or search keyword to see more neighborhood listings."
-                        } else {
-                            "Post your first product, service, rental, or community notice—or add a starter pack of 5 mixed-category listings to explore search & custom filters immediately."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (hasActiveFilters) {
-                        Button(
-                            onClick = onClearFilters,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Clear Search & Filters")
-                        }
+                Text(
+                    text = if (hasActiveFilters) {
+                        "Try clearing a category attribute filter, GPS radius, or search keyword to see more neighborhood listings."
                     } else {
-                        Button(
-                            onClick = onPostListingClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("empty_post_listing_button")
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Post First Listing")
-                        }
-                        OutlinedButton(
-                            onClick = onSeedStarterClick,
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("seed_starter_listings_button")
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (isBusy) "Adding Listings..." else "Add 5 Starter Marketplace Listings")
-                        }
+                        "Post your first product, service, rental, or community notice—or add a starter pack of 5 mixed-category listings to explore search & custom filters immediately."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (hasActiveFilters) {
+                    Button(
+                        onClick = onClearFilters,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Clear Search & Filters")
+                    }
+                } else {
+                    Button(
+                        onClick = onPostListingClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("empty_post_listing_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Post First Listing")
+                    }
+                    OutlinedButton(
+                        onClick = onSeedStarterClick,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("seed_starter_listings_button")
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isBusy) "Adding Listings..." else "Add 5 Starter Marketplace Listings")
                     }
                 }
             }

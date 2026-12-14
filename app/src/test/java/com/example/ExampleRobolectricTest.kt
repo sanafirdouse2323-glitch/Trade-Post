@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -19,7 +20,10 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
+import com.example.model.MonetizationPlan
 import com.example.model.PriceType
+import com.example.model.PromotionTier
+import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatListingPrice
 import com.example.ui.components.RegionFormSelector
@@ -28,6 +32,7 @@ import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.ChatThreadScreen
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.MessagesInboxScreen
 import com.example.ui.screens.PostListingScreen
 import com.example.ui.screens.SellerStudioScreen
@@ -36,8 +41,11 @@ import com.example.ui.state.AiViewModel
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
 import com.example.ui.theme.TradePostTheme
+import com.example.util.QrCodeEncoder
+import com.example.util.SvgStudioUtils
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -56,7 +64,7 @@ class ExampleRobolectricTest {
     fun `read app name from context`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("TradePost", appName)
+        assertEquals("LocalTrust", appName)
     }
 
     @Test
@@ -163,8 +171,8 @@ class ExampleRobolectricTest {
                     availablePromoCredits = 3L,
                     isBusy = false,
                     onBack = {},
-                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true },
-                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> submitted = true },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
                 )
             }
         }
@@ -600,5 +608,100 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("chat_offer_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Attach Offer Amount (€)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `localized plan and boost pricing avoids hardcoded usd across currencies`() {
+        val eurBoost = PromotionTier.SPOTLIGHT.localizedOneTimePriceLabel("EUR", "DE")
+        val myrPlan = MonetizationPlan.PRO_BUSINESS.localizedMonthlyLabel("MYR", "MY")
+        val sekPlan = MonetizationPlan.LOCAL_PARTNER.localizedMonthlyLabel("SEK", "SE")
+
+        assertTrue("Expected EUR symbol in boost price: $eurBoost", eurBoost.startsWith("€"))
+        assertTrue("Expected RM prefix in plan price: $myrPlan", myrPlan.startsWith("RM "))
+        assertTrue("Expected kr suffix in Nordic plan: $sekPlan", sekPlan.contains("kr/mo"))
+        assertEquals(0.0, MarketplaceRegions.convertFromUsd(0.0, "EUR", "DE"), 0.001)
+    }
+
+    @Test
+    fun `safe meetup zones, scam detector, qr encoder, and svg studio layers work reliably`() {
+        val zones = MarketplaceRegions.safeMeetupZonesFor("DE", "Munich", "Schwabing", 48.1351, 11.5820)
+        assertTrue(zones.size >= 3)
+        assertTrue(zones.first().name.contains("Munich"))
+
+        val scamHits = ScamSafetyDetector.detectWarnings("Pay via gift card or WhatsApp me at https://bit.ly/3xFake")
+        assertTrue(scamHits.isNotEmpty())
+        assertTrue(ScamSafetyDetector.detectWarnings("Meet at Munich Central Station tomorrow at 4pm").isEmpty())
+
+        val qrMatrix = QrCodeEncoder.encode("https://localtrust.app/listing/sample-bike")
+        assertTrue(qrMatrix.size >= 21)
+        assertEquals(qrMatrix.size, qrMatrix[0].size)
+
+        val svgXml = SvgStudioUtils.defaultTemplateSvg("Nordic Bike", "Safe Meetup", "€240", "Berlin")
+        val parsed = SvgStudioUtils.parseSvg(svgXml)
+        assertTrue(parsed.layers.any { it.id == "headline_text" && it.textContent == "Nordic Bike" })
+        val edited = parsed.copy(
+            layers = parsed.layers.map {
+                if (it.id == "headline_text") it.copy(textContent = "Updated Bike", fillHex = "#FDE68A") else it
+            }
+        )
+        val rebuilt = SvgStudioUtils.buildSvgFromLayers(edited)
+        assertTrue(rebuilt.contains("Updated Bike"))
+        assertTrue(rebuilt.contains("#FDE68A"))
+    }
+
+    @Test
+    fun `listing detail renders category navigation, qr code, safe meetup, and safety alert`() {
+        val sample = Listing(
+            id = "detail_1",
+            sellerId = "seller_de",
+            sellerName = "Clara Tech",
+            title = "Brompton Folding Bike",
+            description = "Clean 6-speed commuter bike. Ask for wire transfer only on suspicious ads? No!",
+            category = ListingCategory.VEHICLES.name,
+            price = 780.0,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            countryName = "Germany",
+            city = "Berlin",
+            locality = "Mitte",
+            locationName = "Mitte, Berlin",
+            safeZoneName = "Berlin Police Precinct Safe-Exchange Zone",
+            buyerProtectionEnabled = true
+        )
+        val seller = SellerProfile(
+            id = "seller_de",
+            userId = "seller_de",
+            displayName = "Clara Tech",
+            verified = true,
+            verificationMethod = "ID Checked"
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ListingDetailScreen(
+                    listing = sample,
+                    isSaved = false,
+                    isOwnListing = false,
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onToggleSave = {},
+                    onViewSeller = { _, _ -> },
+                    onSendInquiry = { _, _ -> },
+                    onEditListing = {},
+                    onPromoteListing = { _, _ -> },
+                    onMarkSold = {},
+                    onDeleteListing = {},
+                    sellerProfile = seller,
+                    currentUserId = "buyer_1"
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertTrue(composeRule.onAllNodesWithText("Brompton Folding Bike").fetchSemanticsNodes().isNotEmpty())
+        composeRule.onNodeWithText("€780").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scam_warning_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("listing_qr_code").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("report_listing_button").performScrollTo().assertIsDisplayed()
+        assertFalse(sample.sellerId == "buyer_1")
     }
 }

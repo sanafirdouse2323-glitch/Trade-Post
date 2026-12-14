@@ -45,6 +45,43 @@ object MapsLauncher {
         }
     }
 
+    fun openDirectionsInGoogleMaps(
+        context: Context,
+        latitude: Double?,
+        longitude: Double?,
+        destinationLabel: String,
+        onError: (String) -> Unit = {}
+    ) {
+        try {
+            val encoded = Uri.encode(destinationLabel.ifBlank { "Meetup Spot" })
+            val navUri = if (latitude != null && longitude != null) {
+                Uri.parse("google.navigation:q=$latitude,$longitude")
+            } else {
+                Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded")
+            }
+            val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (navIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(navIntent)
+            } else {
+                val webDirUri = if (latitude != null && longitude != null) {
+                    Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude")
+                } else {
+                    Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded")
+                }
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, webDirUri).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Unable to launch directions", e)
+            onError(e.localizedMessage ?: "No Maps or browser app available for directions.")
+        }
+    }
+
     fun openUrl(
         context: Context,
         url: String,

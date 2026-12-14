@@ -1,18 +1,27 @@
 package com.example.data
 
+import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
+import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
 import com.example.model.ProfileReview
 import com.example.model.PromotionTier
+import com.example.model.ReportReason
+import com.example.model.ReportTargetType
 import com.example.model.ReviewSentiment
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
+import com.example.model.VerificationMethodOption
+import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
 import kotlinx.coroutines.flow.Flow
 
@@ -25,9 +34,14 @@ interface MarketplaceDataSource {
     fun observeSellerProfile(userId: String): Flow<SellerProfile?>
     fun observeBusinessPage(businessId: String): Flow<BusinessPage?>
     fun observeProfileReviews(targetUserId: String): Flow<List<ProfileReview>>
+    fun observeListingComments(listingId: String): Flow<List<ListingComment>>
     fun observeConversations(userId: String): Flow<List<Conversation>>
     fun observeConversation(conversationId: String): Flow<Conversation?>
     fun observeMessages(conversationId: String): Flow<List<ChatMessage>>
+    fun observeBlockedUsers(userId: String): Flow<List<BlockedUser>>
+    fun observeVerificationRequests(userId: String): Flow<List<VerificationRequest>>
+    fun observeCheckoutReceipts(userId: String): Flow<List<CheckoutReceipt>>
+    fun observeEscrowOrders(userId: String): Flow<List<EscrowOrder>>
 
     suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?>
     suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?>
@@ -48,9 +62,10 @@ interface MarketplaceDataSource {
         locality: String = ""
     ): Result<Unit>
 
-    suspend fun setSellerVerification(
-        verified: Boolean,
-        verificationMethod: String
+    suspend fun submitVerificationRequest(
+        method: VerificationMethodOption,
+        submittedNote: String,
+        countryCode: String
     ): Result<Unit>
 
     suspend fun saveBusinessPage(
@@ -93,7 +108,10 @@ interface MarketplaceDataSource {
         state: String = "",
         city: String = "",
         locality: String = "",
-        currencyCode: String = ""
+        currencyCode: String = "",
+        photoUrls: List<String> = emptyList(),
+        safeZoneName: String = "",
+        buyerProtectionEnabled: Boolean = true
     ): Result<String>
 
     suspend fun updateListing(
@@ -114,14 +132,22 @@ interface MarketplaceDataSource {
         state: String = "",
         city: String = "",
         locality: String = "",
-        currencyCode: String = ""
+        currencyCode: String = "",
+        photoUrls: List<String> = emptyList(),
+        safeZoneName: String = "",
+        buyerProtectionEnabled: Boolean = true
     ): Result<Unit>
+
+    suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit>
 
     suspend fun promoteListing(
         listingId: String,
         tier: PromotionTier,
         sellerProfile: SellerProfile,
-        payOneTime: Boolean = false
+        payOneTime: Boolean = false,
+        currencyCode: String = "",
+        countryCode: String = "",
+        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout"
     ): Result<Unit>
 
     suspend fun markListingSold(listingId: String): Result<Unit>
@@ -130,7 +156,10 @@ interface MarketplaceDataSource {
     suspend fun selectMonetizationPlan(
         plan: MonetizationPlan,
         currentCredits: Long,
-        hasBusinessPage: Boolean
+        hasBusinessPage: Boolean,
+        currencyCode: String = "",
+        countryCode: String = "",
+        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout"
     ): Result<Unit>
 
     suspend fun submitProfileReview(
@@ -140,6 +169,14 @@ interface MarketplaceDataSource {
         sentiment: ReviewSentiment,
         comment: String,
         listingTitle: String = ""
+    ): Result<Unit>
+
+    suspend fun postListingComment(
+        listingId: String,
+        authorName: String,
+        text: String,
+        commentKind: String = "QUESTION",
+        rating: Int? = null
     ): Result<Unit>
 
     suspend fun toggleSaveListing(listing: Listing, currentlySaved: Boolean): Result<Unit>
@@ -156,6 +193,34 @@ interface MarketplaceDataSource {
         senderName: String,
         text: String,
         offerPrice: Double?
+    ): Result<Unit>
+
+    suspend fun submitSafetyReport(
+        targetType: ReportTargetType,
+        targetId: String,
+        targetLabel: String,
+        reason: ReportReason,
+        details: String
+    ): Result<Unit>
+
+    suspend fun blockUser(
+        blockedUserId: String,
+        blockedName: String,
+        reason: String = ""
+    ): Result<Unit>
+
+    suspend fun unblockUser(blockedUserId: String): Result<Unit>
+
+    suspend fun createEscrowOrder(
+        listing: Listing,
+        buyerName: String,
+        safeZoneName: String
+    ): Result<String>
+
+    suspend fun advanceEscrowOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        safeZoneName: String? = null
     ): Result<Unit>
 
     suspend fun seedStarterCatalog(
