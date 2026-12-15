@@ -280,12 +280,23 @@ service cloud.firestore {
     }
 
     function isValidListingSellerBusinessBinding(data, uid) {
-      return (data.sellerAccountType == 'PERSONAL' && !('businessId' in data)) ||
-             (data.sellerAccountType == 'BUSINESS' &&
-              ('businessId' in data) &&
-              data.businessId == uid &&
-              exists(/databases/$(database)/documents/businesses/$(uid)) &&
-              get(/databases/$(database)/documents/businesses/$(uid)).data.active == true);
+      return exists(/databases/$(database)/documents/sellers/$(uid)) &&
+             (
+               (data.sellerAccountType == 'PERSONAL' &&
+                !('businessId' in data) &&
+                data.sellerName == get(/databases/$(database)/documents/sellers/$(uid)).data.displayName &&
+                !(get(/databases/$(database)/documents/sellers/$(uid)).data.accountType == 'BUSINESS' &&
+                  exists(/databases/$(database)/documents/businesses/$(uid)) &&
+                  get(/databases/$(database)/documents/businesses/$(uid)).data.active == true)) ||
+               (data.sellerAccountType == 'BUSINESS' &&
+                get(/databases/$(database)/documents/sellers/$(uid)).data.accountType == 'BUSINESS' &&
+                ('businessId' in data) &&
+                data.businessId == uid &&
+                exists(/databases/$(database)/documents/businesses/$(uid)) &&
+                get(/databases/$(database)/documents/businesses/$(uid)).data.ownerId == uid &&
+                get(/databases/$(database)/documents/businesses/$(uid)).data.active == true &&
+                data.sellerName == get(/databases/$(database)/documents/businesses/$(uid)).data.businessName)
+             );
     }
 
     function isValidSellerPromoCredits(data, uid) {
@@ -444,7 +455,7 @@ service cloud.firestore {
                        request.resource.data.sellerId == resource.data.sellerId &&
                        request.resource.data.createdAt == resource.data.createdAt &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'sellerLastSeenAt', 'updatedAt']) &&
-                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['sellerAccountType', 'businessId']) ||
+                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['sellerName', 'sellerAccountType', 'businessId']) ||
                         isValidListingSellerBusinessBinding(request.resource.data, request.auth.uid)) &&
                        (!('photoUrls' in request.resource.data) || isValidPhotoList(request.resource.data.photoUrls, 140000)) &&
                        isValidTagList(request.resource.data.tags) &&
