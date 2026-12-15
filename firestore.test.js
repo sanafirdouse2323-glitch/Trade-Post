@@ -502,6 +502,14 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
     })
   );
 
+  // A seller cannot rename an existing listing to impersonate another business.
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_1").update({
+      sellerName: "Impersonated Premium Store",
+      updatedAt: pastDate(4100),
+    })
+  );
+
   // Cannot upgrade to ONE_TIME_PAID on update either
   await assertFails(
     aliceDb.collection("listings").doc("listing_1").update({
@@ -1172,7 +1180,7 @@ test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized
 
 // --- 9. Multi-Index Array Validation, RESERVED Status, and Lazy Media Subcollection ---
 
-test("Array validation checks indices 1..4/7, RESERVED listing transitions work, and /listings/{id}/media is owner-write protected", async () => {
+test("Array validation, seller identity, transaction-owned RESERVED state, and owner-write media rules", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
@@ -1185,6 +1193,30 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
       accountType: "PERSONAL",
       monetizationPlan: "FREE",
       promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Seller names on personal listings must match the authenticated seller profile.
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_spoofed_personal_name").set({
+      sellerId: ALICE_UID,
+      sellerName: "Impersonated Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Impersonated Seller Listing",
+      description: "The seller name does not match the authoritative profile.",
+      category: "PRODUCTS",
+      price: 60.0,
+      priceType: "FIXED",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: [],
+      seoSlug: "impersonated-seller",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
       createdAt: ts,
       updatedAt: ts,
     })
