@@ -131,7 +131,7 @@ service cloud.firestore {
 
     function isValidListingCore(data) {
       return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
-             data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 60 &&
+             data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 80 &&
              data.sellerAccountType in ['PERSONAL', 'BUSINESS'] &&
              (!('businessId' in data) || (data.businessId is string && data.businessId.size() >= 1 && data.businessId.size() <= 128)) &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
