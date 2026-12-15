@@ -186,6 +186,12 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSellerListingStatusTransition(oldStatus, newStatus) {
+      return newStatus == oldStatus ||
+             (oldStatus == 'ACTIVE' && newStatus in ['PAUSED', 'SOLD']) ||
+             (oldStatus == 'PAUSED' && newStatus in ['ACTIVE', 'SOLD']);
+    }
+
     function isValidListingComment(data) {
       return data.listingId is string && data.listingId.size() >= 1 && data.listingId.size() <= 128 &&
              data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
@@ -434,6 +440,7 @@ service cloud.firestore {
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
                        resource.data.status != 'SOLD' &&
+                       resource.data.status != 'RESERVED' &&
                        request.resource.data.sellerId == resource.data.sellerId &&
                        request.resource.data.createdAt == resource.data.createdAt &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'sellerLastSeenAt', 'updatedAt']) &&
@@ -442,6 +449,7 @@ service cloud.firestore {
                        (!('photoUrls' in request.resource.data) || isValidPhotoList(request.resource.data.photoUrls, 140000)) &&
                        isValidTagList(request.resource.data.tags) &&
                        isValidListingUpdateCore(request.resource.data) &&
+                       isValidSellerListingStatusTransition(resource.data.status, request.resource.data.status) &&
                        (
                          (request.resource.data.status == 'SOLD' &&
                           request.resource.data.promoted == false &&
