@@ -446,6 +446,31 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
     })
   );
 
+  // A client cannot attach the genuine business ID while publishing a fabricated business name.
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_spoofed_business_name").set({
+      sellerId: ALICE_UID,
+      sellerName: "Impersonated Premium Store",
+      sellerAccountType: "BUSINESS",
+      businessId: ALICE_UID,
+      title: "Misrepresented Business Listing",
+      description: "The display name does not match the owner's business page.",
+      category: "PRODUCTS",
+      price: 50.0,
+      priceType: "FIXED",
+      locationName: "Maple District",
+      attributes: {},
+      tags: [],
+      seoSlug: "misrepresented-business",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
   await assertSucceeds(
     aliceDb.collection("listings").doc("listing_1").set({
       sellerId: ALICE_UID,
@@ -1078,6 +1103,19 @@ test("Regional fields (DE, GB, MY, SE, NO, FI) & currencyCode succeed; oversized
   const ts = pastDate(5000);
 
   await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Nordic Wood",
+      neighborhood: "Södermalm",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(
     aliceDb.collection("listings").doc("listing_se_1").set({
       sellerId: ALICE_UID,
       sellerName: "Nordic Wood",
@@ -1138,6 +1176,19 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      neighborhood: "Mitte",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
 
   // Reject listing with valid index 0 but oversized photoUrls[1]
   const oversizedStr = "a".repeat(140005);
