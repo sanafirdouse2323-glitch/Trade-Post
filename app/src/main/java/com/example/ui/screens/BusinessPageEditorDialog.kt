@@ -1,0 +1,666 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
+import com.example.location.LocationHelper
+import com.example.model.BusinessPage
+import com.example.model.ListingCategory
+import com.example.model.LocationPrivacyHelper
+import com.example.model.MarketplaceRegions
+import com.example.model.SellerProfile
+import com.example.model.toSeoSlug
+import com.example.ui.components.RegionFormSelector
+import com.example.ui.components.RegionSelection
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+@Composable
+internal fun EditSellerProfileDialog(
+    profile: SellerProfile,
+    hasActiveBusiness: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, Double?, Double?, RegionSelection) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var displayName by remember { mutableStateOf(profile.displayName) }
+    var bio by remember { mutableStateOf(profile.bio) }
+    var profRegion by remember {
+        mutableStateOf(
+            RegionSelection.fromFields(
+                countryCode = profile.countryCode,
+                countryName = profile.countryName,
+                state = profile.state,
+                city = profile.city,
+                locality = profile.locality,
+                fallbackLocationName = profile.neighborhood
+            )
+        )
+    }
+    var neighborhood by remember { mutableStateOf(profile.neighborhood) }
+    var responseRate by remember { mutableStateOf(profile.responseRate) }
+    var profLat by remember { mutableStateOf(profile.latitude) }
+    var profLon by remember { mutableStateOf(profile.longitude) }
+    var locatingProfileGps by remember { mutableStateOf(false) }
+    var gpsProfileHint by remember { mutableStateOf<String?>(null) }
+    var showProfileErrors by remember { mutableStateOf(false) }
+
+    fun captureProfileGps() {
+        if (locatingProfileGps) return
+        scope.launch {
+            locatingProfileGps = true
+            gpsProfileHint = null
+            try {
+                val res = LocationHelper.fetchCurrentLocation(context)
+                res.onSuccess { loc ->
+                    profLat = loc.latitude
+                    profLon = loc.longitude
+                    if (loc.neighborhoodLabel.isNotBlank()) {
+                        neighborhood = loc.neighborhoodLabel
+                    }
+                    val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
+                    if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
+                        profRegion = RegionSelection.fromFields(
+                            countryCode = loc.countryCode ?: profRegion.countryCode,
+                            countryName = gpsCountry?.name ?: profRegion.countryName,
+                            state = loc.stateName ?: profRegion.state,
+                            city = loc.cityName ?: profRegion.city,
+                            locality = loc.localityName ?: profRegion.locality,
+                            fallbackLocationName = loc.neighborhoodLabel.ifBlank { neighborhood },
+                            fallbackCountryCode = profRegion.countryCode
+                        )
+                    }
+                    gpsProfileHint = if (loc.neighborhoodLabel.isNotBlank()) {
+                        "Area locked: ${loc.neighborhoodLabel}"
+                    } else {
+                        LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)
+                    }
+                }.onFailure { err ->
+                    gpsProfileHint = err.localizedMessage ?: "Unable to read GPS"
+                }
+            } finally {
+                locatingProfileGps = false
+            }
+        }
+    }
+
+    val profileGpsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms.values.any { it } || LocationHelper.hasLocationPermission(context)) {
+            captureProfileGps()
+        } else {
+            gpsProfileHint = "Location permission denied"
+        }
+    }
+
+    val nameInvalid = displayName.trim().length < 2
+    val hoodInvalid = neighborhood.trim().isEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit Seller Profile") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { if (it.length <= 60) displayName = it },
+                    label = { Text("Display Name") },
+                    isError = showProfileErrors && nameInvalid,
+                    supportingText = if (showProfileErrors && nameInvalid) {
+                        { Text("Enter at least 2 characters") }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                RegionFormSelector(
+                    selection = profRegion,
+                    onSelectionChange = { next ->
+                        profRegion = next
+                        if (next.locationName.isNotBlank()) {
+                            neighborhood = next.locationName
+                        }
+                    }
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = neighborhood,
+                        onValueChange = { if (it.length <= 80) neighborhood = it },
+                        label = { Text("Locality / Neighborhood") },
+                        isError = showProfileErrors && hoodInvalid,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (LocationHelper.hasLocationPermission(context)) {
+                                captureProfileGps()
+                            } else {
+                                profileGpsLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                            }
+                        },
+                        enabled = !locatingProfileGps,
+                        modifier = Modifier.testTag("profile_use_gps_button")
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = "Use GPS", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (locatingProfileGps) "..." else "GPS")
+                    }
+                }
+                if (gpsProfileHint != null || (profLat != null && profLon != null)) {
+                    val publicLat = LocationPrivacyHelper.roundCoordinate(profLat)
+                    val publicLon = LocationPrivacyHelper.roundCoordinate(profLon)
+                    Text(
+                        text = gpsProfileHint ?: "Public area rounded to ~1.1 km (${String.format(Locale.US, "%.2f", publicLat)}, ${String.format(Locale.US, "%.2f", publicLon)}); exact GPS kept private",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+                OutlinedTextField(
+                    value = bio,
+                    onValueChange = { if (it.length <= 300) bio = it },
+                    label = { Text("Seller Bio") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = responseRate,
+                    onValueChange = { if (it.length <= 50) responseRate = it },
+                    label = { Text("Response Speed") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = if (hasActiveBusiness) {
+                        "Business Profile is currently active via your Business Page."
+                    } else {
+                        "Want a company storefront? Create a Business Page under Plans & Biz."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (nameInvalid || hoodInvalid) {
+                        showProfileErrors = true
+                    } else {
+                        onSave(displayName, bio, neighborhood, responseRate, profLat, profLon, profRegion)
+                    }
+                }
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun BusinessPageEditorDialog(
+    profile: SellerProfile,
+    businessPage: BusinessPage?,
+    onDismiss: () -> Unit,
+    onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection) -> Unit,
+    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)?
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var bizName by remember { mutableStateOf(businessPage?.businessName ?: "") }
+    var tagline by remember { mutableStateOf(businessPage?.tagline ?: "") }
+    var desc by remember { mutableStateOf(businessPage?.description ?: "") }
+    var catFocus by remember { mutableStateOf(businessPage?.categoryEnum ?: ListingCategory.SERVICES) }
+    var bizRegion by remember {
+        mutableStateOf(
+            RegionSelection.fromFields(
+                countryCode = businessPage?.countryCode?.ifBlank { profile.countryCode } ?: profile.countryCode,
+                countryName = businessPage?.countryName?.ifBlank { profile.countryName } ?: profile.countryName,
+                state = businessPage?.state?.ifBlank { profile.state } ?: profile.state,
+                city = businessPage?.city?.ifBlank { profile.city } ?: profile.city,
+                locality = businessPage?.locality?.ifBlank { profile.locality } ?: profile.locality,
+                fallbackLocationName = businessPage?.neighborhood ?: profile.neighborhood
+            )
+        )
+    }
+    var bizNeighborhood by remember { mutableStateOf(businessPage?.neighborhood ?: profile.neighborhood) }
+    var bizLat by remember { mutableStateOf(businessPage?.latitude ?: profile.latitude) }
+    var bizLon by remember { mutableStateOf(businessPage?.longitude ?: profile.longitude) }
+    var locatingBizGps by remember { mutableStateOf(false) }
+    var bizGpsHint by remember { mutableStateOf<String?>(null) }
+
+    fun captureBizGps() {
+        if (locatingBizGps) return
+        scope.launch {
+            locatingBizGps = true
+            bizGpsHint = null
+            try {
+                val res = LocationHelper.fetchCurrentLocation(context)
+                res.onSuccess { loc ->
+                    bizLat = loc.latitude
+                    bizLon = loc.longitude
+                    if (loc.neighborhoodLabel.isNotBlank()) {
+                        bizNeighborhood = loc.neighborhoodLabel
+                    }
+                    val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
+                    if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
+                        bizRegion = RegionSelection.fromFields(
+                            countryCode = loc.countryCode ?: bizRegion.countryCode,
+                            countryName = gpsCountry?.name ?: bizRegion.countryName,
+                            state = loc.stateName ?: bizRegion.state,
+                            city = loc.cityName ?: bizRegion.city,
+                            locality = loc.localityName ?: bizRegion.locality,
+                            fallbackLocationName = loc.neighborhoodLabel.ifBlank { bizNeighborhood },
+                            fallbackCountryCode = bizRegion.countryCode
+                        )
+                    }
+                    bizGpsHint = if (loc.neighborhoodLabel.isNotBlank()) {
+                        "Area locked: ${loc.neighborhoodLabel}"
+                    } else {
+                        LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)
+                    }
+                }.onFailure { err ->
+                    bizGpsHint = err.localizedMessage ?: "Unable to read GPS"
+                }
+            } finally {
+                locatingBizGps = false
+            }
+        }
+    }
+
+    val bizGpsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms.values.any { it } || LocationHelper.hasLocationPermission(context)) {
+            captureBizGps()
+        } else {
+            bizGpsHint = "Location permission denied"
+        }
+    }
+
+    var hours by remember { mutableStateOf(businessPage?.hoursText ?: "Mon–Sat · 9am – 6pm") }
+    var handle by remember { mutableStateOf(businessPage?.websiteOrHandle ?: "") }
+    var tagsInput by remember { mutableStateOf(businessPage?.serviceTags?.joinToString(", ") ?: "local-pro, fast-quote") }
+    var isActive by remember { mutableStateOf(businessPage?.active ?: true) }
+    var bannerUrl by remember { mutableStateOf(businessPage?.bannerUrl ?: "") }
+    var logoUrl by remember { mutableStateOf(businessPage?.logoUrl ?: "") }
+    var bizMediaError by remember { mutableStateOf<String?>(null) }
+    var showBizErrors by remember { mutableStateOf(false) }
+
+    val bannerPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri)
+                    .onSuccess {
+                        bannerUrl = it
+                        bizMediaError = null
+                    }
+                    .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load banner photo" }
+            }
+        }
+    }
+    val logoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.encodeCoverThumbnailDataUri(context, uri)
+                    .onSuccess {
+                        logoUrl = it
+                        bizMediaError = null
+                    }
+                    .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load logo photo" }
+            }
+        }
+    }
+
+    val bizNameInvalid = bizName.trim().length < 2
+    val bizHoodInvalid = bizNeighborhood.trim().isEmpty()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (businessPage != null) "Edit Business Page" else "Launch Business Page") },
+        text = {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.heightIn(max = 420.dp)
+            ) {
+                item {
+                    OutlinedTextField(
+                        value = bizName,
+                        onValueChange = { if (it.length <= 80) bizName = it },
+                        label = { Text("Company / Studio Name") },
+                        isError = showBizErrors && bizNameInvalid,
+                        supportingText = if (showBizErrors && bizNameInvalid) {
+                            { Text("Enter at least 2 characters") }
+                        } else null,
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("biz_name_input")
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = tagline,
+                        onValueChange = { tagline = it },
+                        label = { Text("Short Tagline") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = desc,
+                        onValueChange = { desc = it },
+                        label = { Text("About Your Business") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ListingCategory.entries.forEach { cat ->
+                            FilterChip(
+                                selected = catFocus == cat,
+                                onClick = { catFocus = cat },
+                                label = { Text(cat.shortLabel) }
+                            )
+                        }
+                    }
+                }
+                item {
+                    RegionFormSelector(
+                        selection = bizRegion,
+                        onSelectionChange = { next ->
+                            bizRegion = next
+                            if (next.locationName.isNotBlank()) {
+                                bizNeighborhood = next.locationName
+                            }
+                        }
+                    )
+                }
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = bizNeighborhood,
+                            onValueChange = { bizNeighborhood = it },
+                            label = { Text("Service Area / Locality") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                if (LocationHelper.hasLocationPermission(context)) {
+                                    captureBizGps()
+                                } else {
+                                    bizGpsLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                                }
+                            },
+                            enabled = !locatingBizGps
+                        ) {
+                            Icon(Icons.Filled.MyLocation, contentDescription = "Use GPS", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (locatingBizGps) "..." else "GPS")
+                        }
+                    }
+                    if (bizGpsHint != null || (bizLat != null && bizLon != null)) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val publicBizLat = LocationPrivacyHelper.roundCoordinate(bizLat)
+                        val publicBizLon = LocationPrivacyHelper.roundCoordinate(bizLon)
+                        Text(
+                            text = bizGpsHint ?: "Public service pin rounded to ~1.1 km (${String.format(Locale.US, "%.2f", publicBizLat)}, ${String.format(Locale.US, "%.2f", publicBizLon)}); exact GPS kept private",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                item {
+                    OutlinedTextField(
+                        value = hours,
+                        onValueChange = { hours = it },
+                        label = { Text("Operating Hours") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = { handle = it },
+                        label = { Text("Website or Social Handle") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    OutlinedTextField(
+                        value = tagsInput,
+                        onValueChange = { tagsInput = it },
+                        label = { Text("Specialty Tags (comma-separated)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Show in Business Directory", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = isActive, onCheckedChange = { isActive = it })
+                    }
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Storefront Branding (Banner & Logo)", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("biz_pick_banner_button")
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (bannerUrl.isBlank()) "Banner" else "Change Banner", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("biz_pick_logo_button")
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (logoUrl.isBlank()) "Logo" else "Change Logo", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (bannerUrl.isNotBlank() || logoUrl.isNotBlank()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (logoUrl.isNotBlank()) {
+                                    Box(modifier = Modifier.size(44.dp)) {
+                                        AsyncImage(
+                                            model = MediaPickerUtils.decodeDisplayModel(logoUrl),
+                                            contentDescription = "Business logo preview",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        )
+                                    }
+                                }
+                                if (bannerUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = MediaPickerUtils.decodeDisplayModel(bannerUrl),
+                                        contentDescription = "Business banner preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        bannerUrl = ""
+                                        logoUrl = ""
+                                    }
+                                ) {
+                                    Text("Clear", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        if (!bizMediaError.isNullOrBlank()) {
+                            Text(
+                                text = bizMediaError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+                item {
+                    Text(
+                        text = "SEO Link: https://localtrust.app/b/${toSeoSlug(bizName.ifBlank { "my-studio" })}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (bizNameInvalid || bizHoodInvalid) {
+                        showBizErrors = true
+                    } else {
+                        val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+                        if (onSaveBusinessPageFull != null) {
+                            onSaveBusinessPageFull(
+                                bizName,
+                                tagline,
+                                desc,
+                                catFocus,
+                                bizNeighborhood,
+                                hours,
+                                handle,
+                                tags,
+                                isActive,
+                                bizLat,
+                                bizLon,
+                                bizRegion,
+                                bannerUrl,
+                                logoUrl
+                            )
+                        } else {
+                            onSaveBusinessPage(
+                                bizName,
+                                tagline,
+                                desc,
+                                catFocus,
+                                bizNeighborhood,
+                                hours,
+                                handle,
+                                tags,
+                                isActive,
+                                bizLat,
+                                bizLon,
+                                bizRegion
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("save_business_page_button")
+            ) {
+                Text("Publish")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}

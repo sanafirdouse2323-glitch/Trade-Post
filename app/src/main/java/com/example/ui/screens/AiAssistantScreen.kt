@@ -149,16 +149,7 @@ fun AiAssistantScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Powered by Firebase AI Logic & Gemini",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
+                title = { Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("ai_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -181,7 +172,7 @@ fun AiAssistantScreen(
                 .navigationBarsPadding()
         ) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -201,15 +192,17 @@ fun AiAssistantScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 6.dp),
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 4.dp),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(
-                    text = "AI Notice: Prompts, photos, PDFs, and recorded audio clips are processed via Gemini AI. Avoid uploading sensitive IDs or payment details.",
+                    text = "AI Notice: Shared prompts & media use Gemini AI. Avoid sensitive IDs or bank details.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 )
             }
 
@@ -432,8 +425,8 @@ private fun AiMatchAndGroundTab(
             .fillMaxSize()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Smart Search & Match against TradePost Listings
         Surface(
@@ -441,18 +434,14 @@ private fun AiMatchAndGroundTab(
             shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Smart Search & Listing Match", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Describe what you need in plain language to rank matching local ads.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 OutlinedTextField(
                     value = matchQuery,
                     onValueChange = { matchQuery = it },
                     label = { Text("What are you looking for?") },
-                    placeholder = { Text("e.g. reliable commuter bike or weekend carpenter") },
+                    placeholder = { Text("Describe needs (e.g. commuter bike or carpenter)") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("ai_smart_match_input")
                 )
                 Button(

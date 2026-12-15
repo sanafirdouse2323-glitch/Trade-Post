@@ -84,8 +84,6 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
-import com.example.model.formatDistance
-import com.example.model.haversineDistanceKm
 import com.example.ui.components.CategoryFilterBar
 import com.example.ui.components.ListingCard
 import com.example.ui.components.PromotedSpotlightCard
@@ -179,23 +177,22 @@ fun DiscoverScreen(
     }
 
     val hasGps = filterState.userLatitude != null && filterState.userLongitude != null
-    val activeFilterCount = (if (filterState.maxPrice != null) 1 else 0) +
-        (if (filterState.onlyBusinessSellers) 1 else 0) +
-        (if (filterState.onlySaved) 1 else 0) +
-        (if (filterState.maxDistanceKm != null) 1 else 0) +
-        filterState.attributeFilters.size +
-        (if (filterState.sortOption != SortOption.FEATURED_FIRST) 1 else 0)
-
-    fun distanceLabelFor(item: Listing): String? {
-        val uLat = filterState.userLatitude ?: return null
-        val uLon = filterState.userLongitude ?: return null
-        val iLat = item.latitude ?: return null
-        val iLon = item.longitude ?: return null
-        val usesKm = MarketplaceRegions.usesKilometers(
-            item.countryCode.ifBlank { filterState.selectedCountryCode }
-        )
-        return formatDistance(haversineDistanceKm(uLat, uLon, iLat, iLon), usesKm)
+    val activeFilterCount = remember(filterState) {
+        (if (filterState.maxPrice != null) 1 else 0) +
+            (if (filterState.onlyBusinessSellers) 1 else 0) +
+            (if (filterState.onlySaved) 1 else 0) +
+            (if (filterState.maxDistanceKm != null) 1 else 0) +
+            filterState.attributeFilters.size +
+            (if (filterState.sortOption != SortOption.FEATURED_FIRST) 1 else 0)
     }
+
+    fun distanceLabelFor(item: Listing): String? = LocationHelper.computeDistanceLabel(
+        fromLat = filterState.userLatitude,
+        fromLon = filterState.userLongitude,
+        toLat = item.latitude,
+        toLon = item.longitude,
+        countryCode = item.countryCode.ifBlank { filterState.selectedCountryCode }
+    )
 
     Column(
         modifier = modifier
@@ -471,93 +468,66 @@ fun DiscoverScreen(
 
         }
 
-        // Main Feed Content
-        when (listingsState) {
-            is UiState.Loading -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    DiscoverFilterBars(
-                        filterState = filterState,
-                        onSelectCountry = onSelectCountry,
-                        onSelectState = onSelectState,
-                        onSelectCity = onSelectCity,
-                        onSelectLocality = onSelectLocality,
-                        onClearLocation = onClearLocation,
-                        onSelectCategoryL1 = onSelectCategoryL1,
-                        onSelectCategoryL2 = onSelectCategoryL2,
-                        onSelectCategoryL3 = onSelectCategoryL3,
-                        onSelectCategoryL4 = onSelectCategoryL4,
-                        onSelectCategoryPath = onSelectCategoryPath,
-                        onClearCategoryHierarchy = onClearCategoryHierarchy,
-                        onToggleAttribute = onToggleAttribute
-                    )
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                }
+        // Unified LazyColumn feed keeps index 0 = DiscoverFilterBars across Loading/Error/Empty/Success
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("discover_listings_list")
+        ) {
+            item(key = "discover_filter_bars", contentType = "filter_bars") {
+                DiscoverFilterBars(
+                    filterState = filterState,
+                    onSelectCountry = onSelectCountry,
+                    onSelectState = onSelectState,
+                    onSelectCity = onSelectCity,
+                    onSelectLocality = onSelectLocality,
+                    onClearLocation = onClearLocation,
+                    onSelectCategoryL1 = onSelectCategoryL1,
+                    onSelectCategoryL2 = onSelectCategoryL2,
+                    onSelectCategoryL3 = onSelectCategoryL3,
+                    onSelectCategoryL4 = onSelectCategoryL4,
+                    onSelectCategoryPath = onSelectCategoryPath,
+                    onClearCategoryHierarchy = onClearCategoryHierarchy,
+                    onToggleAttribute = onToggleAttribute,
+                    horizontalPadding = 0.dp
+                )
             }
 
-            is UiState.Error -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    DiscoverFilterBars(
-                        filterState = filterState,
-                        onSelectCountry = onSelectCountry,
-                        onSelectState = onSelectState,
-                        onSelectCity = onSelectCity,
-                        onSelectLocality = onSelectLocality,
-                        onClearLocation = onClearLocation,
-                        onSelectCategoryL1 = onSelectCategoryL1,
-                        onSelectCategoryL2 = onSelectCategoryL2,
-                        onSelectCategoryL3 = onSelectCategoryL3,
-                        onSelectCategoryL4 = onSelectCategoryL4,
-                        onSelectCategoryPath = onSelectCategoryPath,
-                        onClearCategoryHierarchy = onClearCategoryHierarchy,
-                        onToggleAttribute = onToggleAttribute
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = listingsState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
+            when (listingsState) {
+                is UiState.Loading -> {
+                    item(key = "discover_loading") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
                     }
                 }
-            }
 
-            is UiState.Success -> {
-                val listings = listingsState.data
-                val promoted = listings.filter { it.promoted }
-
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("discover_listings_list")
-                ) {
-                    item(key = "discover_filter_bars", contentType = "filter_bars") {
-                        DiscoverFilterBars(
-                            filterState = filterState,
-                            onSelectCountry = onSelectCountry,
-                            onSelectState = onSelectState,
-                            onSelectCity = onSelectCity,
-                            onSelectLocality = onSelectLocality,
-                            onClearLocation = onClearLocation,
-                            onSelectCategoryL1 = onSelectCategoryL1,
-                            onSelectCategoryL2 = onSelectCategoryL2,
-                            onSelectCategoryL3 = onSelectCategoryL3,
-                            onSelectCategoryL4 = onSelectCategoryL4,
-                            onSelectCategoryPath = onSelectCategoryPath,
-                            onClearCategoryHierarchy = onClearCategoryHierarchy,
-                            onToggleAttribute = onToggleAttribute,
-                            horizontalPadding = 0.dp
-                        )
+                is UiState.Error -> {
+                    item(key = "discover_error") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = listingsState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
+                }
 
+                is UiState.Success -> {
+                    val listings = listingsState.data
                     if (listings.isEmpty()) {
                         item(key = "empty_discover_state", contentType = "empty_state") {
                             EmptyDiscoverState(
@@ -578,13 +548,14 @@ fun DiscoverScreen(
                             filterState.onlySaved ||
                             filterState.maxDistanceKm != null ||
                             filterState.attributeFilters.isNotEmpty()
-                        if (promoted.isNotEmpty() &&
-                            filterState.query.isBlank() &&
+                        val showPromoted = filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
                             !filterState.hasCategoryHierarchyFilter &&
                             !hasNarrowingFilter
-                        ) {
-                            item {
+                        val promoted = if (showPromoted) listings.filter { it.promoted } else emptyList()
+
+                        if (promoted.isNotEmpty()) {
+                            item(key = "promoted_spotlight") {
                                 Column {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -605,10 +576,18 @@ fun DiscoverScreen(
                                     Spacer(modifier = Modifier.height(10.dp))
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(promoted, key = { "promo_${it.id}" }) { item ->
+                                            val promoDist = remember(
+                                                filterState.userLatitude,
+                                                filterState.userLongitude,
+                                                filterState.selectedCountryCode,
+                                                item.id,
+                                                item.latitude,
+                                                item.longitude
+                                            ) { distanceLabelFor(item) }
                                             PromotedSpotlightCard(
                                                 listing = item,
                                                 sellerProfile = sellersById[item.sellerId],
-                                                distanceLabel = distanceLabelFor(item),
+                                                distanceLabel = promoDist,
                                                 onClick = { onListingClick(item) }
                                             )
                                         }
@@ -618,7 +597,7 @@ fun DiscoverScreen(
                             }
                         }
 
-                        item {
+                        item(key = "discover_count_row") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -656,12 +635,20 @@ fun DiscoverScreen(
                             key = { it.id },
                             contentType = { "listing_card" }
                         ) { listing ->
+                            val itemDistance = remember(
+                                filterState.userLatitude,
+                                filterState.userLongitude,
+                                filterState.selectedCountryCode,
+                                listing.id,
+                                listing.latitude,
+                                listing.longitude
+                            ) { distanceLabelFor(listing) }
                             ListingCard(
                                 listing = listing,
                                 isSaved = listing.id in savedIds,
                                 isOwnListing = listing.sellerId == currentUserId,
                                 sellerProfile = sellersById[listing.sellerId],
-                                distanceLabel = distanceLabelFor(listing),
+                                distanceLabel = itemDistance,
                                 onClick = { onListingClick(listing) },
                                 onToggleSave = { onToggleSave(listing) },
                                 modifier = Modifier.testTag("listing_card_${listing.id}")

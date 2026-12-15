@@ -92,7 +92,6 @@ import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.PromotionBadge
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.SafeZonePill
-import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
 import com.example.util.QrCodeImage
@@ -305,14 +304,7 @@ fun ListingDetailScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Search & Category Navigation
-            ListingSearchAndCategoryBar(
-                currentCategory = listing.categoryEnum,
-                onSearchJump = onSearchJump,
-                onSelectCategoryJump = onSelectCategoryJump
-            )
-
-            // 2. Product Photo Gallery with HorizontalPager & Fullscreen Zoom
+            // 1. Product Photo Gallery with HorizontalPager & Fullscreen Zoom
             ListingPhotoGalleryCard(
                 listing = listing,
                 galleryPhotos = galleryPhotos,
@@ -629,16 +621,7 @@ fun ListingDetailScreen(
                 recommendedZones = recommendedSafeZones
             )
 
-            // 7. Inline Quick Seller Contact Form
-            if (!isOwnListing) {
-                InlineSellerContactCard(
-                    listing = listing,
-                    isBusy = isBusy,
-                    onSendInquiry = onSendInquiry
-                )
-            }
-
-            // 8. Scannable Listing QR Code
+            // 7. Scannable Listing QR Code
             ListingQrCodeCard(
                 listing = listing,
                 onEnlargeQr = { showEnlargedQrDialog = true }
@@ -675,14 +658,6 @@ fun ListingDetailScreen(
                 sellerName = listing.sellerName,
                 onOpenReportDialog = { showReportDialog = true },
                 onOpenBlockDialog = { showBlockDialog = true }
-            )
-
-            // SEO & Discoverability Card
-            SeoPreviewCard(
-                slugPrefix = "l",
-                slug = listing.seoSlug.ifBlank { listing.id },
-                title = listing.title,
-                tags = listing.tags
             )
 
             if (isOwnListing) {

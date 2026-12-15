@@ -1,0 +1,381 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.Listing
+import com.example.model.ListingStatus
+import com.example.model.SavedListing
+import com.example.model.SellerProfile
+import com.example.ui.components.ListingCard
+import com.example.ui.state.UiState
+
+@Composable
+internal fun SellerStudioMyAdsTab(
+    myListingsState: UiState<List<Listing>>,
+    profile: SellerProfile,
+    isBusy: Boolean,
+    onPostListingClick: () -> Unit,
+    onSeedStarterCatalog: () -> Unit,
+    onListingClick: (Listing) -> Unit,
+    onEditListing: (Listing) -> Unit,
+    onToggleListingStatus: (String, ListingStatus) -> Unit,
+    onDropListingPrice: (Listing) -> Unit,
+    onDuplicateListing: (Listing) -> Unit,
+    onBoostClick: (Listing) -> Unit,
+    onDeleteClick: (Listing) -> Unit
+) {
+    val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = onPostListingClick,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Post Ad")
+                }
+                OutlinedButton(
+                    onClick = onSeedStarterCatalog,
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add 5 Samples")
+                }
+            }
+        }
+
+        if (myItems.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                ) {
+                    Text(
+                        text = "You haven't posted any listings yet. Tap Post Ad to create a classified or add sample listings to test boosts and messaging.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        } else {
+            items(myItems, key = { it.id }) { item ->
+                SellerAdManagementItem(
+                    item = item,
+                    profile = profile,
+                    isBusy = isBusy,
+                    onListingClick = { onListingClick(item) },
+                    onEditListing = { onEditListing(item) },
+                    onToggleListingStatus = { nextStatus -> onToggleListingStatus(item.id, nextStatus) },
+                    onDropListingPrice = { onDropListingPrice(item) },
+                    onDuplicateListing = { onDuplicateListing(item) },
+                    onBoostClick = { onBoostClick(item) },
+                    onDeleteClick = { onDeleteClick(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SellerAdManagementItem(
+    item: Listing,
+    profile: SellerProfile,
+    isBusy: Boolean,
+    onListingClick: () -> Unit,
+    onEditListing: () -> Unit,
+    onToggleListingStatus: (ListingStatus) -> Unit,
+    onDropListingPrice: () -> Unit,
+    onDuplicateListing: () -> Unit,
+    onBoostClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ListingCard(
+            listing = item,
+            isSaved = false,
+            isOwnListing = true,
+            onClick = onListingClick,
+            onToggleSave = {},
+            sellerProfile = profile
+        )
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Status: ${item.statusEnum.label} · ${item.inquiriesCount} inquiries",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = item.promotionTierEnum.badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = onEditListing,
+                        enabled = !isBusy,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (item.statusEnum != ListingStatus.SOLD) {
+                        OutlinedButton(
+                            onClick = onBoostClick,
+                            enabled = !isBusy,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Boost", style = MaterialTheme.typography.labelSmall)
+                        }
+                        OutlinedButton(
+                            onClick = { onToggleListingStatus(ListingStatus.SOLD) },
+                            enabled = !isBusy,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sold", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("studio_more_actions_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "More listing actions"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false }
+                        ) {
+                            if (item.statusEnum != ListingStatus.SOLD) {
+                                val nextStatus = if (item.statusEnum == ListingStatus.ACTIVE) {
+                                    ListingStatus.PAUSED
+                                } else {
+                                    ListingStatus.ACTIVE
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(if (item.statusEnum == ListingStatus.ACTIVE) "Pause Ad" else "Resume Ad") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (item.statusEnum == ListingStatus.ACTIVE) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onToggleListingStatus(nextStatus)
+                                    }
+                                )
+                            }
+                            if (item.statusEnum == ListingStatus.ACTIVE || item.statusEnum == ListingStatus.RESERVED) {
+                                val isReserved = item.statusEnum == ListingStatus.RESERVED
+                                DropdownMenuItem(
+                                    text = { Text(if (isReserved) "Release Reservation" else "Mark Reserved") },
+                                    leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onToggleListingStatus(
+                                            if (isReserved) ListingStatus.ACTIVE else ListingStatus.RESERVED
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("studio_reserve_button_${item.id}")
+                                )
+                            }
+                            if (item.price > 0.0 && item.statusEnum != ListingStatus.SOLD) {
+                                DropdownMenuItem(
+                                    text = { Text("Drop Price -10%") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDropListingPrice()
+                                    },
+                                    modifier = Modifier.testTag("studio_price_drop_button_${item.id}")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Duplicate Ad") },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDuplicateListing()
+                                },
+                                modifier = Modifier.testTag("studio_duplicate_button_${item.id}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete Ad", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SellerStudioSavedTab(
+    savedListingsState: UiState<List<SavedListing>>,
+    onSavedListingClick: (String) -> Unit
+) {
+    val savedItems = (savedListingsState as? UiState.Success)?.data.orEmpty()
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (savedItems.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                ) {
+                    Text(
+                        text = "Bookmark any listing on the Discover feed to keep track of items and services here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            }
+        } else {
+            items(savedItems, key = { it.id }) { saved ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    onClick = { onSavedListingClick(saved.listingId) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(saved.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${saved.sellerName} · ${saved.shortLocation}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = saved.formattedPrice,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

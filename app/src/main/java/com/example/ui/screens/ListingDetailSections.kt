@@ -26,12 +26,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -42,7 +39,6 @@ import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RateReview
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -59,7 +55,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,8 +78,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -96,88 +89,16 @@ import com.example.model.CategoryInspectionChecklist
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
-import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.SafeMeetupZone
-import com.example.model.formatEditablePrice
-import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.BuyerProtectionBadge
 import com.example.ui.components.categoryIcon
 import com.example.ui.components.categoryTint
 import com.example.ui.state.UiState
 import com.example.util.QrCodeImage
 import kotlinx.coroutines.launch
-
-@Composable
-fun ListingSearchAndCategoryBar(
-    currentCategory: ListingCategory,
-    onSearchJump: (String) -> Unit,
-    onSelectCategoryJump: (ListingCategory?) -> Unit
-) {
-    var quickSearch by remember { mutableStateOf("") }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = quickSearch,
-                onValueChange = { quickSearch = it },
-                placeholder = { Text("Search marketplace from here...") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
-                trailingIcon = {
-                    if (quickSearch.isNotBlank()) {
-                        IconButton(onClick = { onSearchJump(quickSearch.trim()) }) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Run search")
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (quickSearch.isNotBlank()) onSearchJump(quickSearch.trim())
-                    }
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("detail_search_input")
-            )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(end = 4.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onSelectCategoryJump(null) },
-                        label = { Text("All Ads", style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-                items(ListingCategory.entries) { cat ->
-                    FilterChip(
-                        selected = cat == currentCategory,
-                        onClick = { onSelectCategoryJump(cat) },
-                        leadingIcon = {
-                            Icon(categoryIcon(cat), contentDescription = null, modifier = Modifier.size(14.dp))
-                        },
-                        label = { Text(cat.shortLabel, style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun ListingPhotoGalleryCard(
@@ -771,7 +692,7 @@ fun EscrowProtectionCard(
                 }
                 Text(
                     text = if (listing.buyerProtectionEnabled) {
-                        "Track meetup handover & pay-on-pickup confirmation at a public safe zone for \"${listing.title}\" (prototype tracker — settle directly in person)."
+                        "Track meetup steps & confirm pay-on-pickup handover at a public safe zone for \"${listing.title}\" (settle directly in person)."
                     } else {
                         "Seller prefers direct cash/in-person handover at meetup. Inspect carefully in a public safe zone."
                     },
@@ -891,106 +812,6 @@ fun EscrowProtectionCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun InlineSellerContactCard(
-    listing: Listing,
-    isBusy: Boolean,
-    onSendInquiry: (message: String, offerAmount: Double?) -> Unit
-) {
-    val currencyCode = MarketplaceRegions.inferCurrencyCode(
-        listingCurrencyCode = listing.effectiveCurrencyCode,
-        priceLabel = listing.formattedPrice,
-        countryCode = listing.countryCode
-    )
-    val symbol = MarketplaceRegions.currencySymbolFor(currencyCode, listing.countryCode)
-    var msg by remember(listing.id) { mutableStateOf("") }
-    var offerText by remember(listing.id) { mutableStateOf("") }
-    var validationError by remember { mutableStateOf(false) }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Contact ${listing.sellerName}", style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Is this still available?", "Can we meet at a Safe Zone?", "Any flaws or wear?").forEach { q ->
-                    SuggestionChip(
-                        onClick = {
-                            msg = q
-                            validationError = false
-                        },
-                        label = { Text(q, style = MaterialTheme.typography.labelSmall) }
-                    )
-                }
-            }
-            OutlinedTextField(
-                value = msg,
-                onValueChange = {
-                    if (it.length <= 500) {
-                        msg = it
-                        if (it.isNotBlank()) validationError = false
-                    }
-                },
-                label = { Text("Your message to seller") },
-                isError = validationError && msg.isBlank(),
-                supportingText = if (validationError && msg.isBlank()) {
-                    { Text("Enter a question or pickup proposal") }
-                } else null,
-                minLines = 2,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("inline_contact_message_input")
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                if (listing.price > 0) {
-                    OutlinedTextField(
-                        value = offerText,
-                        onValueChange = { offerText = sanitizeDecimalInput(it) },
-                        label = { Text("Offer ($symbol)") },
-                        placeholder = { Text(formatEditablePrice(listing.price * 0.9)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Button(
-                    onClick = {
-                        if (msg.isBlank()) {
-                            validationError = true
-                        } else {
-                            val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 }
-                            val sent = msg.trim()
-                            msg = ""
-                            offerText = ""
-                            onSendInquiry(sent, offer)
-                        }
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .height(52.dp)
-                        .testTag("inline_contact_send_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Send")
                 }
             }
         }

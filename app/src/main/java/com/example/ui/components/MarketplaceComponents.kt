@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -481,7 +482,9 @@ fun ListingCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val primaryBadgeText = listing.categorySelection.level1.takeIf { it.isNotBlank() }
+                    val primaryBadgeText = remember(listing.id, listing.categorySelection) {
+                        listing.categorySelection.level1.takeIf { it.isNotBlank() }
+                    }
                     CategoryBadge(
                         category = listing.categoryEnum,
                         compact = true,
@@ -490,14 +493,6 @@ fun ListingCard(
 
                     if (listing.promoted) {
                         PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
-                    }
-
-                    if (listing.buyerProtectionEnabled) {
-                        BuyerProtectionBadge(compact = true)
-                    }
-
-                    if (listing.safeZoneName.isNotBlank()) {
-                        SafeZonePill(zoneName = listing.safeZoneName, compact = true)
                     }
 
                     if (listing.statusEnum != ListingStatus.ACTIVE) {
@@ -631,14 +626,19 @@ fun ListingCard(
                 )
             }
 
-            if (listing.displayAttributes.isNotEmpty()) {
+            val attributeChips = remember(listing.id, listing.attributes, listing.category) {
+                listing.displayAttributes.entries.take(3).map { (k, v) ->
+                    val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
+                    label to v
+                }
+            }
+            if (attributeChips.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listing.displayAttributes.entries.take(3).forEach { (k, v) ->
-                        val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
+                    attributeChips.forEach { (label, v) ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(8.dp)
@@ -690,6 +690,9 @@ fun ListingCard(
                 }
                 if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
                     BusinessBadge()
+                }
+                if (listing.buyerProtectionEnabled) {
+                    BuyerProtectionBadge(compact = true)
                 }
                 VerificationBadge(verified = effectiveVerified, compact = true)
                 RatingBadge(

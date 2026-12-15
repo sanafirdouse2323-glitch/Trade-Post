@@ -46,6 +46,19 @@ object LocationHelper {
         return "Area locked (~1.1 km: ${String.format(Locale.US, "%.2f", approxLat)}, ${String.format(Locale.US, "%.2f", approxLon)})"
     }
 
+    fun computeDistanceLabel(
+        fromLat: Double?,
+        fromLon: Double?,
+        toLat: Double?,
+        toLon: Double?,
+        countryCode: String? = null
+    ): String? {
+        if (fromLat == null || fromLon == null || toLat == null || toLon == null) return null
+        val km = com.example.model.haversineDistanceKm(fromLat, fromLon, toLat, toLon)
+        val usesKm = com.example.model.MarketplaceRegions.usesKilometers(countryCode)
+        return com.example.model.formatDistance(km, usesKm)
+    }
+
     fun hasLocationPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
             context,
