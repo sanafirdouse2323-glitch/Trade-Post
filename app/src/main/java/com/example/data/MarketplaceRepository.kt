@@ -496,7 +496,7 @@ class MarketplaceRepository(
             sellerProfile.accountTypeEnum == AccountType.BUSINESS && it.active
         }
         val rawName = activeBiz?.businessName ?: sellerProfile.displayName.ifBlank { "Local Neighbor" }
-        val safeName = rawName.trim().take(60).let { if (it.length < 2) "Neighbor" else it }
+        val safeName = rawName.trim().take(80).let { if (it.length < 2) "Neighbor" else it }
         return ResolvedSellerIdentity(
             sellerName = safeName,
             sellerAccountType = if (activeBiz != null) AccountType.BUSINESS.name else AccountType.PERSONAL.name,
