@@ -527,6 +527,45 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
     })
   );
 
+  // Sellers cannot manufacture a reservation or interfere with a buyer's active reservation.
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_1").update({
+      status: "RESERVED",
+      updatedAt: pastDate(1800),
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("listings").doc("listing_1").update({
+      status: "RESERVED",
+      updatedAt: pastDate(1750),
+    });
+  });
+
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_1").update({
+      title: "Changed while reserved",
+      updatedAt: pastDate(1700),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_1").update({
+      status: "SOLD",
+      promoted: false,
+      promotionTier: "NONE",
+      premiumPaymentMode: "NONE",
+      oneTimePaidAmount: 0,
+      updatedAt: pastDate(1650),
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("listings").doc("listing_1").update({
+      status: "ACTIVE",
+      updatedAt: pastDate(1600),
+    });
+  });
+
   // Seller marks SOLD (terminal state) clearing promotion
   await assertSucceeds(
     aliceDb.collection("listings").doc("listing_1").update({
