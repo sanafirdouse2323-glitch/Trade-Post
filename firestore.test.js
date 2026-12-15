@@ -1214,15 +1214,13 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
     })
   );
 
-  await assertSucceeds(
+  // A seller cannot manufacture a RESERVED state outside a paired buyer order transaction.
+  await assertFails(
     aliceDb.collection("listings").doc("listing_res_1").update({
       status: "RESERVED",
       updatedAt: pastDate(3000),
     })
   );
-
-  // Buyers can still view a RESERVED listing
-  await assertSucceeds(bobDb.collection("listings").doc("listing_res_1").get());
 
   // Listing owner can store gallery photos under /listings/{id}/media/gallery
   await assertSucceeds(
@@ -1273,6 +1271,24 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
         oversizedStr
       ],
       updatedAt: pastDate(1000),
+    })
+  );
+
+  // A valid paired reservation is represented by the order flow; seed the resulting state here
+  // to keep this focused media test independent of the full order fixture.
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("listings").doc("listing_res_1").update({
+      status: "RESERVED",
+      updatedAt: pastDate(900),
+    });
+  });
+
+  // Buyers can still view a RESERVED listing, but sellers cannot edit it.
+  await assertSucceeds(bobDb.collection("listings").doc("listing_res_1").get());
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_res_1").update({
+      title: "Edit during buyer reservation",
+      updatedAt: pastDate(800),
     })
   );
 });
