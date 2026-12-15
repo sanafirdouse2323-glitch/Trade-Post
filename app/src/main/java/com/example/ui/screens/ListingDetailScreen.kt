@@ -645,9 +645,13 @@ fun ListingDetailScreen(
             )
 
             // 9. Comments, Q&A & Product Reviews
+            val canLeaveVerifiedReview = escrowOrder?.statusEnum == EscrowStatus.RELEASED &&
+                escrowOrder.buyerId == currentUserId &&
+                !isOwnListing
             ListingCommentsSection(
                 commentsState = commentsState,
                 isBusy = isBusy,
+                canLeaveVerifiedReview = canLeaveVerifiedReview,
                 onPostComment = onPostComment
             )
 

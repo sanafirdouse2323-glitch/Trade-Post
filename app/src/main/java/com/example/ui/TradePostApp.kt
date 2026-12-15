@@ -66,7 +66,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.R
 import com.example.ai.TradePostImageLoader
+import com.example.auth.clearCredentialStateSafely
 import com.example.auth.onGoogleSignInClicked
+import com.example.auth.reauthenticateWithGoogle
 import com.example.auth.signOut
 import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
@@ -74,6 +76,7 @@ import com.example.data.MarketplaceRepository
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
+import com.example.model.EscrowStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ReportTargetType
@@ -93,7 +96,10 @@ import com.example.ui.screens.SellerStudioScreen
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val DISCOVER = "discover"
@@ -623,6 +629,40 @@ fun TradePostApp(
                                     bannerUrl = bannerUrl,
                                     logoUrl = logoUrl
                                 )
+                            },
+                            onDeleteAccountClick = {
+                                if (isCloudSignedIn) {
+                                    scope.launch {
+                                        val user = Firebase.auth.currentUser
+                                        val ageMs = System.currentTimeMillis() - (user?.metadata?.lastSignInTimestamp ?: 0L)
+                                        if (ageMs > 240_000L) {
+                                            val reauth = reauthenticateWithGoogle(context, credentialManager)
+                                            if (reauth.isFailure) {
+                                                viewModel.showStatusMessage(
+                                                    reauth.exceptionOrNull()?.localizedMessage
+                                                        ?: "Please verify your Google sign-in before deleting your account."
+                                                )
+                                                return@launch
+                                            }
+                                        }
+                                        viewModel.deleteAccountAndData(
+                                            isCloudAccount = true,
+                                            onSuccess = {
+                                                scope.launch {
+                                                    clearCredentialStateSafely(credentialManager)
+                                                    navController.popBackStack(Routes.DISCOVER, false)
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    viewModel.deleteAccountAndData(
+                                        isCloudAccount = false,
+                                        onSuccess = {
+                                            navController.popBackStack(Routes.DISCOVER, false)
+                                        }
+                                    )
+                                }
                             }
                         )
                     }
@@ -663,9 +703,13 @@ fun TradePostApp(
                                         (it.categoryEnum == listing.categoryEnum || it.countryCode == listing.countryCode)
                                 }.take(6)
                             }
-                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data?.firstOrNull {
-                                it.listingId == listing.id && (it.buyerId == currentUserId || it.sellerId == currentUserId)
-                            }
+                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data
+                                ?.filter {
+                                    it.listingId == listing.id &&
+                                        (it.buyerId == currentUserId || it.sellerId == currentUserId)
+                                }
+                                ?.sortedByDescending { if (it.statusEnum != EscrowStatus.CANCELLED) 1 else 0 }
+                                ?.firstOrNull()
                             ListingDetailScreen(
                                 listing = listing,
                                 isSaved = listing.id in savedIds,
@@ -1035,10 +1079,13 @@ fun TradePostApp(
                             val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
                             val matchedListing = activeList.firstOrNull { it.id == conversation.listingId }
                                 ?: myList.firstOrNull { it.id == conversation.listingId }
-                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data?.firstOrNull {
-                                it.listingId == conversation.listingId &&
-                                    (it.buyerId == currentUserId || it.sellerId == currentUserId)
-                            }
+                            val activeEscrow = (escrowOrdersState as? UiState.Success)?.data
+                                ?.filter {
+                                    it.listingId == conversation.listingId &&
+                                        (it.buyerId == currentUserId || it.sellerId == currentUserId)
+                                }
+                                ?.sortedByDescending { if (it.statusEnum != EscrowStatus.CANCELLED) 1 else 0 }
+                                ?.firstOrNull()
                             val counterpartName = if (conversation.buyerId == currentUserId) {
                                 conversation.sellerName
                             } else {

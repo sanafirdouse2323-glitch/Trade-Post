@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
+import com.example.location.LocationHelper
 import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
@@ -804,6 +805,34 @@ class ExampleUnitTest {
         collector.cancel()
         moreCollector.cancel()
     }
+
+    @Test
+    fun locationHelper_formatApproximateCoordsHint_neverExposesExactDecimals() {
+        val hint = LocationHelper.formatApproximateCoordsHint(52.538842, 13.424417)
+        assertTrue(hint.contains("52.54"))
+        assertTrue(hint.contains("13.42"))
+        assertFalse(hint.contains("52.538"))
+        assertFalse(hint.contains("13.424"))
+    }
+
+    @Test
+    fun viewModel_setGpsLocation_sanitizesRawCoordinateLabels_andDeleteAccountResetsState() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+
+        vm.setGpsLocation(52.538842, 13.424417, "GPS (52.539, 13.424)")
+        assertEquals("Nearby area (~1.1 km)", vm.filterState.value.gpsLocationLabel)
+
+        vm.setGpsLocation(52.538842, 13.424417, "Kreuzberg, Berlin")
+        assertEquals("Kreuzberg, Berlin", vm.filterState.value.gpsLocationLabel)
+
+        var deletedCallback = 0
+        vm.deleteAccountAndData(isCloudAccount = false, onSuccess = { deletedCallback++ })
+        assertTrue(repo.deleteMyAccountCalled)
+        assertEquals(1, deletedCallback)
+        assertFalse(vm.isBusy.value)
+        assertNotNull(vm.statusBanner.value)
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -811,6 +840,7 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     var failStartInquiry = false
     var throwOnReview = false
     var failSendMessage = false
+    var deleteMyAccountCalled = false
     private val uid = "local_member"
     private val sellers = MutableStateFlow(
         listOf(
@@ -1432,4 +1462,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
 
     override suspend fun seedStarterCatalog(sellerProfile: SellerProfile, businessPage: BusinessPage?): Result<Int> =
         Result.success(3)
+
+    override suspend fun deleteMyAccount(): Result<Unit> {
+        deleteMyAccountCalled = true
+        return Result.success(Unit)
+    }
 }

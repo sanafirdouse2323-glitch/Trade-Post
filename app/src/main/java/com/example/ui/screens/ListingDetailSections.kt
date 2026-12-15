@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +98,7 @@ import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
+import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.SafeMeetupZone
 import com.example.model.formatEditablePrice
@@ -719,6 +721,7 @@ fun ListingQrCodeCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EscrowProtectionCard(
     listing: Listing,
@@ -758,7 +761,14 @@ fun EscrowProtectionCard(
                 }
             }
 
-            if (escrowOrder == null) {
+            if (escrowOrder == null || escrowOrder.statusEnum == EscrowStatus.CANCELLED) {
+                if (escrowOrder?.statusEnum == EscrowStatus.CANCELLED) {
+                    Text(
+                        text = "Previous Safe-Meetup order was cancelled.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     text = if (listing.buyerProtectionEnabled) {
                         "Track meetup handover & pay-on-pickup confirmation at a public safe zone for \"${listing.title}\" (prototype tracker — settle directly in person)."
@@ -768,7 +778,7 @@ fun EscrowProtectionCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (!isOwnListing && listing.buyerProtectionEnabled && listing.price > 0.0) {
+                if (!isOwnListing && listing.buyerProtectionEnabled && listing.price > 0.0 && listing.statusEnum == ListingStatus.ACTIVE) {
                     Button(
                         onClick = { onRequestEscrow(defaultSafeZone) },
                         enabled = !isBusy,
@@ -826,12 +836,15 @@ fun EscrowProtectionCard(
 
                 val isBuyer = escrowOrder.buyerId == currentUserId
                 val isSeller = escrowOrder.sellerId == currentUserId
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     if (st == EscrowStatus.ESCROW_HELD && (isBuyer || isSeller)) {
                         OutlinedButton(
                             onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.MEETUP_SCHEDULED) },
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f)
+                            enabled = !isBusy
                         ) {
                             Text("Confirm Meetup")
                         }
@@ -839,8 +852,7 @@ fun EscrowProtectionCard(
                     if ((st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED) && isSeller) {
                         Button(
                             onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.DELIVERED_CONFIRMED) },
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f)
+                            enabled = !isBusy
                         ) {
                             Text("Mark Handed Over")
                         }
@@ -848,12 +860,20 @@ fun EscrowProtectionCard(
                     if (isBuyer && st == EscrowStatus.DELIVERED_CONFIRMED) {
                         Button(
                             onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.RELEASED) },
-                            enabled = !isBusy,
-                            modifier = Modifier.weight(1f)
+                            enabled = !isBusy
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Confirm Pickup & Complete")
+                        }
+                    }
+                    if ((isBuyer || isSeller) && (st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED)) {
+                        TextButton(
+                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.CANCELLED) },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("cancel_escrow_button")
+                        ) {
+                            Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (isBuyer && st != EscrowStatus.RELEASED && st != EscrowStatus.CANCELLED && st != EscrowStatus.DISPUTED) {
@@ -982,12 +1002,19 @@ fun InlineSellerContactCard(
 fun ListingCommentsSection(
     commentsState: UiState<List<ListingComment>>,
     isBusy: Boolean,
+    canLeaveVerifiedReview: Boolean = false,
     onPostComment: (text: String, kind: String, rating: Int?) -> Unit
 ) {
     var commentText by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf("QUESTION") }
     var rating by remember { mutableIntStateOf(5) }
     var showError by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canLeaveVerifiedReview) {
+        if (!canLeaveVerifiedReview && kind == "REVIEW") {
+            kind = "QUESTION"
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1009,16 +1036,27 @@ fun ListingCommentsSection(
                 FilterChip(
                     selected = kind == "QUESTION",
                     onClick = { kind = "QUESTION" },
-                    label = { Text("Ask Public Question") }
+                    label = { Text("Ask Public Question") },
+                    modifier = Modifier.testTag("listing_comment_kind_question")
                 )
                 FilterChip(
                     selected = kind == "REVIEW",
-                    onClick = { kind = "REVIEW" },
-                    label = { Text("Leave Review") }
+                    enabled = canLeaveVerifiedReview,
+                    onClick = { if (canLeaveVerifiedReview) kind = "REVIEW" },
+                    label = { Text("Leave Review") },
+                    modifier = Modifier.testTag("listing_comment_kind_review")
                 )
             }
 
-            if (kind == "REVIEW") {
+            if (!canLeaveVerifiedReview) {
+                Text(
+                    text = "Reviews unlock after completing a Safe-Meetup order on this item.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (kind == "REVIEW" && canLeaveVerifiedReview) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Rating:", style = MaterialTheme.typography.labelMedium)
                     (1..5).forEach { star ->
@@ -1145,7 +1183,7 @@ fun SafetyAndReportCard(
             }
             Text("• Meet during daylight at a public Safe-Exchange Zone or transit hub.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("• Keep chat inside LocalTrust and never pay via wire transfers, gift cards, or crypto.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("• Inspect serial numbers and item condition before confirming escrow release.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("• Inspect serial numbers and item condition before paying in person and completing the meetup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             if (!isOwnListing) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {

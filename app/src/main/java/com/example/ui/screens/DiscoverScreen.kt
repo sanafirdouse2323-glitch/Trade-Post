@@ -148,7 +148,8 @@ fun DiscoverScreen(
             try {
                 val res = LocationHelper.fetchCurrentLocation(context)
                 res.onSuccess { loc ->
-                    onGpsResolved(loc.latitude, loc.longitude, loc.neighborhoodLabel)
+                    val label = loc.neighborhoodLabel.ifBlank { "Nearby area (~1.1 km)" }
+                    onGpsResolved(loc.latitude, loc.longitude, label)
                 }.onFailure { err ->
                     onGpsError(err.localizedMessage ?: "Unable to read GPS location")
                 }

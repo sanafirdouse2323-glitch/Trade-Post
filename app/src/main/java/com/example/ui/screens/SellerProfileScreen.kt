@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -177,13 +178,16 @@ fun SellerStudioScreen(
     onSyncGuestData: () -> Unit = {},
     onDropListingPrice: (Listing) -> Unit = {},
     onDuplicateListing: (Listing) -> Unit = {},
-    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)? = null
+    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)? = null,
+    onDeleteAccountClick: () -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBusinessEditorDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
+    var showPrivacyNoticeDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountConfirm by remember { mutableStateOf(false) }
     var pendingPlanCheckout by remember { mutableStateOf<MonetizationPlan?>(null) }
     var pendingBoostListing by remember { mutableStateOf<Listing?>(null) }
     var pendingDeleteListing by remember { mutableStateOf<Listing?>(null) }
@@ -1385,6 +1389,70 @@ fun SellerStudioScreen(
                             }
                         }
                     }
+
+                    // Privacy, AI & Account Controls Card
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Privacy, AI & Account Controls",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                Text(
+                                    text = "Public listings round GPS coordinates to ~1.1 km, Gemini AI only processes content you submit, and you can delete your profile and ads at any time.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = { showPrivacyNoticeDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("privacy_notice_button")
+                                ) {
+                                    Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Privacy & AI Notice")
+                                }
+                                OutlinedButton(
+                                    onClick = { showDeleteAccountConfirm = true },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("delete_account_button")
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        if (isCloudSignedIn) "Delete Account & Data" else "Clear Local Profile & Ads"
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1611,7 +1679,9 @@ fun SellerStudioScreen(
                     res.onSuccess { loc ->
                         profLat = loc.latitude
                         profLon = loc.longitude
-                        neighborhood = loc.neighborhoodLabel
+                        if (loc.neighborhoodLabel.isNotBlank()) {
+                            neighborhood = loc.neighborhoodLabel
+                        }
                         val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
                         if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
                             profRegion = RegionSelection.fromFields(
@@ -1624,7 +1694,11 @@ fun SellerStudioScreen(
                                 fallbackCountryCode = profRegion.countryCode
                             )
                         }
-                        gpsProfileHint = "GPS locked: ${loc.neighborhoodLabel}"
+                        gpsProfileHint = if (loc.neighborhoodLabel.isNotBlank()) {
+                            "Area locked: ${loc.neighborhoodLabel}"
+                        } else {
+                            LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)
+                        }
                     }.onFailure { err ->
                         gpsProfileHint = err.localizedMessage ?: "Unable to read GPS"
                     }
@@ -1804,7 +1878,9 @@ fun SellerStudioScreen(
                     res.onSuccess { loc ->
                         bizLat = loc.latitude
                         bizLon = loc.longitude
-                        bizNeighborhood = loc.neighborhoodLabel
+                        if (loc.neighborhoodLabel.isNotBlank()) {
+                            bizNeighborhood = loc.neighborhoodLabel
+                        }
                         val gpsCountry = MarketplaceRegions.findCountry(loc.countryCode)
                         if (gpsCountry != null || !loc.cityName.isNullOrBlank() || !loc.stateName.isNullOrBlank()) {
                             bizRegion = RegionSelection.fromFields(
@@ -1817,7 +1893,11 @@ fun SellerStudioScreen(
                                 fallbackCountryCode = bizRegion.countryCode
                             )
                         }
-                        bizGpsHint = "GPS locked: ${loc.neighborhoodLabel}"
+                        bizGpsHint = if (loc.neighborhoodLabel.isNotBlank()) {
+                            "Area locked: ${loc.neighborhoodLabel}"
+                        } else {
+                            LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)
+                        }
                     }.onFailure { err ->
                         bizGpsHint = err.localizedMessage ?: "Unable to read GPS"
                     }
@@ -2164,6 +2244,83 @@ fun SellerStudioScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showBusinessEditorDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showPrivacyNoticeDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyNoticeDialog = false },
+            title = { Text("Privacy & AI Disclosure") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "• Location Privacy: Public listings, seller profiles, and business storefronts round GPS coordinates to ~1.1 km (2 decimal places). Any exact GPS coordinates are stored only in your private user record.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Gemini AI Features: When you use AI Auto-Fill, AI Assistant, Flyer Studio, or Voice/Chat Translation, only the prompt, photo, PDF, or audio clip you submit is sent to Google Gemini via Firebase AI Logic. Do not submit sensitive ID documents, bank numbers, or passwords.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Local vs Cloud Storage: Guest mode stores data on your device in Room. Signing in with Google syncs your profile, ads, and messages to Cloud Firestore.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "• Account Deletion: Deleting your account removes your seller profile, business page, active listings, media, saved bookmarks, blocked list, private GPS record, and checkout requests. Completed meetup order records and safety reports are retained for counterparty integrity.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showPrivacyNoticeDialog = false },
+                    modifier = Modifier.testTag("close_privacy_notice_button")
+                ) {
+                    Text("Got it")
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAccountConfirm = false },
+            title = {
+                Text(if (isCloudSignedIn) "Delete LocalTrust Account?" else "Clear Local Data?")
+            },
+            text = {
+                Text(
+                    text = if (isCloudSignedIn) {
+                        "This permanently deletes your Google-linked LocalTrust profile, business page, listings, saved items, private location record, and checkout requests. Google may ask you to confirm your sign-in before deletion."
+                    } else {
+                        "This permanently deletes your local guest profile, business page, ads, saved items, and checkout requests stored on this device."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteAccountConfirm = false
+                        onDeleteAccountClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_account_button")
+                ) {
+                    Text(if (isCloudSignedIn) "Delete Account" else "Clear Data")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAccountConfirm = false }) { Text("Cancel") }
             }
         )
     }

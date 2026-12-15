@@ -253,6 +253,8 @@ interface MarketplaceDataSource {
         sellerProfile: SellerProfile,
         businessPage: BusinessPage?
     ): Result<Int>
+
+    suspend fun deleteMyAccount(): Result<Unit> = Result.success(Unit)
 }
 
 internal data class SanitizedListingFields(

@@ -1975,6 +1975,17 @@ class LocalMarketplaceRepository(
         runCatching {
             val cleanText = text.trim().take(400)
             require(cleanText.length >= 2) { "Comment must be at least 2 characters." }
+            val normalizedKind = if (commentKind == "REVIEW") "REVIEW" else "QUESTION"
+            if (normalizedKind == "REVIEW") {
+                val orderEntity = dao.getEscrowOrderById("${listingId}_$localUserId")
+                require(
+                    orderEntity != null &&
+                        orderEntity.buyerId == localUserId &&
+                        orderEntity.status == EscrowStatus.RELEASED.name
+                ) {
+                    "Complete a Safe-Meetup order on this item before leaving a verified review."
+                }
+            }
             dao.insertListingComment(
                 ListingCommentEntity(
                     id = "cmt_${UUID.randomUUID().toString().take(12)}",
@@ -1982,8 +1993,8 @@ class LocalMarketplaceRepository(
                     authorId = localUserId,
                     authorName = authorName.trim().take(60).ifBlank { "Local Neighbor" },
                     text = cleanText,
-                    commentKind = if (commentKind == "REVIEW") "REVIEW" else "QUESTION",
-                    rating = rating?.coerceIn(1, 5),
+                    commentKind = normalizedKind,
+                    rating = if (normalizedKind == "REVIEW") rating?.coerceIn(1, 5) else null,
                     createdAtMillis = System.currentTimeMillis()
                 )
             )
@@ -2168,25 +2179,51 @@ class LocalMarketplaceRepository(
         safeZoneName: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            require(listing.sellerId != localUserId) { "Cannot start escrow on your own listing." }
+            require(listing.sellerId != localUserId) { "Sellers cannot start buyer protection on their own listing." }
+            val liveListing = dao.getListingById(listing.id) ?: error("Listing no longer exists.")
+            require(liveListing.status == ListingStatus.ACTIVE.name) {
+                "This listing is already reserved or sold."
+            }
+            require(liveListing.buyerProtectionEnabled) {
+                "Safe-Meetup Order Tracker is disabled by the seller for this listing."
+            }
             val orderId = "${listing.id}_$localUserId"
+            val existingOrder = dao.getEscrowOrderById(orderId)
+            if (existingOrder != null && existingOrder.status != EscrowStatus.CANCELLED.name) {
+                error("You already have an active meetup order for this listing.")
+            }
             val now = System.currentTimeMillis()
+            val resolvedZone = safeZoneName.trim().take(120)
+                .ifBlank { liveListing.safeZoneName.ifBlank { liveListing.locationName } }
+                .ifBlank { "Public Safe Zone" }
+            val formattedAmount = MarketplaceRegions.formatCurrencyAmount(
+                liveListing.price,
+                liveListing.currencyCode,
+                liveListing.countryCode
+            ).take(40)
+
             dao.upsertEscrowOrder(
                 EscrowOrderEntity(
                     id = orderId,
-                    listingId = listing.id,
-                    listingTitle = listing.title.take(100),
+                    listingId = liveListing.id,
+                    listingTitle = liveListing.title.take(100),
                     buyerId = localUserId,
                     buyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" },
-                    sellerId = listing.sellerId,
-                    sellerName = listing.sellerName.trim().take(60).ifBlank { "Local Seller" },
-                    participantUids = listOf(localUserId, listing.sellerId),
-                    amount = listing.price.coerceAtLeast(0.0),
-                    currencyCode = listing.effectiveCurrencyCode,
-                    formattedAmount = listing.formattedPrice.take(40),
-                    safeZoneName = safeZoneName.ifBlank { listing.safeZoneName.ifBlank { listing.formattedLocation } },
+                    sellerId = liveListing.sellerId,
+                    sellerName = liveListing.sellerName.trim().take(60).ifBlank { "Local Seller" },
+                    participantUids = listOf(localUserId, liveListing.sellerId),
+                    amount = liveListing.price.coerceAtLeast(0.0),
+                    currencyCode = liveListing.currencyCode,
+                    formattedAmount = formattedAmount,
+                    safeZoneName = resolvedZone,
                     status = EscrowStatus.ESCROW_HELD.name,
-                    createdAtMillis = now,
+                    createdAtMillis = existingOrder?.createdAtMillis ?: now,
+                    updatedAtMillis = now
+                )
+            )
+            dao.upsertListing(
+                liveListing.copy(
+                    status = ListingStatus.RESERVED.name,
                     updatedAtMillis = now
                 )
             )
@@ -2201,6 +2238,7 @@ class LocalMarketplaceRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getEscrowOrderById(order.id) ?: error("Meetup order not found")
+            require(localUserId in existing.participantUids) { "Only order participants can update meetup status." }
             val currentStatus = com.example.model.safeEnum(existing.status, EscrowStatus.ESCROW_HELD)
             when (nextStatus) {
                 EscrowStatus.RELEASED -> {
@@ -2232,13 +2270,40 @@ class LocalMarketplaceRepository(
                 }
                 EscrowStatus.ESCROW_HELD -> Unit
             }
+            val now = System.currentTimeMillis()
             dao.upsertEscrowOrder(
                 existing.copy(
                     status = nextStatus.name,
                     safeZoneName = safeZoneName?.trim()?.take(120)?.ifBlank { existing.safeZoneName } ?: existing.safeZoneName,
-                    updatedAtMillis = System.currentTimeMillis()
+                    updatedAtMillis = now
                 )
             )
+            val listing = dao.getListingById(existing.listingId)
+            if (listing != null) {
+                if (nextStatus == EscrowStatus.RELEASED &&
+                    listing.status in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
+                ) {
+                    dao.upsertListing(
+                        listing.copy(
+                            status = ListingStatus.SOLD.name,
+                            promoted = false,
+                            promotionTier = PromotionTier.NONE.name,
+                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                            oneTimePaidAmount = 0.0,
+                            updatedAtMillis = now
+                        )
+                    )
+                } else if (nextStatus == EscrowStatus.CANCELLED &&
+                    listing.status == ListingStatus.RESERVED.name
+                ) {
+                    dao.upsertListing(
+                        listing.copy(
+                            status = ListingStatus.ACTIVE.name,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -2348,6 +2413,20 @@ class LocalMarketplaceRepository(
             }
             dao.upsertListings(entities)
             entities.size
+        }
+    }
+
+    override suspend fun deleteMyAccount(): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            dao.deleteListingMediaForSeller(localUserId)
+            dao.deleteListingsBySeller(localUserId)
+            dao.deleteCommentsByAuthor(localUserId)
+            dao.deleteReviewsByReviewer(localUserId)
+            dao.deleteAllSavedForUser(localUserId)
+            dao.deleteAllBlockedForUser(localUserId)
+            dao.deleteCheckoutsForUser(localUserId)
+            dao.deleteBusinessPageById(localUserId)
+            dao.deleteSellerProfileById(localUserId)
         }
     }
 }

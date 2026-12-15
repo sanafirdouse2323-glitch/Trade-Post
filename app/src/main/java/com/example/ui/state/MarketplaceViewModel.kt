@@ -815,15 +815,23 @@ class MarketplaceViewModel(
     }
 
     fun setGpsLocation(latitude: Double, longitude: Double, label: String) {
+        val trimmed = label.trim()
+        val looksLikeRawCoords = trimmed.startsWith("GPS (", ignoreCase = true) ||
+            Regex("""-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+""").containsMatchIn(trimmed)
+        val cleanLabel = if (trimmed.isBlank() || looksLikeRawCoords) {
+            "Nearby area (~1.1 km)"
+        } else {
+            trimmed
+        }
         _filterState.update {
             it.copy(
                 userLatitude = latitude,
                 userLongitude = longitude,
-                gpsLocationLabel = label,
+                gpsLocationLabel = cleanLabel,
                 sortOption = SortOption.NEAREST_GPS
             )
         }
-        _statusBanner.value = "GPS active: $label"
+        _statusBanner.value = "Area active: $cleanLabel"
     }
 
     fun clearGpsLocation() {
@@ -1753,6 +1761,43 @@ class MarketplaceViewModel(
                 _statusBanner.value = e.localizedMessage ?: "Failed to send message"
             } finally {
                 _isSendingMessage.value = false
+            }
+        }
+    }
+
+    fun deleteAccountAndData(
+        isCloudAccount: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.deleteMyAccount()
+                res.onSuccess {
+                    runCatching { preferencesStore?.clearAll() }
+                    clearAllFilters()
+                    refreshGuestSyncSummary()
+                    _statusBanner.value = if (isCloudAccount) {
+                        "Your LocalTrust cloud account and personal profile data have been deleted."
+                    } else {
+                        "Your local profile, saved ads, and guest listings have been removed."
+                    }
+                    onSuccess()
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to delete account data"
+                    _statusBanner.value = msg
+                    onError(msg)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val msg = e.localizedMessage ?: "Failed to delete account data"
+                _statusBanner.value = msg
+                onError(msg)
+            } finally {
+                _isBusy.value = false
             }
         }
     }

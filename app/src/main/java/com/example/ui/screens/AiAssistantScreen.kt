@@ -197,6 +197,22 @@ fun AiAssistantScreen(
                 }
             }
 
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 6.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text(
+                    text = "AI Notice: Prompts, photos, PDFs, and recorded audio clips are processed via Gemini AI. Avoid uploading sensitive IDs or payment details.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
             when (selectedTab) {
                 AiStudioTab.CHAT -> AiChatTab(
                     chatMessages = chatMessages,
@@ -626,7 +642,7 @@ private fun AiMatchAndGroundTab(
             }
         }
 
-        // 4. Google Maps Safe Meetup & Route Agent
+        // 4. Safe Meetup & Maps Finder
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
@@ -638,10 +654,10 @@ private fun AiMatchAndGroundTab(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Filled.Map, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                    Text("Google Maps Meetup & Route Agent", style = MaterialTheme.typography.titleMedium)
+                    Text("Safe Meetup & Maps Finder", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "Suggests real well-lit police precincts, transit concourses, and libraries near the seller.",
+                    text = "Suggests public police lobbies, transit concourses, and civic libraries nearby. Verify current hours & lighting before meeting; Route opens external Google Maps.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1145,7 +1161,7 @@ private fun AiAudioTranslateTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Real-Time Spoken Mic Translator
+        // Push-to-Talk Spoken Mic Translator
         Surface(
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
             shape = RoundedCornerShape(18.dp),

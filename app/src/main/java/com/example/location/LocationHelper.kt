@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import com.example.model.LocationPrivacyHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -38,6 +39,12 @@ object LocationHelper {
         Manifest.permission.ACCESS_COARSE_LOCATION,
         Manifest.permission.ACCESS_FINE_LOCATION
     )
+
+    fun formatApproximateCoordsHint(latitude: Double, longitude: Double): String {
+        val approxLat = LocationPrivacyHelper.roundCoordinate(latitude) ?: latitude
+        val approxLon = LocationPrivacyHelper.roundCoordinate(longitude) ?: longitude
+        return "Area locked (~1.1 km: ${String.format(Locale.US, "%.2f", approxLat)}, ${String.format(Locale.US, "%.2f", approxLon)})"
+    }
 
     fun hasLocationPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
@@ -143,9 +150,8 @@ object LocationHelper {
         latitude: Double,
         longitude: Double
     ): GpsLocationResult {
-        val fallback = "GPS (${String.format(Locale.US, "%.3f", latitude)}, ${String.format(Locale.US, "%.3f", longitude)})"
         if (!Geocoder.isPresent()) {
-            return GpsLocationResult(latitude, longitude, fallback)
+            return GpsLocationResult(latitude, longitude, "")
         }
         return try {
             val geocoder = Geocoder(context, Locale.getDefault())
@@ -168,7 +174,7 @@ object LocationHelper {
                 }.orEmpty()
             }
 
-            val first = addresses.firstOrNull() ?: return GpsLocationResult(latitude, longitude, fallback)
+            val first = addresses.firstOrNull() ?: return GpsLocationResult(latitude, longitude, "")
             val subLoc = first.subLocality?.takeIf { it.isNotBlank() }
             val city = first.locality?.takeIf { it.isNotBlank() }
             val state = first.adminArea?.takeIf { it.isNotBlank() }
@@ -178,7 +184,7 @@ object LocationHelper {
                 city,
                 state?.takeIf { subLoc.isNullOrBlank() }
             ).distinct()
-            val label = if (parts.isNotEmpty()) parts.joinToString(", ").take(60) else fallback
+            val label = parts.joinToString(", ").take(60)
             GpsLocationResult(
                 latitude = latitude,
                 longitude = longitude,
@@ -189,7 +195,7 @@ object LocationHelper {
                 localityName = subLoc ?: city
             )
         } catch (_: Exception) {
-            GpsLocationResult(latitude, longitude, fallback)
+            GpsLocationResult(latitude, longitude, "")
         }
     }
 }

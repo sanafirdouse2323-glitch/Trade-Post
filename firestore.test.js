@@ -316,7 +316,7 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(10000);
 
-  // Seed Alice seller profile with 3 starter promoCredits
+  // Seed Alice seller profile with 3 starter promoCredits and active business page
   await assertSucceeds(
     aliceDb.collection("sellers").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -325,6 +325,70 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
       accountType: "BUSINESS",
       monetizationPlan: "FREE",
       promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc(ALICE_UID).set({
+      ownerId: ALICE_UID,
+      businessName: "Maple Oak Studio",
+      categoryFocus: "PRODUCTS",
+      neighborhood: "Maple District",
+      seoSlug: "maple-oak-studio",
+      serviceTags: ["oak"],
+      active: true,
+      planTier: "FREE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Cannot create BUSINESS listing with someone else's businessId
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_bad_biz").set({
+      sellerId: ALICE_UID,
+      sellerName: "Maple Oak Studio",
+      sellerAccountType: "BUSINESS",
+      businessId: BOB_UID,
+      title: "Spoofed Business Item",
+      description: "Attempting to attach another owner's businessId.",
+      category: "PRODUCTS",
+      price: 50.0,
+      priceType: "FIXED",
+      locationName: "Maple District",
+      attributes: {},
+      tags: [],
+      seoSlug: "spoofed-biz-item",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Cannot create PERSONAL listing while attaching businessId
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_personal_with_biz").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      businessId: ALICE_UID,
+      title: "Personal With BizId",
+      description: "Attempting to include businessId on a PERSONAL listing.",
+      category: "PRODUCTS",
+      price: 50.0,
+      priceType: "FIXED",
+      locationName: "Maple District",
+      attributes: {},
+      tags: [],
+      seoSlug: "personal-with-biz",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
       createdAt: ts,
       updatedAt: ts,
     })
@@ -361,6 +425,7 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
       sellerId: ALICE_UID,
       sellerName: "Alice",
       sellerAccountType: "BUSINESS",
+      businessId: ALICE_UID,
       title: "Forged Paid Boost Item",
       description: "Attempting to mark ONE_TIME_PAID promoted without payment verification.",
       category: "PRODUCTS",
@@ -1172,4 +1237,462 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
     })
   );
 });
+
+// --- 10. Atomic Buyer Order <-> Listing Status Sync, Protection Check & Reactivation ---
+
+test("Atomic Order & Listing sync: enforces buyerProtectionEnabled, paired RESERVED/CANCELLED/SOLD batches", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_unprotected").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Cash Only Chair",
+      description: "Buyer protection disabled on this listing.",
+      category: "PRODUCTS",
+      price: 90.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      buyerProtectionEnabled: false,
+      attributes: {},
+      tags: [],
+      seoSlug: "cash-only-chair",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("listings").doc("listing_protected").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Protected Camera",
+      description: "Mirrorless camera with safe-meetup tracker enabled.",
+      category: "PRODUCTS",
+      price: 550.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      buyerProtectionEnabled: true,
+      attributes: {},
+      tags: [],
+      seoSlug: "protected-camera",
+      promotionTier: "SPOTLIGHT",
+      promoted: true,
+      premiumPaymentMode: "PLAN_CREDIT",
+      oneTimePaidAmount: 0,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const orderId = `listing_protected_${BOB_UID}`;
+
+  // Cannot create Safe-Meetup order when buyerProtectionEnabled == false
+  await assertFails(
+    bobDb.collection("orders").doc(`listing_unprotected_${BOB_UID}`).set({
+      listingId: "listing_unprotected",
+      listingTitle: "Cash Only Chair",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 90.0,
+      currencyCode: "EUR",
+      formattedAmount: "€90",
+      safeZoneName: "Central Station",
+      status: "ESCROW_HELD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Buyer cannot reserve listing alone without creating paired order
+  await assertFails(
+    bobDb.collection("listings").doc("listing_protected").update({
+      status: "RESERVED",
+      updatedAt: pastDate(7000),
+    })
+  );
+
+  // Atomic batch: buyer creates order + sets listing status to RESERVED
+  const reserveBatch = bobDb.batch();
+  reserveBatch.set(bobDb.collection("orders").doc(orderId), {
+    listingId: "listing_protected",
+    listingTitle: "Protected Camera",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    participantUids: [BOB_UID, ALICE_UID],
+    amount: 550.0,
+    currencyCode: "EUR",
+    formattedAmount: "€550",
+    safeZoneName: "Central Station",
+    status: "ESCROW_HELD",
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  reserveBatch.update(bobDb.collection("listings").doc("listing_protected"), {
+    status: "RESERVED",
+    updatedAt: pastDate(6500),
+  });
+  await assertSucceeds(reserveBatch.commit());
+
+  // Move to MEETUP_SCHEDULED, then buyer cancels and atomically releases listing to ACTIVE
+  await assertSucceeds(
+    aliceDb.collection("orders").doc(orderId).update({
+      status: "MEETUP_SCHEDULED",
+      updatedAt: pastDate(6000),
+    })
+  );
+  const cancelBatch = bobDb.batch();
+  cancelBatch.update(bobDb.collection("orders").doc(orderId), {
+    status: "CANCELLED",
+    updatedAt: pastDate(5500),
+  });
+  cancelBatch.update(bobDb.collection("listings").doc("listing_protected"), {
+    status: "ACTIVE",
+    updatedAt: pastDate(5500),
+  });
+  await assertSucceeds(cancelBatch.commit());
+
+  // Buyer reactivates CANCELLED order -> ESCROW_HELD + RESERVED atomically
+  const reactivateBatch = bobDb.batch();
+  reactivateBatch.update(bobDb.collection("orders").doc(orderId), {
+    status: "ESCROW_HELD",
+    safeZoneName: "Alexanderplatz Desk",
+    amount: 550.0,
+    formattedAmount: "€550",
+    listingTitle: "Protected Camera",
+    buyerName: "Bob",
+    sellerName: "Alice",
+    updatedAt: pastDate(5000),
+  });
+  reactivateBatch.update(bobDb.collection("listings").doc("listing_protected"), {
+    status: "RESERVED",
+    updatedAt: pastDate(5000),
+  });
+  await assertSucceeds(reactivateBatch.commit());
+
+  // Seller marks DELIVERED_CONFIRMED, then buyer completes RELEASED + SOLD atomically (clearing promo)
+  await assertSucceeds(
+    aliceDb.collection("orders").doc(orderId).update({
+      status: "DELIVERED_CONFIRMED",
+      updatedAt: pastDate(4500),
+    })
+  );
+  const completeBatch = bobDb.batch();
+  completeBatch.update(bobDb.collection("orders").doc(orderId), {
+    status: "RELEASED",
+    updatedAt: pastDate(4000),
+  });
+  completeBatch.update(bobDb.collection("listings").doc("listing_protected"), {
+    status: "SOLD",
+    promoted: false,
+    promotionTier: "NONE",
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(4000),
+  });
+  await assertSucceeds(completeBatch.commit());
+});
+
+// --- 11. Verified-Buyer Listing Comments & Q&A ---
+
+test("ListingComments: blocks rating on QUESTION and unverified REVIEW; allows REVIEW after RELEASED order", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(6000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_cmt_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Studio Keyboard",
+      description: "Mechanical keyboard with tactile switches.",
+      category: "PRODUCTS",
+      price: 110.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: [],
+      seoSlug: "studio-keyboard",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // QUESTION cannot include a star rating
+  await assertFails(
+    bobDb.collection("listings").doc("listing_cmt_1").collection("comments").doc("q_bad").set({
+      listingId: "listing_cmt_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      text: "Trying to sneak a star rating into Q&A",
+      commentKind: "QUESTION",
+      rating: 1,
+      createdAt: ts,
+    })
+  );
+
+  // REVIEW without completed order fails
+  await assertFails(
+    bobDb.collection("listings").doc("listing_cmt_1").collection("comments").doc("rev_unverified").set({
+      listingId: "listing_cmt_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      text: "Fake review without purchase!",
+      commentKind: "REVIEW",
+      rating: 1,
+      createdAt: ts,
+    })
+  );
+
+  // Seed RELEASED order for Bob
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("orders").doc(`listing_cmt_1_${BOB_UID}`).set({
+      listingId: "listing_cmt_1",
+      listingTitle: "Studio Keyboard",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 110.0,
+      currencyCode: "EUR",
+      formattedAmount: "€110",
+      safeZoneName: "Central Station",
+      status: "RELEASED",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Seller still cannot review their own listing
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_cmt_1").collection("comments").doc("rev_self").set({
+      listingId: "listing_cmt_1",
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      text: "Self five-star review",
+      commentKind: "REVIEW",
+      rating: 5,
+      createdAt: ts,
+    })
+  );
+
+  // Unrelated user Charlie still cannot review
+  await assertFails(
+    charlieDb.collection("listings").doc("listing_cmt_1").collection("comments").doc("rev_charlie").set({
+      listingId: "listing_cmt_1",
+      authorId: CHARLIE_UID,
+      authorName: "Charlie",
+      text: "Never bought it",
+      commentKind: "REVIEW",
+      rating: 2,
+      createdAt: ts,
+    })
+  );
+
+  // Verified buyer Bob can now post a REVIEW
+  await assertSucceeds(
+    bobDb.collection("listings").doc("listing_cmt_1").collection("comments").doc("rev_bob").set({
+      listingId: "listing_cmt_1",
+      authorId: BOB_UID,
+      authorName: "Bob",
+      text: "Keys feel crisp and meetup was right on time.",
+      commentKind: "REVIEW",
+      rating: 5,
+      createdAt: ts,
+    })
+  );
+});
+
+// --- 12. Conversations Listing Validation, Atomic Batch, and Owner Account Deletion ---
+
+test("Conversations & Account Deletion: validates listing sellerId/status, atomic initial message batch, and owner deletes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_chat_active").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Reading Lamp",
+      description: "Warm brass desk lamp.",
+      category: "PRODUCTS",
+      price: 45.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: [],
+      seoSlug: "reading-lamp",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("listings").doc("listing_chat_sold").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Sold Lamp",
+      description: "Already sold item.",
+      category: "PRODUCTS",
+      price: 45.0,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      attributes: {},
+      tags: [],
+      seoSlug: "sold-lamp",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "SOLD",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      neighborhood: "Mitte",
+      accountType: "BUSINESS",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("businesses").doc(ALICE_UID).set({
+      ownerId: ALICE_UID,
+      businessName: "Alice Brass",
+      categoryFocus: "PRODUCTS",
+      neighborhood: "Mitte",
+      seoSlug: "alice-brass",
+      serviceTags: ["lamps"],
+      active: true,
+      planTier: "FREE",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("listings").doc("listing_chat_active").collection("media").doc("gallery").set({
+      listingId: "listing_chat_active",
+      photoUrls: ["data:image/webp;base64,lamp1"],
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_del_1").set({
+      userId: ALICE_UID,
+      itemType: "PLAN_UPGRADE",
+      itemLabel: "Pro Storefront",
+      amount: 17.5,
+      currencyCode: "EUR",
+      formattedTotal: "€17.50",
+      paymentMethodLabel: "Pending Billing Verification",
+      status: "PENDING_PAYMENT_VERIFICATION",
+      createdAt: ts,
+    });
+  });
+
+  // Spoofed sellerId on conversation create MUST FAIL
+  await assertFails(
+    bobDb.collection("conversations").doc(`listing_chat_active_${BOB_UID}`).set({
+      listingId: "listing_chat_active",
+      listingTitle: "Reading Lamp",
+      listingPriceLabel: "€45",
+      listingCategory: "PRODUCTS",
+      sellerId: CHARLIE_UID,
+      sellerName: "Charlie",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, CHARLIE_UID],
+      lastMessageText: "Spoofing sellerId",
+      lastSenderId: BOB_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Starting conversation on SOLD listing MUST FAIL
+  await assertFails(
+    bobDb.collection("conversations").doc(`listing_chat_sold_${BOB_UID}`).set({
+      listingId: "listing_chat_sold",
+      listingTitle: "Sold Lamp",
+      listingPriceLabel: "€45",
+      listingCategory: "PRODUCTS",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, ALICE_UID],
+      lastMessageText: "Still available?",
+      lastSenderId: BOB_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Atomic batch creating conversation + initial message SUCCEEDS
+  const convId = `listing_chat_active_${BOB_UID}`;
+  const convBatch = bobDb.batch();
+  convBatch.set(bobDb.collection("conversations").doc(convId), {
+    listingId: "listing_chat_active",
+    listingTitle: "Reading Lamp",
+    listingPriceLabel: "€45",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Can I pick up this lamp today?",
+    lastSenderId: BOB_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  convBatch.set(bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_init"), {
+    conversationId: convId,
+    senderId: BOB_UID,
+    senderName: "Bob",
+    text: "Can I pick up this lamp today?",
+    participantUids: [BOB_UID, ALICE_UID],
+    createdAt: ts,
+  });
+  await assertSucceeds(convBatch.commit());
+
+  // Outsider Bob cannot delete Alice's checkout, business, seller, or listing
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_del_1").delete());
+  await assertFails(bobDb.collection("businesses").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("sellers").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("listings").doc("listing_chat_active").delete());
+
+  // Owner Alice can delete her own media, listing, checkout, business, and seller profile
+  await assertSucceeds(aliceDb.collection("listings").doc("listing_chat_active").collection("media").doc("gallery").delete());
+  await assertSucceeds(aliceDb.collection("listings").doc("listing_chat_active").delete());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_del_1").delete());
+  await assertSucceeds(aliceDb.collection("businesses").doc(ALICE_UID).delete());
+  await assertSucceeds(aliceDb.collection("sellers").doc(ALICE_UID).delete());
+});
+
 

@@ -19,7 +19,7 @@ data class RecordedAudioClip(
 
 /**
  * Captures speech-grade hardware-encoded AAC/M4A audio (~4 KB/sec, capped at 30 seconds)
- * for fast Gemini Live translation and speaks translated captions via Android TextToSpeech.
+ * for push-to-talk Gemini translation and speaks translated captions via Android TextToSpeech.
  */
 class LiveVoiceTranslator(context: Context) {
 

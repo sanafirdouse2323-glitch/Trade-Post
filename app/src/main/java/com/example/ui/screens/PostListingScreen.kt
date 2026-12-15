@@ -305,7 +305,11 @@ fun PostListingScreen(
                             fallbackCountryCode = regionSelection.countryCode
                         )
                     }
-                    gpsStatusMessage = "GPS locked (${String.format(Locale.US, "%.3f", loc.latitude)}, ${String.format(Locale.US, "%.3f", loc.longitude)})"
+                    gpsStatusMessage = if (loc.neighborhoodLabel.isNotBlank()) {
+                        "${LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)} · ${loc.neighborhoodLabel}"
+                    } else {
+                        "${LocationHelper.formatApproximateCoordsHint(loc.latitude, loc.longitude)} — enter neighborhood/city manually"
+                    }
                 }.onFailure { err ->
                     gpsStatusMessage = err.localizedMessage ?: "GPS unavailable"
                 }
@@ -667,7 +671,7 @@ fun PostListingScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("AI Listing Co-Pilot", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Auto-fill from a photo or PDF, or score your draft & pricing",
+                                "Auto-fill from a photo or PDF, or score your draft & pricing. Photos, PDFs, and draft text are sent to Gemini AI — avoid sensitive IDs or payment info.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -27,6 +29,8 @@ import com.example.data.sanitizeListingInput
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.Conversation
+import com.example.model.EscrowOrder
+import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
@@ -1358,5 +1362,190 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("chat_message_input").performTextInput("message me on w h a t s a p p")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("draft_scam_warning_banner").assertIsDisplayed()
+    }
+
+    @Test
+    fun `local repository enforces order lifecycle listing status sync, verified listing reviews, and account deletion`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val sellerRepo = LocalMarketplaceRepository(db.dao(), localUserId = "seller_u1")
+        val buyerRepo = LocalMarketplaceRepository(db.dao(), localUserId = "buyer_u2")
+
+        sellerRepo.ensureSellerProfile("Alice Studio").getOrThrow()
+        buyerRepo.ensureSellerProfile("Bob Buyer").getOrThrow()
+        val sellerProf = sellerRepo.getSellerProfileOnce("seller_u1").getOrThrow()!!
+
+        val listingId = sellerRepo.createListing(
+            sellerProfile = sellerProf,
+            businessPage = null,
+            title = "Espresso Grinder",
+            description = "Clean burr grinder with hopper",
+            category = ListingCategory.PRODUCTS,
+            price = 180.0,
+            priceType = PriceType.FIXED,
+            locationName = "Mitte, Berlin",
+            attributes = emptyMap(),
+            tags = listOf("coffee"),
+            promotionTier = PromotionTier.SPOTLIGHT,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            buyerProtectionEnabled = true
+        ).getOrThrow()
+
+        // Unverified buyer review must be rejected before completing a Safe-Meetup order
+        val unverifiedReview = buyerRepo.postListingComment(
+            listingId = listingId,
+            authorName = "Bob Buyer",
+            text = "Trying to review without buying",
+            commentKind = "REVIEW",
+            rating = 1
+        )
+        assertTrue(unverifiedReview.isFailure)
+
+        // Start Safe-Meetup order -> listing reserves atomically
+        val liveListing = buyerRepo.observeActiveListings().first().first { it.id == listingId }
+        val orderId = buyerRepo.createEscrowOrder(liveListing, "Bob Buyer", "Central Station").getOrThrow()
+        assertEquals(ListingStatus.RESERVED.name, db.dao().getListingById(listingId)?.status)
+
+        // Cancel order -> listing releases back to ACTIVE
+        val createdOrder = buyerRepo.observeEscrowOrders("buyer_u2").first().first { it.id == orderId }
+        buyerRepo.advanceEscrowOrder(createdOrder, EscrowStatus.CANCELLED).getOrThrow()
+        assertEquals(ListingStatus.ACTIVE.name, db.dao().getListingById(listingId)?.status)
+
+        // Re-order after cancellation -> RESERVED -> DELIVERED_CONFIRMED -> RELEASED -> SOLD (promo cleared)
+        buyerRepo.createEscrowOrder(liveListing.copy(status = ListingStatus.ACTIVE.name), "Bob Buyer", "Central Station").getOrThrow()
+        assertEquals(ListingStatus.RESERVED.name, db.dao().getListingById(listingId)?.status)
+
+        val reactivatedOrder = sellerRepo.observeEscrowOrders("seller_u1").first().first { it.id == orderId }
+        sellerRepo.advanceEscrowOrder(reactivatedOrder, EscrowStatus.DELIVERED_CONFIRMED).getOrThrow()
+        val handedOverOrder = buyerRepo.observeEscrowOrders("buyer_u2").first().first { it.id == orderId }
+        buyerRepo.advanceEscrowOrder(handedOverOrder, EscrowStatus.RELEASED).getOrThrow()
+
+        val completedListing = db.dao().getListingById(listingId)!!
+        assertEquals(ListingStatus.SOLD.name, completedListing.status)
+        assertFalse(completedListing.promoted)
+        assertEquals(PromotionTier.NONE.name, completedListing.promotionTier)
+
+        // Verified buyer review now succeeds
+        buyerRepo.postListingComment(
+            listingId = listingId,
+            authorName = "Bob Buyer",
+            text = "Grinder works cleanly and meetup was punctual.",
+            commentKind = "REVIEW",
+            rating = 5
+        ).getOrThrow()
+        val comments = buyerRepo.observeListingComments(listingId).first()
+        assertEquals(1, comments.size)
+        assertEquals("REVIEW", comments.first().commentKind)
+
+        // Delete seller account cleans up local seller profile and seller listings
+        sellerRepo.deleteMyAccount().getOrThrow()
+        assertTrue(db.dao().getListingsBySeller("seller_u1").isEmpty())
+        assertEquals(null, sellerRepo.getSellerProfileOnce("seller_u1").getOrThrow())
+
+        db.close()
+    }
+
+    @Test
+    fun `seller studio opens privacy disclosure dialog and confirms account deletion`() {
+        var deleteClicks = 0
+        composeRule.setContent {
+            TradePostTheme {
+                SellerStudioScreen(
+                    sellerProfile = SellerProfile(id = "u1", userId = "u1", displayName = "Local Seller"),
+                    businessPage = null,
+                    myListingsState = UiState.Success(emptyList()),
+                    savedListingsState = UiState.Success(emptyList()),
+                    currentUserId = "u1",
+                    isCloudSignedIn = false,
+                    isSigningInToCloud = false,
+                    cloudAuthError = null,
+                    isBusy = false,
+                    openBusinessEditorInitially = false,
+                    onClearBusinessEditorTrigger = {},
+                    onPostListingClick = {},
+                    onListingClick = {},
+                    onSavedListingClick = {},
+                    onUpdateSellerProfile = { _, _, _, _, _, _, _ -> },
+                    onSaveBusinessPage = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onSelectPlan = {},
+                    onSeedStarterCatalog = {},
+                    onSignInWithGoogleClick = {},
+                    onSignOutClick = {},
+                    onDeleteAccountClick = { deleteClicks++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Plans & Biz").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("privacy_notice_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Privacy & AI Disclosure").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_privacy_notice_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("delete_account_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("confirm_delete_account_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, deleteClicks)
+    }
+
+    @Test
+    fun `listing detail gates Leave Review chip until buyer order reaches RELEASED`() {
+        val sample = Listing(
+            id = "detail_rev_gate",
+            sellerId = "seller_1",
+            sellerName = "Clara Tech",
+            title = "Road Bike",
+            description = "Clean steel commuter frame",
+            category = ListingCategory.VEHICLES.name,
+            price = 320.0,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            locationName = "Mitte, Berlin",
+            buyerProtectionEnabled = true
+        )
+        var orderState by mutableStateOf<EscrowOrder?>(null)
+        composeRule.setContent {
+            TradePostTheme {
+                ListingDetailScreen(
+                    listing = sample,
+                    isSaved = false,
+                    isOwnListing = false,
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onToggleSave = {},
+                    onViewSeller = { _, _ -> },
+                    onSendInquiry = { _, _ -> },
+                    onEditListing = {},
+                    onPromoteListing = { _, _ -> },
+                    onMarkSold = {},
+                    onDeleteListing = {},
+                    currentUserId = "buyer_1",
+                    escrowOrder = orderState
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("listing_comment_kind_review").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithText("Reviews unlock after completing a Safe-Meetup order on this item.")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        orderState = EscrowOrder(
+            id = "detail_rev_gate_buyer_1",
+            listingId = "detail_rev_gate",
+            buyerId = "buyer_1",
+            sellerId = "seller_1",
+            status = EscrowStatus.RELEASED.name
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("listing_comment_kind_review").performScrollTo().assertIsEnabled()
     }
 }

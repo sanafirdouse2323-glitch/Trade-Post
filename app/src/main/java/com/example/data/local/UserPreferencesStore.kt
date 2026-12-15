@@ -103,4 +103,10 @@ class UserPreferencesStore(context: Context) {
             prefs[Keys.SAVED_SEARCHES] = current
         }
     }
+
+    suspend fun clearAll() {
+        dataStore.edit { prefs ->
+            prefs.clear()
+        }
+    }
 }

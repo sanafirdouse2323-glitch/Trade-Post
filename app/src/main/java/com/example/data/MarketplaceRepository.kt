@@ -111,6 +111,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("sellerId", sellerId)
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -128,6 +129,7 @@ class MarketplaceRepository(
         val path = "users/$userId/saved"
         emitAll(
             db.collection("users").document(userId).collection("saved")
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -145,6 +147,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("active", true)
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -227,6 +230,7 @@ class MarketplaceRepository(
         val path = "sellers/$targetUserId/reviews"
         emitAll(
             db.collection("sellers").document(targetUserId).collection("reviews")
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -247,6 +251,7 @@ class MarketplaceRepository(
         val path = "listings/$listingId/comments"
         emitAll(
             db.collection("listings").document(listingId).collection("comments")
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -265,6 +270,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereArrayContains("participantUids", userId)
+                .limit(50L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -302,6 +308,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection("conversations").document(conversationId).collection("messages")
                 .whereArrayContains("participantUids", uid)
+                .limit(200L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -325,6 +332,7 @@ class MarketplaceRepository(
         val path = "users/$userId/blocked"
         emitAll(
             db.collection("users").document(userId).collection("blocked")
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -343,6 +351,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereEqualTo("userId", userId)
+                .limit(50L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -360,6 +369,7 @@ class MarketplaceRepository(
         val path = "users/$userId/checkouts"
         emitAll(
             db.collection("users").document(userId).collection("checkouts")
+                .limit(50L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -378,6 +388,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereArrayContains("participantUids", userId)
+                .limit(50L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -405,6 +416,7 @@ class MarketplaceRepository(
         val path = "reports"
         emitAll(
             db.collection(path)
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -421,6 +433,7 @@ class MarketplaceRepository(
         val path = "verificationRequests"
         emitAll(
             db.collection(path)
+                .limit(100L)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(
@@ -1418,6 +1431,16 @@ class MarketplaceRepository(
             require(cleanText.length >= 2) { "Comment must be at least 2 characters." }
             val cleanAuthor = authorName.trim().take(60).ifBlank { "Local Neighbor" }
             val normalizedKind = if (commentKind == "REVIEW") "REVIEW" else "QUESTION"
+            if (normalizedKind == "REVIEW") {
+                val orderSnap = db.collection("orders").document("${listingId}_$uid").get().await()
+                require(
+                    orderSnap.exists() &&
+                        orderSnap.getString("buyerId") == uid &&
+                        orderSnap.getString("status") == EscrowStatus.RELEASED.name
+                ) {
+                    "Complete a Safe-Meetup order on this item before leaving a verified review."
+                }
+            }
             val payload = mutableMapOf<String, Any>(
                 "listingId" to listingId,
                 "authorId" to uid,
@@ -1426,7 +1449,7 @@ class MarketplaceRepository(
                 "commentKind" to normalizedKind,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (rating != null && rating in 1..5) {
+            if (normalizedKind == "REVIEW" && rating != null && rating in 1..5) {
                 payload["rating"] = rating.toLong()
             }
             docRef.set(payload).await()
@@ -1498,6 +1521,20 @@ class MarketplaceRepository(
             val existingConv = convRef.get().await()
             val isNewConversation = !existingConv.exists()
 
+            val msgRef = convRef.collection("messages").document()
+            val msgPayload = mutableMapOf<String, Any>(
+                "conversationId" to conversationId,
+                "senderId" to buyerId,
+                "senderName" to cleanBuyerName,
+                "text" to cleanText,
+                "participantUids" to participants,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanOffer != null) {
+                msgPayload["offerPrice"] = cleanOffer
+            }
+
+            val batch = db.batch()
             if (isNewConversation) {
                 val convPayload = mutableMapOf<String, Any>(
                     "listingId" to listing.id,
@@ -1517,7 +1554,7 @@ class MarketplaceRepository(
                 if (cleanOffer != null) {
                     convPayload["offerAmount"] = cleanOffer
                 }
-                convRef.set(convPayload).await()
+                batch.set(convRef, convPayload)
             } else {
                 val convUpdates = mutableMapOf<String, Any>(
                     "lastMessageText" to cleanText,
@@ -1527,22 +1564,10 @@ class MarketplaceRepository(
                 if (cleanOffer != null) {
                     convUpdates["offerAmount"] = cleanOffer
                 }
-                convRef.update(convUpdates).await()
+                batch.update(convRef, convUpdates)
             }
-
-            val msgRef = convRef.collection("messages").document()
-            val msgPayload = mutableMapOf<String, Any>(
-                "conversationId" to conversationId,
-                "senderId" to buyerId,
-                "senderName" to cleanBuyerName,
-                "text" to cleanText,
-                "participantUids" to participants,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (cleanOffer != null) {
-                msgPayload["offerPrice"] = cleanOffer
-            }
-            msgRef.set(msgPayload).await()
+            batch.set(msgRef, msgPayload)
+            batch.commit().await()
 
             if (isNewConversation) {
                 try {
@@ -1704,26 +1729,96 @@ class MarketplaceRepository(
         val path = "orders/$orderId"
         return try {
             require(listing.sellerId != buyerId) { "Sellers cannot start buyer protection on their own listing." }
-            val currency = listing.effectiveCurrencyCode
-            val resolvedZone = safeZoneName.trim().take(120)
+            val cleanBuyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" }
+            val fallbackZone = safeZoneName.trim().take(120)
                 .ifBlank { listing.safeZoneName.ifBlank { listing.formattedLocation } }
-            val payload = mapOf(
-                "listingId" to listing.id,
-                "listingTitle" to listing.title.take(100),
-                "buyerId" to buyerId,
-                "buyerName" to buyerName.trim().take(60).ifBlank { "Local Buyer" },
-                "sellerId" to listing.sellerId,
-                "sellerName" to listing.sellerName.trim().take(60).ifBlank { "Local Seller" },
-                "participantUids" to listOf(buyerId, listing.sellerId),
-                "amount" to listing.price.coerceAtLeast(0.0),
-                "currencyCode" to currency,
-                "formattedAmount" to listing.formattedPrice.take(40),
-                "safeZoneName" to resolvedZone,
-                "status" to EscrowStatus.ESCROW_HELD.name,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection("orders").document(orderId).set(payload).await()
+                .take(120)
+                .ifBlank { "Public Safe Zone" }
+            val listingRef = db.collection("listings").document(listing.id)
+            val orderRef = db.collection("orders").document(orderId)
+
+            db.runTransaction { tx ->
+                val listingSnap = tx.get(listingRef)
+                require(listingSnap.exists()) { "Listing no longer exists." }
+                val currentStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
+                require(currentStatus == ListingStatus.ACTIVE.name) {
+                    "This listing is already reserved or sold."
+                }
+                val buyerProtection = listingSnap.getBoolean("buyerProtectionEnabled") ?: true
+                require(buyerProtection) {
+                    "Safe-Meetup Order Tracker is disabled by the seller for this listing."
+                }
+                val serverSellerId = listingSnap.getString("sellerId") ?: listing.sellerId
+                require(serverSellerId != buyerId) {
+                    "Sellers cannot start buyer protection on their own listing."
+                }
+
+                val orderSnap = tx.get(orderRef)
+                val existingOrderStatus = if (orderSnap.exists()) orderSnap.getString("status") else null
+                if (orderSnap.exists() && existingOrderStatus != EscrowStatus.CANCELLED.name) {
+                    error("You already have an active meetup order for this listing.")
+                }
+
+                val serverPrice = (listingSnap.getDouble("price") ?: listing.price).coerceAtLeast(0.0)
+                val serverCurrency = listingSnap.getString("currencyCode")?.takeIf { it.isNotBlank() }
+                    ?: listing.effectiveCurrencyCode
+                val serverCountryCode = listingSnap.getString("countryCode")?.takeIf { it.isNotBlank() }
+                    ?: listing.countryCode
+                val serverTitle = listingSnap.getString("title")?.takeIf { it.isNotBlank() }
+                    ?: listing.title
+                val serverSellerName = listingSnap.getString("sellerName")?.takeIf { it.isNotBlank() }
+                    ?: listing.sellerName
+                val resolvedZone = safeZoneName.trim().take(120)
+                    .ifBlank { listingSnap.getString("safeZoneName")?.takeIf { it.isNotBlank() } ?: fallbackZone }
+                    .take(120)
+                    .ifBlank { "Public Safe Zone" }
+                val formattedAmount = MarketplaceRegions
+                    .formatCurrencyAmount(serverPrice, serverCurrency, serverCountryCode)
+                    .take(40)
+
+                if (orderSnap.exists()) {
+                    tx.update(
+                        orderRef,
+                        mapOf(
+                            "listingTitle" to serverTitle.take(100),
+                            "buyerName" to cleanBuyerName,
+                            "sellerName" to serverSellerName.trim().take(60).ifBlank { "Local Seller" },
+                            "amount" to serverPrice,
+                            "formattedAmount" to formattedAmount,
+                            "safeZoneName" to resolvedZone,
+                            "status" to EscrowStatus.ESCROW_HELD.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        orderRef,
+                        mapOf(
+                            "listingId" to listing.id,
+                            "listingTitle" to serverTitle.take(100),
+                            "buyerId" to buyerId,
+                            "buyerName" to cleanBuyerName,
+                            "sellerId" to serverSellerId,
+                            "sellerName" to serverSellerName.trim().take(60).ifBlank { "Local Seller" },
+                            "participantUids" to listOf(buyerId, serverSellerId),
+                            "amount" to serverPrice,
+                            "currencyCode" to serverCurrency,
+                            "formattedAmount" to formattedAmount,
+                            "safeZoneName" to resolvedZone,
+                            "status" to EscrowStatus.ESCROW_HELD.name,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                tx.update(
+                    listingRef,
+                    mapOf(
+                        "status" to ListingStatus.RESERVED.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
             Result.success(orderId)
         } catch (e: CancellationException) {
             throw e
@@ -1741,45 +1836,93 @@ class MarketplaceRepository(
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "orders/${order.id}"
         return try {
-            require(uid in order.participantUids) { "Only order participants can update meetup status." }
-            when (nextStatus) {
-                EscrowStatus.RELEASED -> {
-                    require(uid == order.buyerId) { "Only the buyer can mark a meetup order complete." }
-                    require(order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED) {
-                        "Seller must confirm item handover before the buyer marks the meetup complete."
+            val orderRef = db.collection("orders").document(order.id)
+            val listingRef = db.collection("listings").document(order.listingId)
+            db.runTransaction { tx ->
+                val orderSnap = tx.get(orderRef)
+                require(orderSnap.exists()) { "Meetup order not found." }
+                val listingSnap = tx.get(listingRef)
+
+                val buyerId = orderSnap.getString("buyerId").orEmpty()
+                val sellerId = orderSnap.getString("sellerId").orEmpty()
+                val participants = (orderSnap.get("participantUids") as? List<*>)
+                    ?.mapNotNull { it as? String }
+                    .orEmpty()
+                require(uid in participants) { "Only order participants can update meetup status." }
+
+                val currentStatus = com.example.model.safeEnum(
+                    orderSnap.getString("status"),
+                    EscrowStatus.ESCROW_HELD
+                )
+                when (nextStatus) {
+                    EscrowStatus.RELEASED -> {
+                        require(uid == buyerId) { "Only the buyer can mark a meetup order complete." }
+                        require(currentStatus == EscrowStatus.DELIVERED_CONFIRMED) {
+                            "Seller must confirm item handover before the buyer marks the meetup complete."
+                        }
+                    }
+                    EscrowStatus.DELIVERED_CONFIRMED -> {
+                        require(uid == sellerId) { "Only the seller can mark handover complete." }
+                        require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                            "Invalid transition to handover confirmation."
+                        }
+                    }
+                    EscrowStatus.MEETUP_SCHEDULED -> {
+                        require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                            "Meetup can only be scheduled from a reserved order."
+                        }
+                    }
+                    EscrowStatus.CANCELLED -> {
+                        require(currentStatus == EscrowStatus.ESCROW_HELD) {
+                            "Only newly reserved orders can be cancelled directly."
+                        }
+                    }
+                    EscrowStatus.DISPUTED -> {
+                        require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED, EscrowStatus.DELIVERED_CONFIRMED)) {
+                            "Order is already finalized."
+                        }
+                    }
+                    EscrowStatus.ESCROW_HELD -> Unit
+                }
+
+                val orderUpdates = mutableMapOf<String, Any>(
+                    "status" to nextStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!safeZoneName.isNullOrBlank()) {
+                    orderUpdates["safeZoneName"] = safeZoneName.trim().take(120)
+                }
+                tx.update(orderRef, orderUpdates)
+
+                if (listingSnap.exists()) {
+                    val listingStatus = listingSnap.getString("status")
+                    if (nextStatus == EscrowStatus.RELEASED &&
+                        listingStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
+                    ) {
+                        tx.update(
+                            listingRef,
+                            mapOf(
+                                "status" to ListingStatus.SOLD.name,
+                                "promoted" to false,
+                                "promotionTier" to PromotionTier.NONE.name,
+                                "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                                "oneTimePaidAmount" to 0.0,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else if (nextStatus == EscrowStatus.CANCELLED &&
+                        listingStatus == ListingStatus.RESERVED.name
+                    ) {
+                        tx.update(
+                            listingRef,
+                            mapOf(
+                                "status" to ListingStatus.ACTIVE.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
                     }
                 }
-                EscrowStatus.DELIVERED_CONFIRMED -> {
-                    require(uid == order.sellerId) { "Only the seller can mark handover complete." }
-                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
-                        "Invalid transition to handover confirmation."
-                    }
-                }
-                EscrowStatus.MEETUP_SCHEDULED -> {
-                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
-                        "Meetup can only be scheduled from a reserved order."
-                    }
-                }
-                EscrowStatus.CANCELLED -> {
-                    require(order.statusEnum == EscrowStatus.ESCROW_HELD) {
-                        "Only newly reserved orders can be cancelled directly."
-                    }
-                }
-                EscrowStatus.DISPUTED -> {
-                    require(order.statusEnum in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED, EscrowStatus.DELIVERED_CONFIRMED)) {
-                        "Order is already finalized."
-                    }
-                }
-                EscrowStatus.ESCROW_HELD -> Unit
-            }
-            val updates = mutableMapOf<String, Any>(
-                "status" to nextStatus.name,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!safeZoneName.isNullOrBlank()) {
-                updates["safeZoneName"] = safeZoneName.trim().take(120)
-            }
-            db.collection("orders").document(order.id).update(updates).await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2043,6 +2186,59 @@ class MarketplaceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteMyAccount(): Result<Unit> {
+        val currentUser = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val uid = currentUser.uid
+        val path = "sellers/$uid"
+        return try {
+            val mediaRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+            val otherRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
+
+            val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
+            for (doc in ownListings.documents) {
+                val galleryRef = doc.reference.collection("media").document("gallery")
+                if (runCatching { galleryRef.get().await().exists() }.getOrDefault(false)) {
+                    mediaRefs += galleryRef
+                }
+                otherRefs += doc.reference
+            }
+
+            listOf("saved", "blocked", "private", "checkouts").forEach { subCol ->
+                val snap = db.collection("users").document(uid).collection(subCol).get().await()
+                snap.documents.forEach { otherRefs += it.reference }
+            }
+
+            val bizRef = db.collection("businesses").document(uid)
+            if (bizRef.get().await().exists()) {
+                otherRefs += bizRef
+            }
+            val sellerRef = db.collection("sellers").document(uid)
+            if (sellerRef.get().await().exists()) {
+                otherRefs += sellerRef
+            }
+
+            for (chunk in mediaRefs.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+            for (chunk in otherRefs.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it) }
+                batch.commit().await()
+            }
+
+            currentUser.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

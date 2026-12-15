@@ -87,21 +87,63 @@ fun onGoogleSignInClicked(
     }
 }
 
+suspend fun reauthenticateWithGoogle(
+    context: Context,
+    credentialManager: CredentialManager
+): Result<Unit> {
+    val currentUser = Firebase.auth.currentUser
+        ?: return Result.failure(IllegalStateException("No signed-in user to re-authenticate"))
+    val activity = context.findActivity()
+        ?: return Result.failure(IllegalStateException("Unable to verify Google identity without an Activity"))
+    val clientId = try {
+        context.getString(R.string.default_web_client_id)
+    } catch (_: Exception) {
+        return Result.failure(IllegalStateException("Google Sign-In configuration missing"))
+    }
+    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+    return try {
+        val response = withTimeoutOrNull(30_000L) {
+            credentialManager.getCredential(activity, request)
+        } ?: return Result.failure(IllegalStateException("Google re-authentication timed out."))
+        val cred = response.credential
+        if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+            currentUser.reauthenticate(GoogleAuthProvider.getCredential(token, null)).await()
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException("Unexpected credential type returned"))
+        }
+    } catch (e: GetCredentialCancellationException) {
+        Result.failure(IllegalStateException("Google confirmation was cancelled. Account was not deleted.", e))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e("Auth", "Google re-authentication failed", e)
+        Result.failure(e)
+    }
+}
+
+suspend fun clearCredentialStateSafely(credentialManager: CredentialManager) {
+    withContext(NonCancellable) {
+        try {
+            credentialManager.clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w("Auth", "Failed to clear credential state: ${e.message}")
+        }
+    }
+}
+
 fun signOut(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
-        withContext(NonCancellable) {
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-                onSignOutComplete()
-            }
-        }
+        clearCredentialStateSafely(credentialManager)
+        Firebase.auth.signOut()
+        onSignOutComplete()
     }
 }

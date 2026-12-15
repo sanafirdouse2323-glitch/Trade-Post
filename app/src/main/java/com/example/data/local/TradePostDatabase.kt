@@ -731,6 +731,33 @@ interface TradePostDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEscrowOrder(order: EscrowOrderEntity)
+
+    @Query("DELETE FROM listing_media WHERE listingId IN (SELECT id FROM listings WHERE sellerId = :sellerId)")
+    suspend fun deleteListingMediaForSeller(sellerId: String)
+
+    @Query("DELETE FROM listings WHERE sellerId = :sellerId")
+    suspend fun deleteListingsBySeller(sellerId: String)
+
+    @Query("DELETE FROM listing_comments WHERE authorId = :authorId")
+    suspend fun deleteCommentsByAuthor(authorId: String)
+
+    @Query("DELETE FROM profile_reviews WHERE reviewerId = :reviewerId")
+    suspend fun deleteReviewsByReviewer(reviewerId: String)
+
+    @Query("DELETE FROM saved_listings WHERE userId = :userId")
+    suspend fun deleteAllSavedForUser(userId: String)
+
+    @Query("DELETE FROM blocked_users WHERE userId = :userId")
+    suspend fun deleteAllBlockedForUser(userId: String)
+
+    @Query("DELETE FROM checkout_receipts WHERE userId = :userId")
+    suspend fun deleteCheckoutsForUser(userId: String)
+
+    @Query("DELETE FROM business_pages WHERE id = :businessId")
+    suspend fun deleteBusinessPageById(businessId: String)
+
+    @Query("DELETE FROM seller_profiles WHERE userId = :userId")
+    suspend fun deleteSellerProfileById(userId: String)
 }
 
 @Database(
