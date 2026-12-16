@@ -70,6 +70,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import java.io.File
+import java.util.Date
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1592,6 +1593,65 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("confirm_delete_account_button").performClick()
         composeRule.waitForIdle()
         assertEquals(1, deleteClicks)
+    }
+
+    @Test
+    fun `listing detail only allows buyer actions for active and reserved listings`() {
+        var sample by mutableStateOf(
+            Listing(
+                id = "detail_contact_gate",
+                sellerId = "seller_1",
+                sellerName = "Clara Tech",
+                title = "Commuter Bike",
+                description = "Well maintained commuter bike",
+                category = ListingCategory.VEHICLES.name,
+                price = 320.0,
+                currencyCode = "EUR",
+                countryCode = "DE",
+                status = ListingStatus.ACTIVE.name
+            )
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ListingDetailScreen(
+                    listing = sample,
+                    isSaved = false,
+                    isOwnListing = false,
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onToggleSave = {},
+                    onViewSeller = { _, _ -> },
+                    onSendInquiry = { _, _ -> },
+                    onEditListing = {},
+                    onPromoteListing = { _, _ -> },
+                    onMarkSold = {},
+                    onDeleteListing = {},
+                    currentUserId = "buyer_1"
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("make_offer_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_seller_button").assertIsDisplayed()
+
+        // Firestore allows a conversation for a reserved listing, so keep the contact actions.
+        sample = sample.copy(status = ListingStatus.RESERVED.name)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("make_offer_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("message_seller_button").assertIsDisplayed()
+
+        // Expiry is derived from expiresAt even if the stored status still says ACTIVE.
+        sample = sample.copy(
+            status = ListingStatus.ACTIVE.name,
+            expiresAt = Timestamp(Date(System.currentTimeMillis() - 60_000L))
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("listing_unavailable_notice").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithText("Make Offer").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("Message Seller").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("This listing has expired.").assertIsDisplayed()
     }
 
     @Test
