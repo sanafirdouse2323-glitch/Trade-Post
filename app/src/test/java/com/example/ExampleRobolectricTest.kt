@@ -110,7 +110,8 @@ class ExampleRobolectricTest {
                     onListingClick = {},
                     onToggleSave = {},
                     onPostListingClick = { postClicks++ },
-                    onSeedStarterClick = { seedClicks++ }
+                    onSeedStarterClick = { seedClicks++ },
+                    showStarterCatalogAction = true
                 )
             }
         }
@@ -1277,6 +1278,36 @@ class ExampleRobolectricTest {
             .performClick()
 
         assertEquals("recent_listing", clickedListingId)
+    }
+
+    @Test
+    fun `cloud discover empty state hides fictional sample listing action`() {
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "cloud_user_123",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    showStarterCatalogAction = false
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(1)
+        composeRule.onNodeWithTag("empty_post_listing_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("seed_starter_listings_button").assertDoesNotExist()
     }
 
     @Test
