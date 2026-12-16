@@ -67,7 +67,8 @@ internal fun EditSellerProfileDialog(
     profile: SellerProfile,
     hasActiveBusiness: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Double?, Double?, RegionSelection) -> Unit
+    onSave: (String, String, String, String, Double?, Double?, RegionSelection) -> Unit,
+    onSaveWithPrivacy: ((String, String, String, String, Double?, Double?, RegionSelection, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -88,6 +89,7 @@ internal fun EditSellerProfileDialog(
     }
     var neighborhood by remember { mutableStateOf(profile.neighborhood) }
     var responseRate by remember { mutableStateOf(profile.responseRate) }
+    var showLastSeen by remember { mutableStateOf(profile.showLastSeen) }
     var profLat by remember { mutableStateOf(profile.latitude) }
     var profLon by remember { mutableStateOf(profile.longitude) }
     var locatingProfileGps by remember { mutableStateOf(false) }
@@ -228,6 +230,25 @@ internal fun EditSellerProfileDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Show online & last active status", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "When off, buyers see \"Active status hidden\"",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = showLastSeen,
+                        onCheckedChange = { showLastSeen = it },
+                        modifier = Modifier.testTag("profile_show_last_seen_switch")
+                    )
+                }
                 Text(
                     text = if (hasActiveBusiness) {
                         "Business Profile is currently active via your Business Page."
@@ -245,7 +266,20 @@ internal fun EditSellerProfileDialog(
                     if (nameInvalid || hoodInvalid) {
                         showProfileErrors = true
                     } else {
-                        onSave(displayName, bio, neighborhood, responseRate, profLat, profLon, profRegion)
+                        if (onSaveWithPrivacy != null) {
+                            onSaveWithPrivacy(
+                                displayName,
+                                bio,
+                                neighborhood,
+                                responseRate,
+                                profLat,
+                                profLon,
+                                profRegion,
+                                showLastSeen
+                            )
+                        } else {
+                            onSave(displayName, bio, neighborhood, responseRate, profLat, profLon, profRegion)
+                        }
                     }
                 }
             ) {
@@ -265,7 +299,8 @@ internal fun BusinessPageEditorDialog(
     businessPage: BusinessPage?,
     onDismiss: () -> Unit,
     onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection) -> Unit,
-    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)?
+    onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)?,
+    onSaveBusinessPageWithPolicy: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -344,6 +379,8 @@ internal fun BusinessPageEditorDialog(
     var hours by remember { mutableStateOf(businessPage?.hoursText ?: "Mon–Sat · 9am – 6pm") }
     var handle by remember { mutableStateOf(businessPage?.websiteOrHandle ?: "") }
     var tagsInput by remember { mutableStateOf(businessPage?.serviceTags?.joinToString(", ") ?: "local-pro, fast-quote") }
+    var returnPolicy by remember { mutableStateOf(businessPage?.returnPolicy ?: "") }
+    var invoiceAvailable by remember { mutableStateOf(businessPage?.invoiceAvailable ?: false) }
     var isActive by remember { mutableStateOf(businessPage?.active ?: true) }
     var bannerUrl by remember { mutableStateOf(businessPage?.bannerUrl ?: "") }
     var logoUrl by remember { mutableStateOf(businessPage?.logoUrl ?: "") }
@@ -512,6 +549,39 @@ internal fun BusinessPageEditorDialog(
                     )
                 }
                 item {
+                    OutlinedTextField(
+                        value = returnPolicy,
+                        onValueChange = { if (it.length <= 240) returnPolicy = it },
+                        label = { Text("Return / Exchange / Service Policy (optional)") },
+                        placeholder = { Text("e.g. 7-day in-store warranty on parts") },
+                        minLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("biz_return_policy_input")
+                    )
+                }
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Provide GST / Tax Invoice", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "Show official receipt/invoice badge on storefront",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = invoiceAvailable,
+                            onCheckedChange = { invoiceAvailable = it },
+                            modifier = Modifier.testTag("biz_invoice_switch")
+                        )
+                    }
+                }
+                item {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -619,8 +689,26 @@ internal fun BusinessPageEditorDialog(
                         showBizErrors = true
                     } else {
                         val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
-                        if (onSaveBusinessPageFull != null) {
-                            onSaveBusinessPageFull(
+                        when {
+                            onSaveBusinessPageWithPolicy != null -> onSaveBusinessPageWithPolicy(
+                                bizName,
+                                tagline,
+                                desc,
+                                catFocus,
+                                bizNeighborhood,
+                                hours,
+                                handle,
+                                tags,
+                                isActive,
+                                bizLat,
+                                bizLon,
+                                bizRegion,
+                                bannerUrl,
+                                logoUrl,
+                                returnPolicy.trim(),
+                                invoiceAvailable
+                            )
+                            onSaveBusinessPageFull != null -> onSaveBusinessPageFull(
                                 bizName,
                                 tagline,
                                 desc,
@@ -636,8 +724,7 @@ internal fun BusinessPageEditorDialog(
                                 bannerUrl,
                                 logoUrl
                             )
-                        } else {
-                            onSaveBusinessPage(
+                            else -> onSaveBusinessPage(
                                 bizName,
                                 tagline,
                                 desc,

@@ -70,6 +70,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AccountType
 import com.example.model.EscrowOrder
@@ -139,7 +141,8 @@ fun ListingDetailScreen(
     onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit = { _, _ -> },
     galleryPhotos: List<String> = emptyList(),
     onAskAiValuation: () -> Unit = {},
-    onAskAiMeetup: () -> Unit = {}
+    onAskAiMeetup: () -> Unit = {},
+    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -437,13 +440,46 @@ fun ListingDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = listing.formattedPrice,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = listing.formattedPrice,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (listing.hasPriceDrop && listing.previousPrice != null) {
+                                    Text(
+                                        text = MarketplaceRegions.formatCurrencyAmount(
+                                            amount = listing.previousPrice,
+                                            currencyCode = listing.effectiveCurrencyCode,
+                                            countryCode = listing.countryCode
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textDecoration = TextDecoration.LineThrough,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.testTag("detail_price_drop_badge")
+                                    ) {
+                                        Text(
+                                            text = "PRICE DROP -${listing.priceDropPercent}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -454,6 +490,26 @@ fun ListingDetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            if (isOwnListing) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("seller_inquiry_insight")
+                                ) {
+                                    val inquiryText = "${listing.inquiriesCount} neighbor ${if (listing.inquiriesCount == 1L) "inquiry" else "inquiries"}"
+                                    val hintText = if (listing.inquiriesCount == 0L) {
+                                        "$inquiryText · Tip: Add brighter photos or drop price 10% to boost interest"
+                                    } else {
+                                        "$inquiryText received so far"
+                                    }
+                                    Text(
+                                        text = hintText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -479,32 +535,6 @@ fun ListingDetailScreen(
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = onAskAiValuation,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("detail_ai_valuation_button")
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("AI Fair Price?", style = MaterialTheme.typography.labelMedium)
-                        }
-                        OutlinedButton(
-                            onClick = onAskAiMeetup,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("detail_ai_meetup_button")
-                        ) {
-                            Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Safe Spots", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
                 }
             }
 
@@ -641,7 +671,10 @@ fun ListingDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        LastSeenLabel(timestamp = effectiveLastSeen)
+                        LastSeenLabel(
+                            timestamp = effectiveLastSeen,
+                            showLastSeen = sellerProfile?.showLastSeen ?: listing.sellerShowLastSeen
+                        )
                         Text(
                             text = if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
                                 "Visit Business Page ->"
@@ -665,7 +698,8 @@ fun ListingDetailScreen(
                 defaultSafeZone = defaultSafeZone,
                 isBusy = isBusy,
                 onRequestEscrow = onRequestEscrow,
-                onAdvanceEscrow = onAdvanceEscrow
+                onAdvanceEscrow = onAdvanceEscrow,
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
             )
 
             // 6. Seller Location, Safe-Exchange Zone & Google Maps Directions

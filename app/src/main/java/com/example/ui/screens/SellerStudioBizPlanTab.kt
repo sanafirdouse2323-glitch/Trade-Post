@@ -34,17 +34,22 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +63,7 @@ import com.example.model.CheckoutReceipt
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.GuestSyncSummary
+import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
@@ -101,9 +107,26 @@ internal fun SellerStudioBizPlanTab(
     onSignOutClick: () -> Unit,
     onOpenPrivacyNotice: () -> Unit,
     onOpenDeleteAccountConfirm: () -> Unit,
-    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> }
+    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> },
+    moderationDisputedOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
+    onResolveDisputedOrder: (EscrowOrder, EscrowStatus, String) -> Unit = { _, _, _ -> },
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
 ) {
     val studioContext = LocalContext.current
+    var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
+    var sellerPinEntryOrder by remember { mutableStateOf<EscrowOrder?>(null) }
+    var preReleaseOrder by remember { mutableStateOf<EscrowOrder?>(null) }
+    var pendingDisputeResolution by remember { mutableStateOf<Pair<EscrowOrder, EscrowStatus>?>(null) }
+
+    fun advanceOrder(order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String? = null) {
+        val detailed = onAdvanceEscrowWithDetails
+        if (detailed != null) {
+            detailed(order, nextStatus, enteredPin, "")
+        } else {
+            onAdvanceEscrow(order, nextStatus)
+        }
+    }
+
     val requests = (verificationRequestsState as? UiState.Success)?.data.orEmpty()
     val latestRequest = requests.firstOrNull()
     val escrowList = (escrowOrdersState as? UiState.Success)?.data.orEmpty()
@@ -111,11 +134,15 @@ internal fun SellerStudioBizPlanTab(
     val blockedList = (blockedUsersState as? UiState.Success)?.data.orEmpty()
     val modReports = remember(moderationReportsState) {
         (moderationReportsState as? UiState.Success)?.data.orEmpty()
-            .filter { it.status == "SUBMITTED" || it.status == "UNDER_REVIEW" }
+            .filter { it.status == "OPEN" || it.status == "SUBMITTED" || it.status == "UNDER_REVIEW" }
     }
     val modVerifs = remember(moderationVerificationRequestsState) {
         (moderationVerificationRequestsState as? UiState.Success)?.data.orEmpty()
             .filter { it.status == "PENDING_REVIEW" }
+    }
+    val disputedOrders = remember(moderationDisputedOrdersState) {
+        (moderationDisputedOrdersState as? UiState.Success)?.data.orEmpty()
+            .filter { it.statusEnum == EscrowStatus.DISPUTED }
     }
 
     // Use verticalScroll Column so static account & privacy controls remain composed and reachable via performScrollTo()
@@ -396,6 +423,22 @@ internal fun SellerStudioBizPlanTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (order.disputeReason.isNotBlank()) {
+                                    Text(
+                                        text = "Dispute: ${order.disputeReason}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (isBuyer && order.statusEnum != EscrowStatus.RELEASED && order.statusEnum != EscrowStatus.CANCELLED && order.handoffPin.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { pinRevealOrder = order },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        modifier = Modifier.testTag("studio_reveal_pin_${order.id}")
+                                    ) {
+                                        Text("Reveal Handoff PIN (••••)", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (order.safeZoneName.isNotBlank()) {
                                         OutlinedButton(
@@ -416,7 +459,7 @@ internal fun SellerStudioBizPlanTab(
                                     }
                                     if (order.statusEnum == EscrowStatus.ESCROW_HELD) {
                                         OutlinedButton(
-                                            onClick = { onAdvanceEscrow(order, EscrowStatus.MEETUP_SCHEDULED) },
+                                            onClick = { advanceOrder(order, EscrowStatus.MEETUP_SCHEDULED) },
                                             enabled = !isBusy
                                         ) {
                                             Text("Schedule Meetup", style = MaterialTheme.typography.labelSmall)
@@ -424,7 +467,13 @@ internal fun SellerStudioBizPlanTab(
                                     }
                                     if (isSeller && (order.statusEnum == EscrowStatus.ESCROW_HELD || order.statusEnum == EscrowStatus.MEETUP_SCHEDULED)) {
                                         Button(
-                                            onClick = { onAdvanceEscrow(order, EscrowStatus.DELIVERED_CONFIRMED) },
+                                            onClick = {
+                                                if (order.handoffPin.isNotBlank()) {
+                                                    sellerPinEntryOrder = order
+                                                } else {
+                                                    advanceOrder(order, EscrowStatus.DELIVERED_CONFIRMED)
+                                                }
+                                            },
                                             enabled = !isBusy
                                         ) {
                                             Text("Mark Handed Over", style = MaterialTheme.typography.labelSmall)
@@ -432,7 +481,7 @@ internal fun SellerStudioBizPlanTab(
                                     }
                                     if (isBuyer && order.statusEnum == EscrowStatus.DELIVERED_CONFIRMED) {
                                         Button(
-                                            onClick = { onAdvanceEscrow(order, EscrowStatus.RELEASED) },
+                                            onClick = { preReleaseOrder = order },
                                             enabled = !isBusy
                                         ) {
                                             Text("Confirm Pickup & Complete", style = MaterialTheme.typography.labelSmall)
@@ -495,16 +544,69 @@ internal fun SellerStudioBizPlanTab(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         Text(
-                            text = "Moderator Queue (${modReports.size} reports · ${modVerifs.size} verifications)",
+                            text = "Moderator Queue (${modReports.size} reports · ${modVerifs.size} verifications · ${disputedOrders.size} disputes)",
                             style = MaterialTheme.typography.titleMedium
                         )
                     }
-                    if (modReports.isEmpty() && modVerifs.isEmpty()) {
+                    if (modReports.isEmpty() && modVerifs.isEmpty() && disputedOrders.isEmpty()) {
                         Text(
-                            text = "All pending safety reports and verification audits have been reviewed.",
+                            text = "All pending safety reports, verification audits, and order disputes have been reviewed.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (disputedOrders.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("admin_disputed_orders_section")
+                        ) {
+                            Text(
+                                text = "Disputed Orders (${disputedOrders.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                            disputedOrders.take(6).forEach { disputed ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                            Text(disputed.listingTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                            Text(disputed.formattedAmount, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                        }
+                                        Text(
+                                            text = "Buyer: ${disputed.buyerName} · Seller: ${disputed.sellerName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (disputed.disputeReason.isNotBlank()) {
+                                            Text(
+                                                text = "Reason: ${disputed.disputeReason}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(
+                                                onClick = { pendingDisputeResolution = disputed to EscrowStatus.RELEASED },
+                                                enabled = !isBusy
+                                            ) {
+                                                Text("Complete Order", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { pendingDisputeResolution = disputed to EscrowStatus.CANCELLED },
+                                                enabled = !isBusy
+                                            ) {
+                                                Text("Cancel Order", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     modVerifs.take(4).forEach { req ->
                         Surface(
@@ -826,5 +928,83 @@ internal fun SellerStudioBizPlanTab(
                 }
             }
         }
+    }
+
+    pinRevealOrder?.let { order ->
+        HandoffPinRevealDialog(
+            pin = order.handoffPin,
+            listingTitle = order.listingTitle,
+            onDismiss = { pinRevealOrder = null }
+        )
+    }
+
+    sellerPinEntryOrder?.let { order ->
+        HandoffPinEntryDialog(
+            listingTitle = order.listingTitle,
+            onDismiss = { sellerPinEntryOrder = null },
+            onConfirm = { pin ->
+                sellerPinEntryOrder = null
+                advanceOrder(order, EscrowStatus.DELIVERED_CONFIRMED, enteredPin = pin)
+            }
+        )
+    }
+
+    preReleaseOrder?.let { order ->
+        PreReleaseChecklistDialog(
+            category = ListingCategory.PRODUCTS,
+            level1Category = "",
+            listingTitle = order.listingTitle,
+            onDismiss = { preReleaseOrder = null },
+            onConfirm = {
+                preReleaseOrder = null
+                advanceOrder(order, EscrowStatus.RELEASED)
+            }
+        )
+    }
+
+    pendingDisputeResolution?.let { (order, targetStatus) ->
+        var note by remember(order.id, targetStatus) {
+            mutableStateOf(
+                if (targetStatus == EscrowStatus.RELEASED) "Resolved in favor of completion after review"
+                else "Order cancelled after moderator dispute review"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { pendingDisputeResolution = null },
+            title = {
+                Text(if (targetStatus == EscrowStatus.RELEASED) "Complete Disputed Order?" else "Cancel Disputed Order?")
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${order.listingTitle} (${order.formattedAmount})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { if (it.length <= 240) note = it },
+                        label = { Text("Moderator Resolution Note") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDisputeResolution = null
+                        onResolveDisputedOrder(order, targetStatus, note.trim())
+                    },
+                    enabled = note.trim().isNotEmpty(),
+                    modifier = Modifier.testTag("confirm_resolve_dispute_button")
+                ) {
+                    Text("Confirm Resolution")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDisputeResolution = null }) { Text("Back") }
+            }
+        )
     }
 }

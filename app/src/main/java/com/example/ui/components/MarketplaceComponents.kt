@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -78,6 +79,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
+import com.example.model.MarketplaceRegions
 import com.example.model.PremiumPaymentMode
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
@@ -412,10 +414,10 @@ fun RatingBadge(
                 modifier = Modifier.size(if (compact) 12.dp else 14.dp)
             )
             Text(
-                text = if (reviewCount > 0) {
-                    "${String.format(Locale.US, "%.1f", ratingAverage)} ($reviewCount)"
-                } else {
-                    "New"
+                text = when {
+                    reviewCount <= 0 -> "New"
+                    compact && reviewCount < 3 -> "New"
+                    else -> "${String.format(Locale.US, "%.1f", ratingAverage)} ($reviewCount)"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -455,10 +457,11 @@ fun RatingBadge(
 @Composable
 fun LastSeenLabel(
     timestamp: Timestamp?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showLastSeen: Boolean = true
 ) {
-    val label = formatLastSeen(timestamp)
-    val isOnline = label == "Online now"
+    val label = if (showLastSeen) formatLastSeen(timestamp) else "Active status hidden"
+    val isOnline = showLastSeen && label == "Online now"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -469,8 +472,11 @@ fun LastSeenLabel(
                 .size(7.dp)
                 .clip(CircleShape)
                 .background(
-                    if (isOnline) MaterialTheme.colorScheme.secondary
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    when {
+                        !showLastSeen -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        isOnline -> MaterialTheme.colorScheme.secondary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    }
                 )
         )
         Text(
@@ -784,10 +790,10 @@ fun ListingCard(
                     }
                 }
 
-                // Line 1: Price + Title (+ Bookmark when no photo)
+                // Line 1: Price + Price Drop + Title (+ Bookmark when no photo)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Surface(
@@ -801,6 +807,31 @@ fun ListingCard(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
+                    }
+                    if (listing.hasPriceDrop && listing.previousPrice != null) {
+                        Text(
+                            text = MarketplaceRegions.formatCurrencyAmount(
+                                amount = listing.previousPrice,
+                                currencyCode = listing.effectiveCurrencyCode,
+                                countryCode = listing.countryCode
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            textDecoration = TextDecoration.LineThrough,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = "PRICE DROP -${listing.priceDropPercent}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     Text(
                         text = listing.title,
@@ -940,12 +971,25 @@ fun PromotedSpotlightCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
-                    Text(
-                        text = listing.formattedPrice,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (listing.hasPriceDrop && listing.previousPrice != null) {
+                            Text(
+                                text = "-${listing.priceDropPercent}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = listing.formattedPrice,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
                 Text(
                     text = listing.title,

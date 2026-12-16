@@ -18,6 +18,7 @@ import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SafetyReport
 import com.example.model.SavedListing
@@ -77,6 +78,7 @@ interface MarketplaceDataSource {
     fun observeIsAdmin(): Flow<Boolean> = flowOf(false)
     fun observeAllSafetyReports(): Flow<List<SafetyReport>> = flowOf(emptyList())
     fun observeAllVerificationRequests(): Flow<List<VerificationRequest>> = flowOf(emptyList())
+    fun observeAllDisputedOrders(): Flow<List<EscrowOrder>> = flowOf(emptyList())
 
     suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?>
     suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?>
@@ -94,7 +96,8 @@ interface MarketplaceDataSource {
         countryName: String = "",
         state: String = "",
         city: String = "",
-        locality: String = ""
+        locality: String = "",
+        showLastSeen: Boolean = true
     ): Result<Unit>
 
     suspend fun submitVerificationRequest(
@@ -122,7 +125,9 @@ interface MarketplaceDataSource {
         city: String = "",
         locality: String = "",
         bannerUrl: String = "",
-        logoUrl: String = ""
+        logoUrl: String = "",
+        returnPolicy: String = "",
+        invoiceAvailable: Boolean = false
     ): Result<Unit>
 
     suspend fun createListing(
@@ -150,7 +155,8 @@ interface MarketplaceDataSource {
         safeZoneName: String = "",
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
-        expiresAt: Timestamp? = null
+        expiresAt: Timestamp? = null,
+        initialStatus: ListingStatus = ListingStatus.ACTIVE
     ): Result<String>
 
     suspend fun updateListing(
@@ -180,6 +186,7 @@ interface MarketplaceDataSource {
     ): Result<Unit>
 
     suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit>
+    suspend fun setAwayMode(pauseAll: Boolean): Result<Int> = Result.success(0)
     suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> = Result.success(Unit)
     suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> = Result.success(emptyList())
 
@@ -212,8 +219,16 @@ interface MarketplaceDataSource {
         rating: Int,
         sentiment: ReviewSentiment,
         comment: String,
-        listingTitle: String = ""
+        listingTitle: String = "",
+        reasonTag: String = "",
+        reviewRole: ReviewRole = ReviewRole.SELLER_REVIEW
     ): Result<Unit>
+
+    suspend fun replyToProfileReview(
+        targetUserId: String,
+        reviewId: String,
+        replyText: String
+    ): Result<Unit> = Result.success(Unit)
 
     suspend fun postListingComment(
         listingId: String,
@@ -266,8 +281,16 @@ interface MarketplaceDataSource {
     suspend fun advanceEscrowOrder(
         order: EscrowOrder,
         nextStatus: EscrowStatus,
-        safeZoneName: String? = null
+        safeZoneName: String? = null,
+        enteredPin: String? = null,
+        disputeReason: String = ""
     ): Result<Unit>
+
+    suspend fun resolveDisputedOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        resolutionNote: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Moderator privileges required."))
 
     suspend fun reviewSafetyReport(
         reportId: String,

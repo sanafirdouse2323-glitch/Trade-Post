@@ -92,6 +92,7 @@ service cloud.firestore {
              (!('negativeCount' in data) || (data.negativeCount is int && data.negativeCount >= 0 && data.negativeCount <= 100000)) &&
              (!('latitude' in data) || isValidLat(data.latitude)) &&
              (!('longitude' in data) || isValidLon(data.longitude)) &&
+             (!('showLastSeen' in data) || data.showLastSeen is bool) &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -110,6 +111,8 @@ service cloud.firestore {
              (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
              (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
              (!('hoursText' in data) || (data.hoursText is string && data.hoursText.size() <= 80)) &&
+             (!('returnPolicy' in data) || (data.returnPolicy is string && data.returnPolicy.size() <= 300)) &&
+             (!('invoiceAvailable' in data) || data.invoiceAvailable is bool) &&
              (!('websiteOrHandle' in data) || (data.websiteOrHandle is string && data.websiteOrHandle.size() <= 120)) &&
              data.seoSlug is string && data.seoSlug.size() >= 2 && data.seoSlug.size() <= 80 &&
              isValidTagList(data.serviceTags) &&
@@ -138,6 +141,7 @@ service cloud.firestore {
              data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
              isValidCategory(data.category) &&
              data.price is number && data.price >= 0 && data.price <= 10000000 &&
+             (!('previousPrice' in data) || (data.previousPrice is number && data.previousPrice >= 0 && data.previousPrice <= 10000000)) &&
              isValidPriceType(data.priceType) &&
              (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() <= 8)) &&
              data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 80 &&
@@ -163,6 +167,7 @@ service cloud.firestore {
              (!('sellerRating' in data) || (data.sellerRating is number && data.sellerRating >= 0 && data.sellerRating <= 5)) &&
              (!('sellerReviewCount' in data) || (data.sellerReviewCount is int && data.sellerReviewCount >= 0 && data.sellerReviewCount <= 100000)) &&
              (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('sellerLastSeenAt' in data) || (data.sellerLastSeenAt is timestamp && data.sellerLastSeenAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -179,6 +184,7 @@ service cloud.firestore {
              data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
              isValidCategory(data.category) &&
              data.price is number && data.price >= 0 && data.price <= 10000000 &&
+             (!('previousPrice' in data) || (data.previousPrice is number && data.previousPrice >= 0 && data.previousPrice <= 10000000)) &&
              isValidPriceType(data.priceType) &&
              data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 80 &&
              data.attributes is map && data.attributes.size() <= 10 &&
@@ -186,6 +192,7 @@ service cloud.firestore {
              data.promotionTier in ['NONE', 'SPOTLIGHT', 'FEATURED_TOP'] &&
              data.promoted is bool &&
              data.status in ['ACTIVE', 'RESERVED', 'PAUSED', 'PENDING', 'SOLD', 'EXPIRED'] &&
+             (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -205,8 +212,10 @@ service cloud.firestore {
              data.reviewerId is string && data.reviewerId.size() >= 1 && data.reviewerId.size() <= 128 &&
              data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 60 &&
              data.orderId is string && isValidId(data.orderId) &&
+             (!('reviewRole' in data) || data.reviewRole in ['SELLER_REVIEW', 'BUYER_REVIEW']) &&
              data.rating is int && data.rating >= 1 && data.rating <= 5 &&
              data.sentiment in ['POSITIVE', 'NEGATIVE'] &&
+             (!('reasonTag' in data) || (data.reasonTag is string && data.reasonTag.size() <= 40)) &&
              data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 400 &&
              (!('listingTitle' in data) || (data.listingTitle is string && data.listingTitle.size() <= 100)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -272,11 +281,22 @@ service cloud.firestore {
              (oldStatus in ['ESCROW_HELD', 'MEETUP_SCHEDULED'] && newStatus == 'CANCELLED' && (uid == buyerId || uid == sellerId));
     }
 
-    function hasCompletedOrderWithSeller(orderId, buyerId, sellerId) {
+    function isNotBlockedPair(uidA, uidB) {
+      return !exists(/databases/$(database)/documents/users/$(uidA)/blocked/$(uidB)) &&
+             !exists(/databases/$(database)/documents/users/$(uidB)/blocked/$(uidA));
+    }
+
+    function hasCompletedOrderBetween(orderId, reviewerUid, targetUid, reviewRole) {
       return exists(/databases/$(database)/documents/orders/$(orderId)) &&
              get(/databases/$(database)/documents/orders/$(orderId)).data.status == 'RELEASED' &&
-             get(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == buyerId &&
-             get(/databases/$(database)/documents/orders/$(orderId)).data.sellerId == sellerId;
+             (
+               (reviewRole != 'BUYER_REVIEW' &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == reviewerUid &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.sellerId == targetUid) ||
+               (reviewRole == 'BUYER_REVIEW' &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.sellerId == reviewerUid &&
+                get(/databases/$(database)/documents/orders/$(orderId)).data.buyerId == targetUid)
+             );
     }
 
     function isValidListingSellerBusinessBinding(data, uid) {
@@ -338,7 +358,7 @@ service cloud.firestore {
                        (!('positiveCount' in incoming()) || incoming().positiveCount == 0) &&
                        (!('negativeCount' in incoming()) || incoming().negativeCount == 0) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'neighborhood', 'accountType', 'monetizationPlan', 'promoCredits', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'monetizationPlan', 'promoCredits', 'responseRate', 'verified', 'verificationMethod', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'showLastSeen', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidSellerProfile(incoming());
 
       // Owner cannot mutate verified, verificationMethod, monetizationPlan, rating aggregates, or inflate promoCredits
@@ -350,7 +370,7 @@ service cloud.firestore {
                        (
                          (request.auth.uid == userId &&
                           incoming().promoCredits <= existing().promoCredits &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'promoCredits', 'responseRate', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'promoCredits', 'responseRate', 'latitude', 'longitude', 'showLastSeen', 'lastSeenAt', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'verificationMethod', 'monetizationPlan', 'promoCredits', 'updatedAt']))
                        );
@@ -367,12 +387,25 @@ service cloud.firestore {
                          incoming().reviewerId == request.auth.uid &&
                          incoming().reviewerId != userId &&
                          reviewId == incoming().orderId + '_' + request.auth.uid &&
-                         hasCompletedOrderWithSeller(incoming().orderId, request.auth.uid, userId) &&
                          incoming().keys().hasAll(['targetUserId', 'reviewerId', 'reviewerName', 'orderId', 'rating', 'sentiment', 'comment', 'createdAt']) &&
-                         incoming().keys().hasOnly(['targetUserId', 'reviewerId', 'reviewerName', 'orderId', 'rating', 'sentiment', 'comment', 'listingTitle', 'createdAt']) &&
-                         isValidProfileReview(incoming());
+                         incoming().keys().hasOnly(['targetUserId', 'reviewerId', 'reviewerName', 'orderId', 'reviewRole', 'rating', 'sentiment', 'reasonTag', 'comment', 'listingTitle', 'createdAt']) &&
+                         isValidProfileReview(incoming()) &&
+                         hasCompletedOrderBetween(incoming().orderId, request.auth.uid, userId, incoming().get('reviewRole', 'SELLER_REVIEW'));
 
-        allow update: if false;
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(reviewId) &&
+                         request.auth.uid == userId &&
+                         !('sellerReply' in existing()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['sellerReply', 'sellerReplyAt']) &&
+                         ('sellerReply' in incoming()) &&
+                         ('sellerReplyAt' in incoming()) &&
+                         incoming().sellerReply is string &&
+                         incoming().sellerReply.size() >= 2 &&
+                         incoming().sellerReply.size() <= 300 &&
+                         incoming().sellerReplyAt is timestamp &&
+                         incoming().sellerReplyAt <= request.time;
+
         allow delete: if isSignedIn() && isValidId(userId) && existing().reviewerId == request.auth.uid;
       }
     }
@@ -397,7 +430,7 @@ service cloud.firestore {
                        (!('positiveCount' in incoming()) || incoming().positiveCount == 0) &&
                        (!('negativeCount' in incoming()) || incoming().negativeCount == 0) &&
                        incoming().keys().hasAll(['ownerId', 'businessName', 'categoryFocus', 'neighborhood', 'seoSlug', 'serviceTags', 'active', 'planTier', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidBusinessPage(incoming());
 
       allow update: if isSignedIn() &&
@@ -407,7 +440,7 @@ service cloud.firestore {
                        isValidBusinessPage(incoming()) &&
                        (
                          (existing().ownerId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'planTier', 'active', 'updatedAt']))
                        );
@@ -433,7 +466,7 @@ service cloud.firestore {
                        isValidListingSellerBusinessBinding(incoming(), request.auth.uid) &&
                        isValidClientListingPromotion(incoming(), request.auth.uid) &&
                        incoming().keys().hasAll(['sellerId', 'sellerName', 'sellerAccountType', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'status', 'inquiriesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
       allow update: if isSignedIn() &&
@@ -442,7 +475,7 @@ service cloud.firestore {
                        resource.data.status != 'SOLD' &&
                        request.resource.data.sellerId == resource.data.sellerId &&
                        request.resource.data.createdAt == resource.data.createdAt &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'sellerLastSeenAt', 'updatedAt']) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['sellerAccountType', 'businessId']) ||
                         isValidListingSellerBusinessBinding(request.resource.data, request.auth.uid)) &&
                        (!('photoUrls' in request.resource.data) || isValidPhotoList(request.resource.data.photoUrls, 140000)) &&
@@ -473,7 +506,7 @@ service cloud.firestore {
                           resource.data.get('buyerProtectionEnabled', true) == true &&
                           request.resource.data.status == 'RESERVED' &&
                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'ESCROW_HELD') ||
+                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED']) ||
                          (resource.data.status in ['ACTIVE', 'RESERVED'] &&
                           request.resource.data.status == 'SOLD' &&
                           request.resource.data.promoted == false &&
@@ -506,7 +539,10 @@ service cloud.firestore {
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time;
 
-      allow delete: if isSignedIn() && isValidId(listingId) && existing().sellerId == request.auth.uid;
+      allow delete: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().sellerId == request.auth.uid &&
+                       existing().status != 'RESERVED';
 
       match /comments/{commentId} {
         allow get, list: if isSignedIn() && isValidId(listingId);
@@ -529,7 +565,11 @@ service cloud.firestore {
                          );
 
         allow update: if false;
-        allow delete: if isSignedIn() && isValidId(listingId) && existing().authorId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+                         isValidId(listingId) &&
+                         (existing().authorId == request.auth.uid ||
+                          (exists(/databases/$(database)/documents/listings/$(listingId)) &&
+                           get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid));
       }
 
       match /media/{mediaId} {
@@ -654,7 +694,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['listingId', 'listingTitle', 'listingPriceLabel', 'listingCategory', 'sellerId', 'sellerName', 'buyerId', 'buyerName', 'participantUids', 'lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status in ['ACTIVE', 'RESERVED'];
+                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status in ['ACTIVE', 'RESERVED'] &&
+                       isNotBlockedPair(request.auth.uid, incoming().sellerId);
 
       allow update: if isSignedIn() &&
                        isValidId(conversationId) &&
@@ -666,7 +707,8 @@ service cloud.firestore {
                        incoming().listingId == existing().listingId &&
                        incoming().participantUids == existing().participantUids &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'listingTitle', 'listingPriceLabel', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'listingTitle', 'listingPriceLabel', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
+                       isNotBlockedPair(existing().buyerId, existing().sellerId);
 
       allow update: if isSignedIn() &&
                        isValidId(conversationId) &&
@@ -702,7 +744,11 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'text', 'offerPrice', 'participantUids', 'createdAt']) &&
                          existsAfter(/databases/$(database)/documents/conversations/$(conversationId)) &&
                          request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
-                         incoming().participantUids == getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids;
+                         incoming().participantUids == getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
+                         isNotBlockedPair(
+                           getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.buyerId,
+                           getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.sellerId
+                         );
 
         allow update, delete: if false;
       }
@@ -767,9 +813,9 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isSignedIn() &&
                     isValidId(orderId) &&
-                    (resource == null || request.auth.uid in existing().participantUids);
+                    (resource == null || request.auth.uid in existing().participantUids || isAdmin());
       allow list: if isSignedIn() &&
-                     request.auth.uid in resource.data.participantUids;
+                     (request.auth.uid in resource.data.participantUids || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(orderId) &&
@@ -786,16 +832,18 @@ service cloud.firestore {
                        incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
                        incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
                        incoming().status == 'ESCROW_HELD' &&
+                       (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().keys().hasAll(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('buyerProtectionEnabled', true) == true &&
                        incoming().sellerId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId &&
                        incoming().amount == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.price &&
-                       incoming().currencyCode == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('currencyCode', 'EUR');
+                       incoming().currencyCode == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('currencyCode', 'EUR') &&
+                       isNotBlockedPair(request.auth.uid, incoming().sellerId);
 
       allow update: if isSignedIn() &&
                        isValidId(orderId) &&
@@ -810,7 +858,9 @@ service cloud.firestore {
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        (
                          (incoming().amount == existing().amount &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'updatedAt']) &&
+                          (!('disputeReason' in incoming()) || (incoming().disputeReason is string && incoming().disputeReason.size() <= 300)) &&
+                          (!('disputeReason' in incoming().diff(existing()).affectedKeys()) || incoming().status == 'DISPUTED') &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'disputeReason', 'updatedAt']) &&
                           isValidEscrowTransition(existing().status, incoming().status, request.auth.uid, existing().buyerId, existing().sellerId)) ||
                          (existing().status == 'CANCELLED' &&
                           incoming().status == 'ESCROW_HELD' &&
@@ -819,13 +869,23 @@ service cloud.firestore {
                           incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 60 &&
                           incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
                           incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'updatedAt']) &&
+                          (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'updatedAt']) &&
                           exists(/databases/$(database)/documents/listings/$(existing().listingId)) &&
                           get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'ACTIVE' &&
                           get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('buyerProtectionEnabled', true) == true &&
                           incoming().amount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.price &&
-                          incoming().currencyCode == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('currencyCode', 'EUR'))
+                          incoming().currencyCode == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('currencyCode', 'EUR') &&
+                          isNotBlockedPair(existing().buyerId, existing().sellerId))
                        );
+
+      allow update: if isAdmin() &&
+                       isValidId(orderId) &&
+                       existing().status == 'DISPUTED' &&
+                       incoming().status in ['RELEASED', 'CANCELLED'] &&
+                       (!('disputeResolutionNote' in incoming()) || (incoming().disputeResolutionNote is string && incoming().disputeResolutionNote.size() <= 400)) &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disputeResolutionNote', 'updatedAt']);
 
       allow delete: if false;
     }

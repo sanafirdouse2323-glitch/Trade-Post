@@ -161,7 +161,8 @@ fun DiscoverScreen(
         onSelectCategoryPath(shortcut.level1, shortcut.level2, null, null)
     },
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
-    isLoadingMore: Boolean = false
+    isLoadingMore: Boolean = false,
+    allActiveListings: List<Listing> = emptyList()
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -270,34 +271,6 @@ fun DiscoverScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        onClick = { onOpenAiStudio(AiStudioTab.CHAT, filterState.query) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .heightIn(min = 40.dp)
-                            .testTag("header_ai_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Open AI Assistant",
-                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "AI",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer
-                            )
-                        }
-                    }
-
                     Surface(
                         color = if (hasGps) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(14.dp),
@@ -454,6 +427,19 @@ fun DiscoverScreen(
                     }
                     items(savedSearches, key = { "saved_$it" }) { term ->
                         val isSelected = trimmedQuery.equals(term, ignoreCase = true)
+                        val matchCount = remember(term, allActiveListings) {
+                            if (allActiveListings.isEmpty()) -1
+                            else {
+                                val q = term.trim().lowercase()
+                                allActiveListings.count { item ->
+                                    item.title.lowercase().contains(q) ||
+                                        item.description.lowercase().contains(q) ||
+                                        item.locationName.lowercase().contains(q) ||
+                                        item.categoryBreadcrumb.lowercase().contains(q) ||
+                                        item.seoTags.any { tag -> tag.lowercase().contains(q) }
+                                }
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isSelected) {
@@ -474,12 +460,13 @@ fun DiscoverScreen(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clickable { onSearchChange(term) }
                                         .padding(start = 12.dp, end = 6.dp, top = 7.dp, bottom = 7.dp)
                                         .testTag("saved_search_chip_${term.lowercase()}")
                                 ) {
                                     Text(
-                                        text = term,
+                                        text = if (matchCount >= 0) "$term · $matchCount" else term,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.onSecondaryContainer
@@ -491,6 +478,7 @@ fun DiscoverScreen(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clickable { onRemoveSavedSearch(term) }
                                         .padding(start = 4.dp, end = 10.dp, top = 7.dp, bottom = 7.dp)
                                         .testTag("remove_saved_search_${term.lowercase()}")
@@ -572,7 +560,9 @@ fun DiscoverScreen(
                                     filterState.hasCategoryHierarchyFilter ||
                                     filterState.hasLocationFilter ||
                                     activeFilterCount > 0,
+                                hasRegionFilter = filterState.hasLocationFilter,
                                 isBusy = isBusy,
+                                onWidenRegion = onClearLocation,
                                 onClearFilters = onClearFilters,
                                 onPostListingClick = onPostListingClick,
                                 onSeedStarterClick = onSeedStarterClick
@@ -722,15 +712,6 @@ fun DiscoverScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (filterState.query.isNotBlank()) {
-                                        TextButton(
-                                            onClick = { onOpenAiStudio(AiStudioTab.MATCH_GROUND, filterState.query) }
-                                        ) {
-                                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("AI Match")
-                                        }
-                                    }
                                     if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.hasCategoryHierarchyFilter || filterState.query.isNotEmpty() || filterState.hasLocationFilter) {
                                         TextButton(onClick = onClearFilters) {
                                             Text("Reset filters")
@@ -773,6 +754,7 @@ fun DiscoverScreen(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(top = 4.dp)
                                         .testTag("load_more_listings_button")
                                 ) {
@@ -1193,7 +1175,9 @@ private fun DiscoverFilterBars(
 @Composable
 private fun EmptyDiscoverState(
     hasActiveFilters: Boolean,
+    hasRegionFilter: Boolean,
     isBusy: Boolean,
+    onWidenRegion: () -> Unit,
     onClearFilters: () -> Unit,
     onPostListingClick: () -> Unit,
     onSeedStarterClick: () -> Unit
@@ -1250,7 +1234,7 @@ private fun EmptyDiscoverState(
             ) {
                 Text(
                     text = if (hasActiveFilters) {
-                        "Try clearing a category attribute filter, GPS radius, or search keyword to see more neighborhood listings."
+                        "Try widening your selected region or clearing category, radius, or search filters to see more listings."
                     } else {
                         "Post your first product, service, rental, or community notice—or add a starter pack of 5 mixed-category listings to explore search & custom filters immediately."
                     },
@@ -1259,9 +1243,21 @@ private fun EmptyDiscoverState(
                 )
 
                 if (hasActiveFilters) {
+                    if (hasRegionFilter) {
+                        OutlinedButton(
+                            onClick = onWidenRegion,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("empty_widen_region_button")
+                        ) {
+                            Text("Widen Region")
+                        }
+                    }
                     Button(
                         onClick = onClearFilters,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("empty_clear_filters_button")
                     ) {
                         Text("Clear Search & Filters")
                     }

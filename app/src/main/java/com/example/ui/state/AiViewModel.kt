@@ -8,10 +8,16 @@ import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
 import com.example.ai.GroundedAnswer
 import com.example.ai.ListingSafetyCheckResult
+import com.example.ai.MediaPickerUtils
+import com.example.ai.PhotoQualityAnalyzer
 import com.example.ai.TradePostAiService
+import com.example.model.AiPhotoAssistanceResult
+import com.example.model.ChatFraudAnalysis
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
+import com.example.model.ModerationTriageOutcome
+import com.example.model.OnDevicePhotoReport
 import com.example.model.VisualConditionAssessment
 import com.example.util.ParsedSvgDocument
 import com.example.util.SvgStudioUtils
@@ -85,6 +91,12 @@ class AiViewModel : ViewModel() {
     private val _listingSafetyState = MutableStateFlow<AiTaskState<ListingSafetyCheckResult>>(AiTaskState.Idle)
     val listingSafetyState: StateFlow<AiTaskState<ListingSafetyCheckResult>> = _listingSafetyState.asStateFlow()
 
+    private val _onDevicePhotoReportsState = MutableStateFlow<List<OnDevicePhotoReport>>(emptyList())
+    val onDevicePhotoReportsState: StateFlow<List<OnDevicePhotoReport>> = _onDevicePhotoReportsState.asStateFlow()
+
+    private val _photoAssistanceState = MutableStateFlow<AiTaskState<AiPhotoAssistanceResult>>(AiTaskState.Idle)
+    val photoAssistanceState: StateFlow<AiTaskState<AiPhotoAssistanceResult>> = _photoAssistanceState.asStateFlow()
+
     private val _docAnalysisState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
     val docAnalysisState: StateFlow<AiTaskState<String>> = _docAnalysisState.asStateFlow()
 
@@ -116,6 +128,9 @@ class AiViewModel : ViewModel() {
 
     private val _translatingMessageIds = MutableStateFlow<Set<String>>(emptySet())
     val translatingMessageIds: StateFlow<Set<String>> = _translatingMessageIds.asStateFlow()
+
+    private val _chatFraudState = MutableStateFlow<AiTaskState<ChatFraudAnalysis>>(AiTaskState.Idle)
+    val chatFraudState: StateFlow<AiTaskState<ChatFraudAnalysis>> = _chatFraudState.asStateFlow()
 
     fun sendChatMessage(userMessage: String, activeListings: List<Listing>) {
         val trimmed = userMessage.trim()
@@ -293,6 +308,9 @@ class AiViewModel : ViewModel() {
         }
     }
 
+    private val aiUnavailableMessage =
+        "Firebase AI Logic is not configured in this build. On-device photo, comparable price-band, and safety checks remain active."
+
     fun analyzeForListingForm(
         title: String,
         description: String,
@@ -305,6 +323,10 @@ class AiViewModel : ViewModel() {
         docBytes: ByteArray? = null,
         docMimeType: String? = null
     ) {
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _listingAnalysisState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
         viewModelScope.launch {
             _listingAnalysisState.value = AiTaskState.Loading
             try {
@@ -361,6 +383,10 @@ class AiViewModel : ViewModel() {
             _visualConditionState.value = AiTaskState.Error("Add at least one photo first so Visual AI can inspect condition.")
             return
         }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _visualConditionState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
         viewModelScope.launch {
             _visualConditionState.value = AiTaskState.Loading
             try {
@@ -405,6 +431,26 @@ class AiViewModel : ViewModel() {
             _listingSafetyState.value = AiTaskState.Error("Add a title first before checking for duplicates.")
             return
         }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            val offline = TradePostAiService.evaluatePublishModerationOffline(
+                title = title,
+                description = description,
+                price = price,
+                existingListings = existingListings,
+                editingListingId = editingListingId,
+                photoReports = _onDevicePhotoReportsState.value
+            )
+            _listingSafetyState.value = AiTaskState.Success(
+                ListingSafetyCheckResult(
+                    riskLevel = offline.riskLevel.name,
+                    isDuplicateLikely = offline.reasons.any { it.contains("existing listing", ignoreCase = true) },
+                    duplicateMatches = emptyList(),
+                    riskReasons = offline.reasons,
+                    recommendation = offline.summary
+                )
+            )
+            return
+        }
         viewModelScope.launch {
             _listingSafetyState.value = AiTaskState.Loading
             try {
@@ -447,6 +493,113 @@ class AiViewModel : ViewModel() {
 
     fun clearListingSafetyCheck() {
         _listingSafetyState.value = AiTaskState.Idle
+    }
+
+    fun runOnDevicePhotoChecks(
+        photoRefs: List<String>,
+        existingListingPhotoRefs: List<String> = emptyList()
+    ) {
+        if (photoRefs.isEmpty()) {
+            _onDevicePhotoReportsState.value = emptyList()
+            _photoAssistanceState.value = AiTaskState.Idle
+            return
+        }
+        viewModelScope.launch {
+            val reports = PhotoQualityAnalyzer.analyzeListingPhotos(
+                photoRefs = photoRefs,
+                existingListingPhotoRefs = existingListingPhotoRefs
+            )
+            _onDevicePhotoReportsState.value = reports
+        }
+    }
+
+    fun analyzeListingPhotosWithAi(
+        photoRefs: List<String>,
+        existingListingPhotoRefs: List<String>,
+        category: ListingCategory,
+        title: String
+    ) {
+        if (photoRefs.isEmpty()) {
+            _photoAssistanceState.value = AiTaskState.Error("Add at least one photo first.")
+            return
+        }
+        viewModelScope.launch {
+            _photoAssistanceState.value = AiTaskState.Loading
+            val reports = PhotoQualityAnalyzer.analyzeListingPhotos(
+                photoRefs = photoRefs,
+                existingListingPhotoRefs = existingListingPhotoRefs
+            )
+            _onDevicePhotoReportsState.value = reports
+            if (!TradePostAiService.isFirebaseAiConfigured()) {
+                _photoAssistanceState.value = AiTaskState.Error(aiUnavailableMessage)
+                return@launch
+            }
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                photoRefs.take(5).forEach { ref ->
+                    MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                }
+                if (bitmaps.isEmpty()) {
+                    _photoAssistanceState.value = AiTaskState.Error("On-device checks finished, but no photos could be decoded for AI review.")
+                    return@launch
+                }
+                val result = aiService.assistListingPhotos(
+                    photoBitmaps = bitmaps,
+                    category = category,
+                    title = title
+                )
+                _photoAssistanceState.value = AiTaskState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Photo assistance timed out", e)
+                _photoAssistanceState.value = AiTaskState.Error("Photo review timed out. On-device checks are shown above.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Photo assistance failed", e)
+                _photoAssistanceState.value = AiTaskState.Error(e.localizedMessage ?: "AI photo review failed.")
+            } finally {
+                bitmaps.forEach { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+        }
+    }
+
+    fun clearPhotoAssistance() {
+        _photoAssistanceState.value = AiTaskState.Idle
+    }
+
+    suspend fun evaluatePublishModeration(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        existingListings: List<Listing>,
+        editingListingId: String? = null,
+        selectedCondition: String = "",
+        photoBitmap: Bitmap? = null,
+        sellerOverrideNote: String = "",
+        unconfirmedVisualMismatch: Boolean = false,
+        recentListingsLast24hCount: Int = 0,
+        comparableMedianPrice: Double? = null
+    ): ModerationTriageOutcome {
+        return aiService.evaluatePublishModerationWithAi(
+            title = title,
+            description = description,
+            category = category,
+            price = price,
+            currencyCode = currencyCode,
+            existingListings = existingListings,
+            editingListingId = editingListingId,
+            selectedCondition = selectedCondition,
+            photoBitmap = photoBitmap,
+            photoReports = _onDevicePhotoReportsState.value,
+            sellerOverrideNote = sellerOverrideNote,
+            unconfirmedVisualMismatch = unconfirmedVisualMismatch,
+            recentListingsLast24hCount = recentListingsLast24hCount,
+            comparableMedianPrice = comparableMedianPrice
+        )
     }
 
     fun analyzeDocumentOrPhoto(
@@ -615,6 +768,10 @@ class AiViewModel : ViewModel() {
                 return
             }
         }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _sellerTrustState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
         viewModelScope.launch {
             _sellerTrustState.value = AiTaskState.Loading
             try {
@@ -651,6 +808,7 @@ class AiViewModel : ViewModel() {
         text: String,
         targetLanguage: String
     ) {
+        if (!TradePostAiService.isFirebaseAiConfigured()) return
         val key = "$messageId|$targetLanguage"
         if (_translatedMessages.value.containsKey(key) || messageId in _translatingMessageIds.value) return
         viewModelScope.launch {
@@ -666,5 +824,35 @@ class AiViewModel : ViewModel() {
                 _translatingMessageIds.update { it - messageId }
             }
         }
+    }
+
+    fun analyzeChatMessageFraud(
+        conversationTitle: String,
+        recentMessages: List<String>,
+        targetMessage: String
+    ) {
+        if (targetMessage.isBlank()) return
+        viewModelScope.launch {
+            _chatFraudState.value = AiTaskState.Loading
+            try {
+                val analysis = aiService.analyzeChatFraud(
+                    conversationTitle = conversationTitle,
+                    recentMessages = recentMessages,
+                    targetMessage = targetMessage
+                )
+                _chatFraudState.value = AiTaskState.Success(analysis)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Chat fraud analysis failed; falling back offline", e)
+                _chatFraudState.value = AiTaskState.Success(
+                    TradePostAiService.analyzeChatFraudOffline(targetMessage, recentMessages)
+                )
+            }
+        }
+    }
+
+    fun clearChatFraudAnalysis() {
+        _chatFraudState.value = AiTaskState.Idle
     }
 }

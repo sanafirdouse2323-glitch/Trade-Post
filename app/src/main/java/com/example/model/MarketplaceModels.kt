@@ -193,6 +193,43 @@ enum class ReviewSentiment(val label: String) {
     NEGATIVE("Negative")
 }
 
+enum class ReviewRole(val label: String) {
+    SELLER_REVIEW("Seller Review"),
+    BUYER_REVIEW("Buyer Review")
+}
+
+enum class ReviewReasonTag(
+    val label: String,
+    val isNegative: Boolean,
+    val supportsSeller: Boolean = true,
+    val supportsBuyer: Boolean = false
+) {
+    ON_TIME("Punctual Meetup", false, true, true),
+    ACCURATE_DESCRIPTION("Item As Described", false, true, false),
+    GREAT_COMMUNICATION("Great Communication", false, true, true),
+    SMOOTH_PICKUP("Smooth Pickup", false, true, true),
+    SHOWED_ON_TIME("Showed Up On Time", false, false, true),
+    FAIR_NEGOTIATION("Fair Negotiation", false, false, true),
+    LATE_NO_SHOW("Late or No-Show", true, true, true),
+    ITEM_NOT_AS_DESCRIBED("Not As Described", true, true, false),
+    POOR_COMMUNICATION("Unresponsive / Rude", true, true, true),
+    LAST_MINUTE_HAGGLE("Last-Minute Price Change", true, false, true),
+    SAFETY_CONCERN("Unsafe / Off-Platform", true, true, true);
+
+    companion object {
+        fun tagsFor(
+            sentiment: ReviewSentiment,
+            role: ReviewRole = ReviewRole.SELLER_REVIEW
+        ): List<ReviewReasonTag> = entries.filter {
+            it.isNegative == (sentiment == ReviewSentiment.NEGATIVE) &&
+                if (role == ReviewRole.BUYER_REVIEW) it.supportsBuyer else it.supportsSeller
+        }
+
+        fun fromRaw(raw: String?): ReviewReasonTag? =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) }
+    }
+}
+
 enum class ReportTargetType(val label: String) {
     LISTING("Listing"),
     SELLER("Seller"),
@@ -241,11 +278,92 @@ object LocationPrivacyHelper {
         return kotlin.math.round(value * PRECISION_FACTOR) / PRECISION_FACTOR
     }
 
-    fun obfuscateToNeighborhood(lat: Double?, lon: Double?): Pair<Double, Double>? {
+    fun obfuscateToNeighborhood(
+        lat: Double?,
+        lon: Double?,
+        saltId: String = ""
+    ): Pair<Double, Double>? {
         if (!isValidCoordinate(lat, lon)) return null
-        val roundedLat = roundCoordinate(lat)!!.coerceIn(-90.0, 90.0)
-        val roundedLon = roundCoordinate(lon)!!.coerceIn(-180.0, 180.0)
-        return roundedLat to roundedLon
+        val roundedLat = roundCoordinate(lat)!!
+        val roundedLon = roundCoordinate(lon)!!
+        if (saltId.isBlank()) {
+            return roundedLat.coerceIn(-90.0, 90.0) to roundedLon.coerceIn(-180.0, 180.0)
+        }
+        val hash1 = saltId.fold(1125899906842597L) { acc, ch -> acc * 31L + ch.code }
+        val hash2 = hash1 * 6364136223846793005L + 1442695040888963407L
+        val latNorm = (((hash1 ushr 16) and 0xFFFFL).toDouble() / 65535.0) * 2.0 - 1.0
+        val lonNorm = (((hash2 ushr 16) and 0xFFFFL).toDouble() / 65535.0) * 2.0 - 1.0
+        val jitterLat = kotlin.math.round((roundedLat + latNorm * 0.0022) * 10000.0) / 10000.0
+        val jitterLon = kotlin.math.round((roundedLon + lonNorm * 0.0022) * 10000.0) / 10000.0
+        return jitterLat.coerceIn(-90.0, 90.0) to jitterLon.coerceIn(-180.0, 180.0)
+    }
+}
+
+object BusinessHoursHelper {
+    private val hoursRangeRegex = Regex(
+        """(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*[–\-—]+\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun computeOpenStatus(
+        hoursText: String,
+        cal: java.util.Calendar = java.util.Calendar.getInstance()
+    ): String? {
+        val clean = hoursText.trim()
+        if (clean.isBlank()) return null
+        if (clean.contains("24/7", ignoreCase = true) || clean.contains("24 hours", ignoreCase = true)) {
+            return "Open now"
+        }
+        if (clean.contains("by appointment", ignoreCase = true)) return null
+
+        val dayIndex = when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+            java.util.Calendar.MONDAY -> 0
+            java.util.Calendar.TUESDAY -> 1
+            java.util.Calendar.WEDNESDAY -> 2
+            java.util.Calendar.THURSDAY -> 3
+            java.util.Calendar.FRIDAY -> 4
+            java.util.Calendar.SATURDAY -> 5
+            else -> 6
+        }
+
+        val lower = clean.lowercase(Locale.US)
+        val dayOpen = when {
+            lower.contains("daily") || lower.contains("every day") || lower.contains("mon–sun") || lower.contains("mon-sun") -> true
+            lower.contains("mon–sat") || lower.contains("mon-sat") -> dayIndex in 0..5
+            lower.contains("mon–fri") || lower.contains("mon-fri") || lower.contains("weekdays") -> dayIndex in 0..4
+            lower.contains("sat–sun") || lower.contains("sat-sun") || lower.contains("weekends") -> dayIndex in 5..6
+            else -> true
+        }
+        if (!dayOpen) return "Closed"
+
+        val match = hoursRangeRegex.find(lower) ?: return null
+        val startHour = match.groupValues[1].toIntOrNull() ?: return null
+        val startMin = match.groupValues[2].toIntOrNull() ?: 0
+        val startAmPm = match.groupValues[3]
+        val endHour = match.groupValues[4].toIntOrNull() ?: return null
+        val endMin = match.groupValues[5].toIntOrNull() ?: 0
+        val endAmPm = match.groupValues[6]
+
+        val startTotal = parseMinutes(startHour, startMin, startAmPm, defaultPmIfSmall = false)
+        val endTotal = parseMinutes(endHour, endMin, endAmPm, defaultPmIfSmall = startAmPm.equals("am", ignoreCase = true))
+        val nowTotal = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        val isOpen = when {
+            endTotal > startTotal -> nowTotal in startTotal until endTotal
+            endTotal < startTotal -> nowTotal >= startTotal || nowTotal < endTotal
+            else -> true
+        }
+        return if (isOpen) "Open now" else "Closed"
+    }
+
+    private fun parseMinutes(hour: Int, minute: Int, ampm: String, defaultPmIfSmall: Boolean): Int {
+        var h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        when (ampm.lowercase(Locale.US)) {
+            "am" -> if (h == 12) h = 0
+            "pm" -> if (h < 12) h += 12
+            "" -> if (defaultPmIfSmall && h in 1..11) h += 12
+        }
+        return h * 60 + m
     }
 }
 
@@ -306,6 +424,67 @@ object ScamSafetyDetector {
             .replace(Regex("""(?<=\b[a-z])\s+(?=[a-z]\b)"""), "")
     }
 
+    private val externalUrlRegex = Regex(
+        """(?:https?://[^\s<>"]+|(?:bit\.ly|tinyurl\.com|t\.me|wa\.me)/[^\s<>"]+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val otpCueRegex = Regex(
+        """\b(otp|one[\s\-]?time\s*(?:passcode|code|pin)|verification\s*code|2fa\s*code|security\s*code|6[\s\-]?digit\s*code)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val softFraudCueRegex = Regex(
+        """\b(courier|shipping\s*label|prepaid\s*label|fedex|dhl|cashapp|venmo|zelle|paypal\s*friends|escrow\s*link|verify\s*your\s*card|bank\s*login)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun isAllowlistedHost(url: String): Boolean {
+        val lower = url.lowercase(Locale.US)
+        return lower.contains("localtrust.app") ||
+            lower.contains("maps.google.com") ||
+            lower.contains("google.com/maps")
+    }
+
+    fun extractExternalUrls(text: String): List<String> {
+        if (text.isBlank()) return emptyList()
+        return externalUrlRegex.findAll(text)
+            .map { it.value.trimEnd('.', ',', ';', ')', ']') }
+            .filter { !isAllowlistedHost(it) }
+            .distinct()
+            .toList()
+    }
+
+    fun containsExternalUrl(text: String): Boolean = extractExternalUrls(text).isNotEmpty()
+
+    fun containsOtpRequest(text: String): Boolean {
+        if (text.isBlank()) return false
+        val normalized = normalizeObfuscation(text)
+        return otpCueRegex.containsMatchIn(text) || otpCueRegex.containsMatchIn(normalized)
+    }
+
+    fun hasSoftFraudCues(text: String): Boolean {
+        if (text.isBlank()) return false
+        return detectWarnings(text).isNotEmpty() ||
+            containsOtpRequest(text) ||
+            softFraudCueRegex.containsMatchIn(text) ||
+            softFraudCueRegex.containsMatchIn(normalizeObfuscation(text))
+    }
+
+    fun defangExternalUrls(text: String): String {
+        if (text.isBlank()) return text
+        return externalUrlRegex.replace(text) { match ->
+            val raw = match.value
+            if (isAllowlistedHost(raw)) {
+                raw
+            } else {
+                val cleaned = raw
+                    .removePrefix("https://")
+                    .removePrefix("http://")
+                val host = cleaned.substringBefore('/').substringBefore('?').take(40).ifBlank { "external-site" }
+                "[External link blocked: $host]"
+            }
+        }
+    }
+
     fun detectWarnings(text: String): List<String> {
         if (text.isBlank()) return emptyList()
         val lower = text.lowercase(Locale.US)
@@ -329,7 +508,7 @@ object ScamSafetyDetector {
         val urlMatches = Regex("""https?://[^\s]+""", RegexOption.IGNORE_CASE).findAll(text)
         for (match in urlMatches) {
             val url = match.value.lowercase(Locale.US)
-            if (!url.contains("localtrust.app") && !url.contains("maps.google.com") && !url.contains("google.com/maps")) {
+            if (!isAllowlistedHost(url)) {
                 val msg = "Contains external web link — never enter payment or login details off-app"
                 if (msg !in hits) hits += msg
             }
@@ -337,6 +516,13 @@ object ScamSafetyDetector {
         return hits
     }
 }
+
+data class ChatFraudAnalysis(
+    val riskLevel: String = "LOW",
+    val patternCategory: String = "BENIGN",
+    val explanation: String = "",
+    val recommendedAction: String = ""
+)
 
 data class VisualConditionAssessment(
     val detectedCondition: String,
@@ -688,6 +874,7 @@ data class SellerProfile(
     val negativeCount: Int = 0,
     val latitude: Double? = null,
     val longitude: Double? = null,
+    val showLastSeen: Boolean = true,
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -724,6 +911,8 @@ data class BusinessPage(
     val city: String = "",
     val locality: String = "",
     val hoursText: String = "Mon–Sat · 9am – 6pm",
+    val returnPolicy: String = "",
+    val invoiceAvailable: Boolean = false,
     val websiteOrHandle: String = "",
     val seoSlug: String = "",
     val serviceTags: List<String> = emptyList(),
@@ -777,6 +966,7 @@ data class Listing(
     val category: String = ListingCategory.PRODUCTS.name,
     val condition: String = "",
     val price: Double = 0.0,
+    val previousPrice: Double? = null,
     val priceType: String = PriceType.FIXED.name,
     val currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
     val locationName: String = "",
@@ -802,11 +992,20 @@ data class Listing(
     val sellerVerified: Boolean = false,
     val sellerRating: Double = 0.0,
     val sellerReviewCount: Int = 0,
+    val sellerShowLastSeen: Boolean = true,
     val sellerLastSeenAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    val hasPriceDrop: Boolean
+        get() = previousPrice != null && previousPrice > price && price > 0.0 && priceTypeEnum != PriceType.FREE
+    val priceDropPercent: Int
+        get() = if (hasPriceDrop) {
+            (((previousPrice!! - price) / previousPrice) * 100.0).toInt().coerceIn(1, 99)
+        } else {
+            0
+        }
     val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
     val categorySelection: CategorySelection get() = MarketplaceCategories.fromAttributes(attributes)
     val categoryBreadcrumb: String
@@ -880,13 +1079,175 @@ data class ProfileReview(
     val reviewerId: String = "",
     val reviewerName: String = "",
     val orderId: String = "",
+    val reviewRole: String = ReviewRole.SELLER_REVIEW.name,
     val rating: Int = 5,
     val sentiment: String = ReviewSentiment.POSITIVE.name,
+    val reasonTag: String = "",
     val comment: String = "",
     val listingTitle: String = "",
+    val sellerReply: String = "",
+    val sellerReplyAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 ) {
+    val reviewRoleEnum: ReviewRole get() = safeEnum(reviewRole, ReviewRole.SELLER_REVIEW)
     val sentimentEnum: ReviewSentiment get() = safeEnum(sentiment, ReviewSentiment.POSITIVE)
+    val reasonTagEnum: ReviewReasonTag? get() = ReviewReasonTag.fromRaw(reasonTag)
+    val hasSellerReply: Boolean get() = sellerReply.isNotBlank()
+}
+
+data class ComparablePriceGuidance(
+    val sampleCount: Int,
+    val minComparablesNeeded: Int = ComparablePriceCalculator.MIN_COMPARABLES,
+    val isReliable: Boolean,
+    val currencyCode: String,
+    val scopeLabel: String,
+    val lowPrice: Double? = null,
+    val medianPrice: Double? = null,
+    val highPrice: Double? = null,
+    val disclaimer: String
+)
+
+object ComparablePriceCalculator {
+    const val MIN_COMPARABLES: Int = 5
+
+    fun calculate(
+        allListings: List<Listing>,
+        category: ListingCategory,
+        currencyCode: String,
+        level2Category: String = "",
+        condition: String = "",
+        excludeListingId: String? = null
+    ): ComparablePriceGuidance {
+        val targetCurrency = currencyCode.trim().uppercase(Locale.US).ifBlank { "USD" }
+        val baseMatches = allListings.filter { item ->
+            item.id != excludeListingId &&
+                (item.statusEnum == ListingStatus.ACTIVE || item.statusEnum == ListingStatus.RESERVED) &&
+                item.categoryEnum == category &&
+                item.effectiveCurrencyCode.equals(targetCurrency, ignoreCase = true) &&
+                item.priceTypeEnum != PriceType.FREE &&
+                item.price > 0.0
+        }
+
+        val cleanL2 = level2Category.trim()
+        val l2Matches = if (cleanL2.isNotBlank()) {
+            baseMatches.filter {
+                it.categorySelection.level2.equals(cleanL2, ignoreCase = true)
+            }
+        } else {
+            emptyList()
+        }
+
+        val cleanCond = condition.trim()
+        val condMatches = if (cleanCond.isNotBlank() && l2Matches.size >= MIN_COMPARABLES) {
+            l2Matches.filter { it.effectiveCondition.equals(cleanCond, ignoreCase = true) }
+        } else {
+            emptyList()
+        }
+
+        val (selectedPool, scopeLabel) = when {
+            condMatches.size >= MIN_COMPARABLES -> condMatches to "$cleanL2 ($cleanCond)"
+            l2Matches.size >= MIN_COMPARABLES -> l2Matches to cleanL2
+            else -> baseMatches to category.label
+        }
+
+        val sortedPrices = selectedPool.map { it.price }.sorted()
+        if (sortedPrices.size < MIN_COMPARABLES) {
+            return ComparablePriceGuidance(
+                sampleCount = sortedPrices.size,
+                minComparablesNeeded = MIN_COMPARABLES,
+                isReliable = false,
+                currencyCode = targetCurrency,
+                scopeLabel = scopeLabel,
+                disclaimer = "Not enough comparable listings yet (${sortedPrices.size} of $MIN_COMPARABLES needed in $targetCurrency). Set a price based on condition and local demand."
+            )
+        }
+
+        val p25 = percentile(sortedPrices, 0.25)
+        val median = percentile(sortedPrices, 0.50)
+        val p75 = percentile(sortedPrices, 0.75)
+        return ComparablePriceGuidance(
+            sampleCount = sortedPrices.size,
+            minComparablesNeeded = MIN_COMPARABLES,
+            isReliable = true,
+            currencyCode = targetCurrency,
+            scopeLabel = scopeLabel,
+            lowPrice = p25,
+            medianPrice = median,
+            highPrice = p75,
+            disclaimer = "Indicative range based on ${sortedPrices.size} local listings in $scopeLabel — not a guaranteed market price."
+        )
+    }
+
+    internal fun percentile(sorted: List<Double>, p: Double): Double {
+        if (sorted.isEmpty()) return 0.0
+        if (sorted.size == 1) return sorted.first()
+        val clamped = p.coerceIn(0.0, 1.0)
+        val index = clamped * (sorted.size - 1)
+        val lower = kotlin.math.floor(index).toInt()
+        val upper = kotlin.math.ceil(index).toInt()
+        if (lower == upper) return sorted[lower]
+        val fraction = index - lower
+        return sorted[lower] + (sorted[upper] - sorted[lower]) * fraction
+    }
+}
+
+enum class PhotoQualitySeverity {
+    OK,
+    WARNING,
+    CRITICAL
+}
+
+data class PhotoQualityIssue(
+    val slotIndex: Int,
+    val code: String,
+    val message: String,
+    val severity: PhotoQualitySeverity
+)
+
+data class OnDevicePhotoReport(
+    val slotIndex: Int,
+    val width: Int,
+    val height: Int,
+    val sharpnessScore: Double,
+    val meanBrightness: Double,
+    val sha256: String,
+    val dHash: Long,
+    val issues: List<PhotoQualityIssue>
+) {
+    val hasIssues: Boolean get() = issues.isNotEmpty()
+    val isBlurry: Boolean get() = issues.any { it.code == "BLURRY" }
+    val isDuplicate: Boolean get() = issues.any { it.code == "EXACT_DUPLICATE" || it.code == "NEAR_DUPLICATE" || it.code == "EXISTING_LISTING_DUPLICATE" }
+}
+
+data class AiPhotoGuidanceItem(
+    val slotIndex: Int,
+    val clarity: String,
+    val isSuitable: Boolean,
+    val suggestion: String
+)
+
+data class AiPhotoAssistanceResult(
+    val overallSummary: String,
+    val isClean: Boolean,
+    val hasWatermarkOrStockRisk: Boolean = false,
+    val prohibitedSignal: String = "",
+    val itemNotes: List<AiPhotoGuidanceItem> = emptyList(),
+    val recommendedTips: List<String> = emptyList()
+)
+
+enum class ModerationRiskLevel {
+    SAFE,
+    CAUTION,
+    HIGH_RISK
+}
+
+data class ModerationTriageOutcome(
+    val riskLevel: ModerationRiskLevel,
+    val reasons: List<String> = emptyList(),
+    val recommendedStatus: ListingStatus = ListingStatus.ACTIVE,
+    val summary: String = ""
+) {
+    val requiresHumanReview: Boolean get() = recommendedStatus == ListingStatus.PENDING
 }
 
 @Keep
@@ -1046,6 +1407,9 @@ data class EscrowOrder(
     val formattedAmount: String = "",
     val safeZoneName: String = "",
     val status: String = EscrowStatus.ESCROW_HELD.name,
+    val handoffPin: String = "",
+    val disputeReason: String = "",
+    val disputeResolutionNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

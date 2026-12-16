@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,11 +65,13 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ai.LiveVoiceTranslator
 import com.example.location.MapsLauncher
+import com.example.model.ChatFraudAnalysis
 import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.ReportReason
@@ -108,7 +111,14 @@ fun ChatThreadScreen(
     translatedMessages: Map<String, String> = emptyMap(),
     translatingMessageIds: Set<String> = emptySet(),
     onTranslateMessageBubble: ((messageId: String, text: String, targetLang: String) -> Unit)? = null,
-    onUpdateListingStatus: ((ListingStatus) -> Unit)? = null
+    onUpdateListingStatus: ((ListingStatus) -> Unit)? = null,
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
+    chatFraudState: AiTaskState<ChatFraudAnalysis> = AiTaskState.Idle,
+    onAnalyzeChatFraud: (conversationTitle: String, recentMessages: List<String>, targetMessage: String) -> Unit = { _, _, _ -> },
+    onClearChatFraud: () -> Unit = {},
+    customQuickReplies: List<String> = emptyList(),
+    onAddCustomQuickReply: (String) -> Unit = {},
+    onRemoveCustomQuickReply: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -181,6 +191,9 @@ fun ChatThreadScreen(
             .filter { it.senderId != currentUserId }
             .flatMap { ScamSafetyDetector.detectWarnings(it.text) }
             .distinct()
+    }
+    val hasOtpPhishing = remember(messageList, currentUserId) {
+        messageList.any { it.senderId != currentUserId && ScamSafetyDetector.containsOtpRequest(it.text) }
     }
     val recommendedSafeZones = remember(listing?.id, listing?.countryCode, listing?.city) {
         MarketplaceRegions.safeMeetupZonesFor(
@@ -271,8 +284,12 @@ fun ChatThreadScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = counterpartProfile?.let { formatLastSeen(it.effectiveLastSeen) }
-                                        ?: if (isBuyer) "Seller · Tap for profile" else "Buyer · Tap for profile",
+                                    text = when {
+                                        counterpartProfile != null && !counterpartProfile.showLastSeen -> "Active status hidden"
+                                        counterpartProfile != null -> formatLastSeen(counterpartProfile.effectiveLastSeen)
+                                        isBuyer -> "Seller · Tap for profile"
+                                        else -> "Buyer · Tap for profile"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -388,7 +405,10 @@ fun ChatThreadScreen(
                         val offer = if (showOfferInput) offerText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
                         sendTextOrOffer(trimmed, offer, clearAfter = true)
                     }
-                }
+                },
+                customQuickReplies = customQuickReplies,
+                onAddCustomQuickReply = onAddCustomQuickReply,
+                onRemoveCustomQuickReply = onRemoveCustomQuickReply
             )
         }
     ) { innerPadding ->
@@ -463,6 +483,37 @@ fun ChatThreadScreen(
                 }
             )
 
+            if (hasOtpPhishing) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.error)
+                        .testTag("chat_otp_phishing_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = "OTP phishing shield", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "OTP & Code Theft Alert",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Never share SMS, 2FA, or banking verification codes with anyone in chat.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
+
             if (scamWarnings.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -497,6 +548,81 @@ fun ChatThreadScreen(
                 }
             }
 
+            if (chatFraudState !is AiTaskState.Idle) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.75.dp, MaterialTheme.colorScheme.outline)
+                        .testTag("chat_fraud_copilot_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        when (chatFraudState) {
+                            is AiTaskState.Loading -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Analyzing message safety...", style = MaterialTheme.typography.labelMedium)
+                            }
+                            is AiTaskState.Error -> Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(chatFraudState.message, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                                TextButton(onClick = onClearChatFraud) { Text("Dismiss", style = MaterialTheme.typography.labelSmall) }
+                            }
+                            is AiTaskState.Success -> {
+                                val analysis = chatFraudState.data
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "AI Safety Check: ${analysis.riskLevel} · ${analysis.patternCategory}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (analysis.riskLevel.equals("HIGH", true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (analysis.riskLevel.equals("HIGH", true) || analysis.riskLevel.equals("MEDIUM", true)) {
+                                            TextButton(onClick = { showReportDialog = true }) {
+                                                Text("Report", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        TextButton(onClick = onClearChatFraud) {
+                                            Text("Dismiss", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                if (analysis.explanation.isNotBlank()) {
+                                    Text(
+                                        text = analysis.explanation,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                if (analysis.recommendedAction.isNotBlank()) {
+                                    Text(
+                                        text = "Tip: ${analysis.recommendedAction}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+
             ChatSafeMeetupStrip(
                 activeEscrowOrder = activeEscrowOrder,
                 isBuyer = isBuyer,
@@ -512,7 +638,10 @@ fun ChatThreadScreen(
                         destinationLabel = primarySafeZone
                     )
                 },
-                onShareSpot = { sendTextOrOffer("Let's meet at Safe Meetup Zone: $primarySafeZone", null) }
+                onShareSpot = { sendTextOrOffer("Let's meet at Safe Meetup Zone: $primarySafeZone", null) },
+                listingCategory = listing?.categoryEnum ?: ListingCategory.PRODUCTS,
+                level1Category = listing?.categorySelection?.level1.orEmpty(),
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
             )
 
             when (messagesState) {
@@ -604,7 +733,16 @@ fun ChatThreadScreen(
                                     messageText = "Thanks for the offer! Could we do "
                                 },
                                 counterpartUnreadCount = counterpartUnread,
-                                isLatestMine = isMine && msg.id == latestMineId
+                                isLatestMine = isMine && msg.id == latestMineId,
+                                onAnalyzeFraud = if (!isMine) {
+                                    {
+                                        onAnalyzeChatFraud(
+                                            conversation.listingTitle,
+                                            messageList.takeLast(8).map { "${it.senderName}: ${it.text}" },
+                                            msg.text
+                                        )
+                                    }
+                                } else null
                             )
                         }
                     }

@@ -26,6 +26,8 @@ import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
+import com.example.model.ReviewReasonTag
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SafetyReport
 import com.example.model.SavedListing
@@ -41,6 +43,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -97,6 +100,7 @@ class MarketplaceRepository(
         emitAll(
             db.collection(path)
                 .whereIn("status", listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name))
+                .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(boundedLimit)
                 .snapshots()
                 .map { snapshot ->
@@ -120,6 +124,7 @@ class MarketplaceRepository(
             val bounded = pageSize.coerceIn(1, 50)
             var query = db.collection(path)
                 .whereIn("status", listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name))
+                .orderBy("createdAt", Query.Direction.DESCENDING)
             if (!afterCursor.isNullOrBlank()) {
                 val cursorDoc = listingSnapshotCache[afterCursor]
                     ?: db.collection(path).document(afterCursor).get().await()
@@ -490,6 +495,24 @@ class MarketplaceRepository(
         )
     }
 
+    override fun observeAllDisputedOrders(): Flow<List<EscrowOrder>> = flow {
+        requireUserId()
+        val path = "orders"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("status", EscrowStatus.DISPUTED.name)
+                .limit(100L)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        EscrowOrder::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
     override suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?> {
         val path = "sellers/$userId"
         return try {
@@ -608,7 +631,8 @@ class MarketplaceRepository(
         return try {
             val sellerRef = db.collection("sellers").document(uid)
             val snap = sellerRef.get().await()
-            if (snap.exists()) {
+            val showLastSeen = snap.getBoolean("showLastSeen") ?: true
+            if (snap.exists() && showLastSeen) {
                 sellerRef.update(
                     mapOf(
                         "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -618,7 +642,7 @@ class MarketplaceRepository(
             }
             val bizRef = db.collection("businesses").document(uid)
             val bizSnap = bizRef.get().await()
-            if (bizSnap.exists()) {
+            if (bizSnap.exists() && showLastSeen) {
                 bizRef.update(
                     mapOf(
                         "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -666,7 +690,8 @@ class MarketplaceRepository(
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        showLastSeen: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "sellers/$uid"
@@ -682,7 +707,8 @@ class MarketplaceRepository(
                 "bio" to bio.trim().take(300),
                 "neighborhood" to cleanNeighborhood,
                 "responseRate" to responseRate.trim().take(50).ifBlank { "Usually replies quickly" },
-                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "showLastSeen" to showLastSeen,
+                "lastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val cleanCountryCode = countryCode.trim().uppercase().take(8)
@@ -693,7 +719,7 @@ class MarketplaceRepository(
             if (state.isNotBlank()) updates["state"] = state.trim().take(80)
             if (city.isNotBlank()) updates["city"] = city.trim().take(80)
             if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
-            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)?.let { (pubLat, pubLon) ->
+            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, uid)?.let { (pubLat, pubLon) ->
                 updates["latitude"] = pubLat
                 updates["longitude"] = pubLon
             }
@@ -703,23 +729,22 @@ class MarketplaceRepository(
             val bizSnap = db.collection("businesses").document(uid).get().await()
             val isActiveBiz = sellerSnap.getString("accountType") == AccountType.BUSINESS.name &&
                 (bizSnap.exists() && bizSnap.getBoolean("active") == true)
-            if (!isActiveBiz) {
-                val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
-                val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
-                if (nonSold.isNotEmpty()) {
-                    val batch = db.batch()
-                    nonSold.forEach { doc ->
-                        batch.update(
-                            doc.reference,
-                            mapOf(
-                                "sellerName" to cleanName,
-                                "sellerLastSeenAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
+            val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
+            val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
+            if (nonSold.isNotEmpty()) {
+                val batch = db.batch()
+                nonSold.forEach { doc ->
+                    val syncMap = mutableMapOf<String, Any>(
+                        "sellerShowLastSeen" to showLastSeen,
+                        "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (!isActiveBiz) {
+                        syncMap["sellerName"] = cleanName
                     }
-                    batch.commit().await()
+                    batch.update(doc.reference, syncMap)
                 }
+                batch.commit().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -779,7 +804,9 @@ class MarketplaceRepository(
         city: String,
         locality: String,
         bannerUrl: String,
-        logoUrl: String
+        logoUrl: String,
+        returnPolicy: String,
+        invoiceAvailable: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "businesses/$uid"
@@ -791,11 +818,13 @@ class MarketplaceRepository(
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
             val cleanBanner = bannerUrl.trim().take(140_000)
             val cleanLogo = logoUrl.trim().take(140_000)
+            val cleanReturnPolicy = returnPolicy.trim().take(240)
             val slug = toSeoSlug(cleanName)
 
             ensureSellerDocExists(uid, cleanName)
             val sellerSnap = db.collection("sellers").document(uid).get().await()
             val serverPlanTier = sellerSnap.getString("monetizationPlan") ?: MonetizationPlan.FREE.name
+            val sellerShowLastSeen = sellerSnap.getBoolean("showLastSeen") ?: true
 
             val cleanCountryCode = countryCode.trim().uppercase().take(8)
                 .ifBlank { sellerSnap.getString("countryCode").orEmpty() }
@@ -804,7 +833,7 @@ class MarketplaceRepository(
             val cleanState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("state").orEmpty() }
             val cleanCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else sellerSnap.getString("city").orEmpty() }
             val cleanLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanNeighborhood else sellerSnap.getString("locality").orEmpty() }
-            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
+            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, uid)
 
             val docRef = db.collection("businesses").document(uid)
             val existing = docRef.get().await()
@@ -817,13 +846,15 @@ class MarketplaceRepository(
                     "categoryFocus" to categoryFocus.name,
                     "neighborhood" to cleanNeighborhood,
                     "hoursText" to hoursText.trim().take(80),
+                    "returnPolicy" to cleanReturnPolicy,
+                    "invoiceAvailable" to invoiceAvailable,
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
                     "bannerUrl" to cleanBanner,
                     "logoUrl" to cleanLogo,
                     "active" to active,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
+                    "lastSeenAt" to if (sellerShowLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (cleanCountryCode.isNotEmpty()) updates["countryCode"] = cleanCountryCode
@@ -846,6 +877,8 @@ class MarketplaceRepository(
                     "categoryFocus" to categoryFocus.name,
                     "neighborhood" to cleanNeighborhood,
                     "hoursText" to hoursText.trim().take(80),
+                    "returnPolicy" to cleanReturnPolicy,
+                    "invoiceAvailable" to invoiceAvailable,
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
@@ -858,10 +891,10 @@ class MarketplaceRepository(
                     "reviewCount" to 0L,
                     "positiveCount" to 0L,
                     "negativeCount" to 0L,
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (sellerShowLastSeen) payload["lastSeenAt"] = FieldValue.serverTimestamp()
                 if (cleanCountryCode.isNotEmpty()) payload["countryCode"] = cleanCountryCode
                 if (resolvedCountryName.isNotEmpty()) payload["countryName"] = resolvedCountryName
                 if (cleanState.isNotEmpty()) payload["state"] = cleanState
@@ -877,7 +910,7 @@ class MarketplaceRepository(
             val sellerRef = db.collection("sellers").document(uid)
             val sellerUpdates = mutableMapOf<String, Any>(
                 "accountType" to if (active) AccountType.BUSINESS.name else AccountType.PERSONAL.name,
-                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "lastSeenAt" to if (sellerShowLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (obfuscatedCoords != null) {
@@ -897,7 +930,8 @@ class MarketplaceRepository(
                     "sellerName" to nextSellerName,
                     "sellerAccountType" to nextAccountType,
                     "businessId" to if (active) uid else FieldValue.delete(),
-                    "sellerLastSeenAt" to FieldValue.serverTimestamp(),
+                    "sellerShowLastSeen" to sellerShowLastSeen,
+                    "sellerLastSeenAt" to if (sellerShowLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 val batch = db.batch()
@@ -941,7 +975,8 @@ class MarketplaceRepository(
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        initialStatus: ListingStatus
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("listings").document()
@@ -970,7 +1005,8 @@ class MarketplaceRepository(
 
             val resolvedLat = latitude ?: sellerProfile.latitude
             val resolvedLon = longitude ?: sellerProfile.longitude
-            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(resolvedLat, resolvedLon)
+            val obfuscatedCoords = LocationPrivacyHelper.obfuscateToNeighborhood(resolvedLat, resolvedLon, docRef.id)
+            val showLastSeen = sellerProfile.showLastSeen
             val resolvedCountryCode = countryCode.trim().uppercase().take(8)
                 .ifBlank { sellerProfile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() } }
             val resolvedCountryName = countryName.trim().take(60)
@@ -1026,16 +1062,17 @@ class MarketplaceRepository(
                 "promoted" to (effectiveTier != PromotionTier.NONE),
                 "premiumPaymentMode" to paymentMode.name,
                 "oneTimePaidAmount" to 0.0,
-                "status" to ListingStatus.ACTIVE.name,
+                "status" to if (initialStatus == ListingStatus.PENDING) ListingStatus.PENDING.name else ListingStatus.ACTIVE.name,
                 "inquiriesCount" to 0L,
                 "sellerVerified" to false,
                 "sellerRating" to 0.0,
                 "sellerReviewCount" to 0L,
+                "sellerShowLastSeen" to showLastSeen,
                 "expiresAt" to resolvedExpiresAt,
-                "sellerLastSeenAt" to FieldValue.serverTimestamp(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (showLastSeen) payload["sellerLastSeenAt"] = FieldValue.serverTimestamp()
             if (cleanCondition.isNotEmpty()) payload["condition"] = cleanCondition
             if (resolvedCountryCode.isNotEmpty()) payload["countryCode"] = resolvedCountryCode
             if (resolvedCountryName.isNotEmpty()) payload["countryName"] = resolvedCountryName
@@ -1145,6 +1182,11 @@ class MarketplaceRepository(
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
 
+            val uid = auth.currentUser?.uid
+            val showLastSeen = uid?.let {
+                runCatching { db.collection("sellers").document(it).get().await().getBoolean("showLastSeen") }.getOrNull()
+            } ?: true
+
             val updates = mutableMapOf<String, Any>(
                 "title" to clean.title,
                 "description" to clean.description,
@@ -1159,7 +1201,8 @@ class MarketplaceRepository(
                 "buyerProtectionEnabled" to buyerProtectionEnabled,
                 "seoSlug" to clean.seoSlug,
                 "status" to status.name,
-                "sellerLastSeenAt" to FieldValue.serverTimestamp(),
+                "sellerShowLastSeen" to showLastSeen,
+                "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (cleanCondition.isNotEmpty()) updates["condition"] = cleanCondition
@@ -1175,7 +1218,7 @@ class MarketplaceRepository(
             if (state.isNotBlank()) updates["state"] = state.trim().take(80)
             if (city.isNotBlank()) updates["city"] = city.trim().take(80)
             if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
-            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)?.let { (pubLat, pubLon) ->
+            LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, listingId)?.let { (pubLat, pubLon) ->
                 updates["latitude"] = pubLat
                 updates["longitude"] = pubLon
             }
@@ -1229,18 +1272,59 @@ class MarketplaceRepository(
         }
     }
 
+    override suspend fun setAwayMode(pauseAll: Boolean): Result<Int> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "listings"
+        return try {
+            val fromStatus = if (pauseAll) ListingStatus.ACTIVE.name else ListingStatus.PAUSED.name
+            val toStatus = if (pauseAll) ListingStatus.PAUSED.name else ListingStatus.ACTIVE.name
+            val snap = db.collection("listings")
+                .whereEqualTo("sellerId", uid)
+                .get()
+                .await()
+            val targets = snap.documents.filter { it.getString("status") == fromStatus }
+            for (chunk in targets.chunked(400)) {
+                val batch = db.batch()
+                chunk.forEach { doc ->
+                    batch.update(
+                        doc.reference,
+                        mapOf(
+                            "status" to toStatus,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(targets.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> {
         val path = "listings/$listingId"
         return try {
             requireUserId()
             require(listingId.isNotBlank()) { "Listing ID required" }
             val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
-            db.collection("listings").document(listingId).update(
-                mapOf(
-                    "price" to cleanPrice,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val docRef = db.collection("listings").document(listingId)
+            val existingSnap = docRef.get().await()
+            val oldPrice = existingSnap.getDouble("price")
+            val oldPrev = existingSnap.getDouble("previousPrice")
+            val updates = mutableMapOf<String, Any>(
+                "price" to cleanPrice,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (oldPrice != null && cleanPrice < oldPrice && oldPrice > 0.0) {
+                updates["previousPrice"] = oldPrice
+            } else if (oldPrice != null && cleanPrice > oldPrice && (oldPrev == null || cleanPrice >= oldPrev)) {
+                updates["previousPrice"] = FieldValue.delete()
+            }
+            docRef.update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1353,10 +1437,39 @@ class MarketplaceRepository(
     override suspend fun deleteListing(listingId: String): Result<Unit> {
         val path = "listings/$listingId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
+            val activeStatuses = setOf(
+                EscrowStatus.ESCROW_HELD.name,
+                EscrowStatus.MEETUP_SCHEDULED.name,
+                EscrowStatus.DELIVERED_CONFIRMED.name,
+                EscrowStatus.DISPUTED.name
+            )
+            val ordersSnap = db.collection("orders")
+                .whereEqualTo("listingId", listingId)
+                .whereArrayContains("participantUids", uid)
+                .get()
+                .await()
+            val hasActiveOrder = ordersSnap.documents.any { doc ->
+                doc.getString("status") in activeStatuses
+            }
+            require(!hasActiveOrder) {
+                "Cannot delete listing while a Safe-Meetup order is active or disputed."
+            }
+
             val listingRef = db.collection("listings").document(listingId)
+            // Cascade-delete media & comments BEFORE deleting parent listing so subcollection rules can verify sellerId
             runCatching { listingRef.collection("media").document("gallery").delete().await() }
+            runCatching {
+                val commentsSnap = listingRef.collection("comments").get().await()
+                commentsSnap.documents.forEach { doc ->
+                    runCatching { doc.reference.delete().await() }
+                }
+            }
+            runCatching {
+                db.collection("users").document(uid).collection("saved").document(listingId).delete().await()
+            }
             listingRef.delete().await()
+            listingSnapshotCache.remove(listingId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1425,7 +1538,9 @@ class MarketplaceRepository(
         rating: Int,
         sentiment: ReviewSentiment,
         comment: String,
-        listingTitle: String
+        listingTitle: String,
+        reasonTag: String,
+        reviewRole: ReviewRole
     ): Result<Unit> {
         val reviewerId = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val cleanOrderId = orderId.trim()
@@ -1435,15 +1550,21 @@ class MarketplaceRepository(
                 "You cannot review your own profile."
             }
             require(cleanOrderId.isNotBlank()) {
-                "Complete a safe-meetup order with this seller before submitting a review."
+                "Complete a safe-meetup order before submitting a review."
             }
             val orderSnap = db.collection("orders").document(cleanOrderId).get().await()
             require(orderSnap.exists()) { "Verified order not found." }
             require(orderSnap.getString("status") == EscrowStatus.RELEASED.name) {
-                "You can review this seller after confirming meetup completion."
+                "You can review this member after confirming meetup completion."
             }
-            require(orderSnap.getString("buyerId") == reviewerId && orderSnap.getString("sellerId") == targetUserId) {
-                "Only the buyer of a completed order can review this seller."
+            if (reviewRole == ReviewRole.BUYER_REVIEW) {
+                require(orderSnap.getString("sellerId") == reviewerId && orderSnap.getString("buyerId") == targetUserId) {
+                    "Only the seller of a completed order can review this buyer."
+                }
+            } else {
+                require(orderSnap.getString("buyerId") == reviewerId && orderSnap.getString("sellerId") == targetUserId) {
+                    "Only the buyer of a completed order can review this seller."
+                }
             }
 
             val cleanComment = comment.trim().take(400)
@@ -1452,6 +1573,10 @@ class MarketplaceRepository(
             val cleanReviewer = reviewerName.trim().take(60).ifBlank { "Verified Neighbor" }
             val cleanListingTitle = listingTitle.trim().take(100)
                 .ifBlank { orderSnap.getString("listingTitle").orEmpty().take(100) }
+            val cleanReasonTag = ReviewReasonTag.fromRaw(reasonTag)?.name.orEmpty()
+            if (sentiment == ReviewSentiment.NEGATIVE) {
+                require(cleanReasonTag.isNotEmpty()) { "Select a reason tag when leaving a negative review." }
+            }
 
             val reviewDocId = "${cleanOrderId}_$reviewerId"
             val reviewRef = db.collection("sellers").document(targetUserId)
@@ -1461,6 +1586,7 @@ class MarketplaceRepository(
                 "reviewerId" to reviewerId,
                 "reviewerName" to cleanReviewer,
                 "orderId" to cleanOrderId,
+                "reviewRole" to reviewRole.name,
                 "rating" to cleanRating,
                 "sentiment" to sentiment.name,
                 "comment" to cleanComment,
@@ -1469,12 +1595,48 @@ class MarketplaceRepository(
             if (cleanListingTitle.isNotEmpty()) {
                 payload["listingTitle"] = cleanListingTitle
             }
+            if (cleanReasonTag.isNotEmpty()) {
+                payload["reasonTag"] = cleanReasonTag
+            }
             reviewRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun replyToProfileReview(
+        targetUserId: String,
+        reviewId: String,
+        replyText: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "sellers/$targetUserId/reviews/$reviewId"
+        return try {
+            require(uid == targetUserId) { "Only the reviewed seller can post a public reply." }
+            val cleanReply = replyText.trim().take(300)
+            require(cleanReply.length >= 2) { "Reply must be at least 2 characters." }
+            val ref = db.collection("sellers").document(targetUserId)
+                .collection("reviews").document(reviewId)
+            val existing = ref.get().await()
+            require(existing.exists()) { "Review not found." }
+            require(existing.getString("sellerReply").isNullOrBlank()) {
+                "You have already posted a public reply to this review."
+            }
+            ref.update(
+                mapOf(
+                    "sellerReply" to cleanReply,
+                    "sellerReplyAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1868,6 +2030,11 @@ class MarketplaceRepository(
                 val formattedAmount = MarketplaceRegions
                     .formatCurrencyAmount(serverPrice, serverCurrency, serverCountryCode)
                     .take(40)
+                val generatedPin = String.format(
+                    java.util.Locale.US,
+                    "%04d",
+                    java.security.SecureRandom().nextInt(10000)
+                )
 
                 if (orderSnap.exists()) {
                     tx.update(
@@ -1879,6 +2046,7 @@ class MarketplaceRepository(
                             "amount" to serverPrice,
                             "formattedAmount" to formattedAmount,
                             "safeZoneName" to resolvedZone,
+                            "handoffPin" to generatedPin,
                             "status" to EscrowStatus.ESCROW_HELD.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -1898,6 +2066,7 @@ class MarketplaceRepository(
                             "currencyCode" to serverCurrency,
                             "formattedAmount" to formattedAmount,
                             "safeZoneName" to resolvedZone,
+                            "handoffPin" to generatedPin,
                             "status" to EscrowStatus.ESCROW_HELD.name,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -1924,7 +2093,9 @@ class MarketplaceRepository(
     override suspend fun advanceEscrowOrder(
         order: EscrowOrder,
         nextStatus: EscrowStatus,
-        safeZoneName: String?
+        safeZoneName: String?,
+        enteredPin: String?,
+        disputeReason: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "orders/${order.id}"
@@ -1959,6 +2130,12 @@ class MarketplaceRepository(
                         require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
                             "Invalid transition to handover confirmation."
                         }
+                        val serverPin = orderSnap.getString("handoffPin").orEmpty().trim()
+                        if (serverPin.isNotEmpty()) {
+                            require(enteredPin?.trim() == serverPin) {
+                                "Enter the buyer's 4-digit Handoff PIN to confirm physical handover."
+                            }
+                        }
                     }
                     EscrowStatus.MEETUP_SCHEDULED -> {
                         require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
@@ -1966,8 +2143,8 @@ class MarketplaceRepository(
                         }
                     }
                     EscrowStatus.CANCELLED -> {
-                        require(currentStatus == EscrowStatus.ESCROW_HELD) {
-                            "Only newly reserved orders can be cancelled directly."
+                        require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                            "Only open reserved/scheduled orders can be cancelled directly."
                         }
                     }
                     EscrowStatus.DISPUTED -> {
@@ -1985,8 +2162,89 @@ class MarketplaceRepository(
                 if (!safeZoneName.isNullOrBlank()) {
                     orderUpdates["safeZoneName"] = safeZoneName.trim().take(120)
                 }
+                val cleanDisputeReason = disputeReason.trim().take(300)
+                if (nextStatus == EscrowStatus.DISPUTED && cleanDisputeReason.isNotEmpty()) {
+                    orderUpdates["disputeReason"] = cleanDisputeReason
+                }
                 tx.update(orderRef, orderUpdates)
 
+                if (listingSnap.exists()) {
+                    val listingStatus = listingSnap.getString("status")
+                    if (nextStatus == EscrowStatus.MEETUP_SCHEDULED &&
+                        listingStatus == ListingStatus.ACTIVE.name
+                    ) {
+                        tx.update(
+                            listingRef,
+                            mapOf(
+                                "status" to ListingStatus.RESERVED.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else if (nextStatus == EscrowStatus.RELEASED &&
+                        listingStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
+                    ) {
+                        tx.update(
+                            listingRef,
+                            mapOf(
+                                "status" to ListingStatus.SOLD.name,
+                                "promoted" to false,
+                                "promotionTier" to PromotionTier.NONE.name,
+                                "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                                "oneTimePaidAmount" to 0.0,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    } else if (nextStatus == EscrowStatus.CANCELLED &&
+                        listingStatus == ListingStatus.RESERVED.name
+                    ) {
+                        tx.update(
+                            listingRef,
+                            mapOf(
+                                "status" to ListingStatus.ACTIVE.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun resolveDisputedOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        resolutionNote: String
+    ): Result<Unit> {
+        requireUserId()
+        val path = "orders/${order.id}"
+        return try {
+            require(nextStatus == EscrowStatus.RELEASED || nextStatus == EscrowStatus.CANCELLED) {
+                "Disputed orders can only be resolved to Completed or Cancelled."
+            }
+            val cleanNote = resolutionNote.trim().take(400)
+            val orderRef = db.collection("orders").document(order.id)
+            val listingRef = db.collection("listings").document(order.listingId)
+            db.runTransaction { tx ->
+                val orderSnap = tx.get(orderRef)
+                require(orderSnap.exists()) { "Disputed order not found." }
+                require(orderSnap.getString("status") == EscrowStatus.DISPUTED.name) {
+                    "Order is no longer disputed."
+                }
+                val listingSnap = tx.get(listingRef)
+                val orderUpdates = mutableMapOf<String, Any>(
+                    "status" to nextStatus.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanNote.isNotEmpty()) {
+                    orderUpdates["disputeResolutionNote"] = cleanNote
+                }
+                tx.update(orderRef, orderUpdates)
                 if (listingSnap.exists()) {
                     val listingStatus = listingSnap.getString("status")
                     if (nextStatus == EscrowStatus.RELEASED &&

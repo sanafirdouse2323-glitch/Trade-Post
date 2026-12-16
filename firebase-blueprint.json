@@ -26,6 +26,7 @@
         "negativeCount": { "type": "integer" },
         "latitude": { "type": "number" },
         "longitude": { "type": "number" },
+        "showLastSeen": { "type": "boolean" },
         "lastSeenAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -41,10 +42,14 @@
         "reviewerId": { "type": "string" },
         "reviewerName": { "type": "string" },
         "orderId": { "type": "string" },
+        "reviewRole": { "type": "string", "enum": ["SELLER_REVIEW", "BUYER_REVIEW"] },
         "rating": { "type": "integer" },
         "sentiment": { "type": "string", "enum": ["POSITIVE", "NEGATIVE"] },
+        "reasonTag": { "type": "string" },
         "comment": { "type": "string" },
         "listingTitle": { "type": "string" },
+        "sellerReply": { "type": "string" },
+        "sellerReplyAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["targetUserId", "reviewerId", "reviewerName", "orderId", "rating", "sentiment", "comment", "createdAt"]
@@ -66,6 +71,8 @@
         "city": { "type": "string" },
         "locality": { "type": "string" },
         "hoursText": { "type": "string" },
+        "returnPolicy": { "type": "string" },
+        "invoiceAvailable": { "type": "boolean" },
         "websiteOrHandle": { "type": "string" },
         "seoSlug": { "type": "string" },
         "serviceTags": { "type": "array" },
@@ -100,6 +107,7 @@
         "category": { "type": "string", "enum": ["PRODUCTS", "SERVICES", "VEHICLES", "HOUSING", "COMMUNITY"] },
         "condition": { "type": "string" },
         "price": { "type": "number" },
+        "previousPrice": { "type": "number" },
         "priceType": { "type": "string", "enum": ["FIXED", "NEGOTIABLE", "HOURLY", "FREE"] },
         "currencyCode": { "type": "string" },
         "locationName": { "type": "string" },
@@ -126,6 +134,7 @@
         "sellerRating": { "type": "number" },
         "sellerReviewCount": { "type": "integer" },
         "expiresAt": { "type": "string", "format": "date-time" },
+        "sellerShowLastSeen": { "type": "boolean" },
         "sellerLastSeenAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -304,6 +313,9 @@
         "formattedAmount": { "type": "string" },
         "safeZoneName": { "type": "string" },
         "status": { "type": "string", "enum": ["ESCROW_HELD", "MEETUP_SCHEDULED", "DELIVERED_CONFIRMED", "RELEASED", "DISPUTED", "CANCELLED"] },
+        "handoffPin": { "type": "string" },
+        "disputeReason": { "type": "string" },
+        "disputeResolutionNote": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

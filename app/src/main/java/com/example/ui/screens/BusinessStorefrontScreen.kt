@@ -25,12 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
@@ -57,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,15 +78,20 @@ import com.example.R
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.AccountType
+import com.example.model.BusinessHoursHelper
 import com.example.model.BusinessPage
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.ProfileReview
+import com.example.model.ReviewReasonTag
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SellerProfile
 import com.example.model.formatLastSeen
+import com.example.model.formatMemberSince
 import com.example.model.toSeoSlug
 import com.example.ui.components.BusinessBadge
 import com.example.ui.components.DistancePill
@@ -93,7 +102,6 @@ import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import com.example.util.SvgStudioUtils
 import com.google.firebase.Timestamp
-import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -124,6 +132,7 @@ fun BusinessStorefrontScreen(
     distanceLabel: String? = null,
     eligibleOrders: List<EscrowOrder> = emptyList(),
     onSubmitReview: (orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String) -> Unit = { _, _, _, _ -> },
+    onSubmitReviewWithReason: ((orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit)? = null,
     sellerTrustState: AiTaskState<String> = AiTaskState.Idle,
     onRequestAiTrustSummary: (
         sellerName: String,
@@ -132,11 +141,14 @@ fun BusinessStorefrontScreen(
         positiveCount: Int,
         negativeCount: Int,
         comments: List<String>
-    ) -> Unit = { _, _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    completedHandoffsCount: Int = 0
 ) {
     val context = LocalContext.current
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
     var showReviewDialog by remember { mutableStateOf(false) }
+    var catalogQuery by rememberSaveable { mutableStateOf("") }
+    var catalogCategoryFilter by remember { mutableStateOf<ListingCategory?>(null) }
 
     val targetSellerId = sellerProfile?.userId?.ifBlank { sellerProfile.id }
         ?: businessPage?.ownerId
@@ -150,7 +162,9 @@ fun BusinessStorefrontScreen(
     val effectiveReviewCount = sellerProfile?.reviewCount ?: businessPage?.reviewCount ?: sellerListings.firstOrNull()?.sellerReviewCount ?: 0
     val effectivePositive = sellerProfile?.positiveCount ?: businessPage?.positiveCount ?: 0
     val effectiveNegative = sellerProfile?.negativeCount ?: businessPage?.negativeCount ?: 0
+    val effectiveShowLastSeen = sellerProfile?.showLastSeen ?: true
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: businessPage?.effectiveLastSeen ?: sellerListings.firstOrNull()?.sellerLastSeenAt
+    val effectiveMemberSince = formatMemberSince(sellerProfile?.createdAt ?: businessPage?.createdAt ?: sellerListings.firstOrNull()?.createdAt)
     val effectiveNeighborhood = businessPage?.formattedLocation ?: sellerProfile?.formattedLocation ?: sellerNeighborhoodFallback
     val effectiveDisplayTitle = businessPage?.businessName ?: sellerProfile?.displayName ?: sellerNameFallback
     val canReview = targetSellerId.isNotBlank() && targetSellerId != currentUserId
@@ -218,7 +232,8 @@ fun BusinessStorefrontScreen(
                     distanceLabel = distanceLabel,
                     effectiveDisplayTitle = effectiveDisplayTitle,
                     effectiveNeighborhood = effectiveNeighborhood,
-                    effectiveLastSeen = effectiveLastSeen
+                    effectiveLastSeen = effectiveLastSeen,
+                    showLastSeen = effectiveShowLastSeen
                 )
             }
 
@@ -233,6 +248,9 @@ fun BusinessStorefrontScreen(
                     effectiveVerified = effectiveVerified,
                     verificationNote = verificationNote,
                     effectiveLastSeen = effectiveLastSeen,
+                    showLastSeen = effectiveShowLastSeen,
+                    memberSinceLabel = effectiveMemberSince,
+                    completedHandoffsCount = completedHandoffsCount,
                     about = about,
                     effectiveNeighborhood = effectiveNeighborhood,
                     distanceLabel = distanceLabel,
@@ -279,20 +297,78 @@ fun BusinessStorefrontScreen(
                 }
             }
 
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Filled.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Active Catalog (${sellerListings.size})",
-                        style = MaterialTheme.typography.titleMedium
-                    )
+            val availableCategories = remember(sellerListings) {
+                sellerListings.map { it.categoryEnum }.distinct()
+            }
+            val filteredCatalog = remember(sellerListings, catalogQuery, catalogCategoryFilter) {
+                val q = catalogQuery.trim().lowercase(Locale.US)
+                sellerListings.filter { item ->
+                    val matchesCategory = catalogCategoryFilter == null || item.categoryEnum == catalogCategoryFilter
+                    val matchesQuery = q.isEmpty() ||
+                        item.title.lowercase(Locale.US).contains(q) ||
+                        item.description.lowercase(Locale.US).contains(q) ||
+                        item.categoryBreadcrumb.lowercase(Locale.US).contains(q)
+                    matchesCategory && matchesQuery
                 }
             }
 
-            items(sellerListings, key = { it.id }) { listing ->
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Active Catalog (${filteredCatalog.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    if (sellerListings.size > 1) {
+                        OutlinedTextField(
+                            value = catalogQuery,
+                            onValueChange = { catalogQuery = it },
+                            placeholder = { Text("Search within storefront...", style = MaterialTheme.typography.bodySmall) },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search catalog") },
+                            trailingIcon = {
+                                if (catalogQuery.isNotEmpty()) {
+                                    IconButton(onClick = { catalogQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear catalog search")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("storefront_catalog_search_input")
+                        )
+                    }
+                    if (availableCategories.size > 1) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = catalogCategoryFilter == null,
+                                onClick = { catalogCategoryFilter = null },
+                                label = { Text("All (${sellerListings.size})") }
+                            )
+                            availableCategories.forEach { cat ->
+                                FilterChip(
+                                    selected = catalogCategoryFilter == cat,
+                                    onClick = {
+                                        catalogCategoryFilter = if (catalogCategoryFilter == cat) null else cat
+                                    },
+                                    label = { Text(cat.shortLabel) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(filteredCatalog, key = { it.id }) { listing ->
                 ListingCard(
                     listing = listing,
                     isSaved = listing.id in savedIds,
@@ -395,9 +471,14 @@ fun BusinessStorefrontScreen(
             targetOrder = eligibleReviewOrder,
             effectiveDisplayTitle = effectiveDisplayTitle,
             onDismiss = { showReviewDialog = false },
-            onSubmit = { orderId, rating, sentiment, comment ->
+            onSubmit = { orderId, rating, sentiment, comment, reasonTag ->
                 showReviewDialog = false
-                onSubmitReview(orderId, rating, sentiment, comment)
+                val withReason = onSubmitReviewWithReason
+                if (withReason != null) {
+                    withReason(orderId, rating, sentiment, comment, reasonTag)
+                } else {
+                    onSubmitReview(orderId, rating, sentiment, comment)
+                }
             }
         )
     }
@@ -412,7 +493,8 @@ private fun StorefrontHeroBanner(
     distanceLabel: String?,
     effectiveDisplayTitle: String,
     effectiveNeighborhood: String,
-    effectiveLastSeen: Timestamp?
+    effectiveLastSeen: Timestamp?,
+    showLastSeen: Boolean = true
 ) {
     Box(
         modifier = Modifier
@@ -487,8 +569,9 @@ private fun StorefrontHeroBanner(
                 }
             }
             Text(text = effectiveDisplayTitle, style = MaterialTheme.typography.headlineSmall, color = Color.White)
+            val activityText = if (showLastSeen) formatLastSeen(effectiveLastSeen) else "Active status hidden"
             val subtitle = businessPage?.tagline?.takeIf { it.isNotBlank() }
-                ?: "$effectiveNeighborhood · ${formatLastSeen(effectiveLastSeen)}"
+                ?: "$effectiveNeighborhood · $activityText"
             Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFE7DFD3))
         }
     }
@@ -501,6 +584,9 @@ private fun StorefrontCredibilityCard(
     effectiveVerified: Boolean,
     verificationNote: String,
     effectiveLastSeen: Timestamp?,
+    showLastSeen: Boolean,
+    memberSinceLabel: String,
+    completedHandoffsCount: Int,
     about: String,
     effectiveNeighborhood: String,
     distanceLabel: String?,
@@ -528,8 +614,14 @@ private fun StorefrontCredibilityCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 VerificationBadge(verified = effectiveVerified, compact = false)
-                LastSeenLabel(timestamp = effectiveLastSeen)
+                LastSeenLabel(timestamp = effectiveLastSeen, showLastSeen = showLastSeen)
             }
+            Text(
+                text = "$memberSinceLabel · $completedHandoffsCount completed ${if (completedHandoffsCount == 1) "handoff" else "handoffs"}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("storefront_trust_history_line")
+            )
             Text(
                 text = if (effectiveVerified) {
                     "Credibility: Verified ($verificationNote)"
@@ -557,27 +649,72 @@ private fun StorefrontCredibilityCard(
                     DistancePill(distanceLabel = distanceLabel)
                 }
                 if (businessPage != null && businessPage.hoursText.isNotBlank()) {
-                    val openNow = remember(businessPage.hoursText) { isOpenNowStatus(businessPage.hoursText) }
+                    val openStatus = remember(businessPage.hoursText) {
+                        BusinessHoursHelper.computeOpenStatus(businessPage.hoursText)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.secondary)
                         Text(businessPage.hoursText, style = MaterialTheme.typography.labelMedium)
-                        if (openNow != null) {
+                        if (openStatus != null) {
+                            val isOpen = openStatus == "Open now"
                             Surface(
-                                color = if (openNow) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                color = if (isOpen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(50),
                                 modifier = Modifier.testTag("storefront_open_status_badge")
                             ) {
                                 Text(
-                                    text = if (openNow) "Open Now" else "Closed",
+                                    text = openStatus,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (openNow) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isOpen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (businessPage != null && (businessPage.invoiceAvailable || businessPage.returnPolicy.isNotBlank())) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (businessPage.invoiceAvailable) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("storefront_invoice_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                                Text(
+                                    text = "GST / Tax Invoice Available",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    if (businessPage.returnPolicy.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("storefront_return_policy_badge")
+                        ) {
+                            Text(
+                                text = "Policy: ${businessPage.returnPolicy}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -810,12 +947,13 @@ private fun StorefrontRatingsCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorefrontReviewDialog(
     targetOrder: EscrowOrder?,
     effectiveDisplayTitle: String,
     onDismiss: () -> Unit,
-    onSubmit: (orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String) -> Unit
+    onSubmit: (orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit
 ) {
     if (targetOrder == null) {
         AlertDialog(
@@ -835,9 +973,11 @@ private fun StorefrontReviewDialog(
     } else {
         var rating by remember { mutableIntStateOf(5) }
         var sentiment by remember { mutableStateOf(ReviewSentiment.POSITIVE) }
+        var selectedReasonTag by remember { mutableStateOf<ReviewReasonTag?>(null) }
         var comment by remember { mutableStateOf("") }
         var showError by remember { mutableStateOf(false) }
         val commentInvalid = comment.trim().length < 4
+        val reasonMissing = sentiment == ReviewSentiment.NEGATIVE && selectedReasonTag == null
 
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -888,6 +1028,32 @@ private fun StorefrontReviewDialog(
                             modifier = Modifier.testTag("review_negative_chip")
                         )
                     }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (sentiment == ReviewSentiment.NEGATIVE) {
+                                "Reason tag (required for negative feedback)"
+                            } else {
+                                "Reason tag (optional)"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (showError && reasonMissing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ReviewReasonTag.tagsFor(sentiment).forEach { tag ->
+                                FilterChip(
+                                    selected = selectedReasonTag == tag,
+                                    onClick = {
+                                        selectedReasonTag = if (selectedReasonTag == tag) null else tag
+                                    },
+                                    label = { Text(tag.label, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("review_reason_${tag.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = comment,
                         onValueChange = { if (it.length <= 400) comment = it },
@@ -908,8 +1074,14 @@ private fun StorefrontReviewDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        if (commentInvalid) showError = true
-                        else onSubmit(targetOrder.id, rating, sentiment, comment.trim())
+                        if (commentInvalid || reasonMissing) showError = true
+                        else onSubmit(
+                            targetOrder.id,
+                            rating,
+                            sentiment,
+                            comment.trim(),
+                            selectedReasonTag?.name.orEmpty()
+                        )
                     },
                     modifier = Modifier.testTag("submit_review_button")
                 ) {
@@ -926,9 +1098,17 @@ private fun StorefrontReviewDialog(
 @Composable
 fun ProfileReviewCard(
     review: ProfileReview,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    canPostReply: Boolean = false,
+    isBusy: Boolean = false,
+    onPostSellerReply: (String) -> Unit = {}
 ) {
     val isPositive = review.sentimentEnum == ReviewSentiment.POSITIVE
+    val parsedReason = remember(review.reasonTag) { ReviewReasonTag.fromRaw(review.reasonTag) }
+    var showReplyComposer by remember(review.id) { mutableStateOf(false) }
+    var replyText by remember(review.id) { mutableStateOf("") }
+    var replyError by remember(review.id) { mutableStateOf(false) }
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
@@ -986,7 +1166,115 @@ fun ProfileReviewCard(
                     }
                 }
             }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = review.reviewRoleEnum.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                if (parsedReason != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "Reason: ${parsedReason.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
             Text(text = review.comment, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+
+            if (review.sellerReply.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Seller reply",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = review.sellerReply,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            } else if (canPostReply) {
+                if (!showReplyComposer) {
+                    TextButton(
+                        onClick = { showReplyComposer = true },
+                        modifier = Modifier.testTag("open_seller_reply_${review.id}")
+                    ) {
+                        Text("Post 1 Public Reply")
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { if (it.length <= 400) replyText = it },
+                            label = { Text("Public seller reply (one-time)") },
+                            placeholder = { Text("Clarify politely or share outcome...") },
+                            isError = replyError && replyText.trim().length < 2,
+                            supportingText = if (replyError && replyText.trim().length < 2) {
+                                { Text("Enter at least 2 characters") }
+                            } else null,
+                            minLines = 2,
+                            maxLines = 4,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("seller_reply_input_${review.id}")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val clean = replyText.trim()
+                                    if (clean.length < 2) {
+                                        replyError = true
+                                    } else {
+                                        showReplyComposer = false
+                                        onPostSellerReply(clean)
+                                    }
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("submit_seller_reply_${review.id}")
+                            ) {
+                                Text("Publish Reply")
+                            }
+                            TextButton(
+                                onClick = {
+                                    showReplyComposer = false
+                                    replyError = false
+                                }
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
@@ -1010,47 +1298,5 @@ fun ProfileReviewCard(
                 )
             }
         }
-    }
-}
-
-private fun isOpenNowStatus(hoursText: String): Boolean? {
-    val clean = hoursText.trim().lowercase(Locale.ROOT)
-    if (clean.isEmpty()) return null
-    if (clean.contains("24/7") || clean.contains("24 hours") || clean.contains("open 24")) return true
-    if (clean.contains("closed today") || clean.contains("temporarily closed")) return false
-    val match = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?\\s*[-–—to]+\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?")
-        .find(clean) ?: return null
-
-    fun toMinutes(hourRaw: Int, minRaw: Int, amPm: String?, defaultPmIfSmall: Boolean = false): Int? {
-        if (hourRaw !in 0..24 || minRaw !in 0..59) return null
-        val h24 = when (amPm) {
-            "am" -> if (hourRaw == 12) 0 else hourRaw
-            "pm" -> if (hourRaw == 12) 12 else (hourRaw + 12).coerceAtMost(24)
-            else -> if (defaultPmIfSmall && hourRaw in 1..11) hourRaw + 12 else hourRaw
-        }
-        return h24 * 60 + minRaw
-    }
-
-    val startHour = match.groupValues[1].toIntOrNull() ?: return null
-    val startMin = match.groupValues[2].toIntOrNull() ?: 0
-    val startMeridiem = match.groupValues[3].takeIf { it.isNotBlank() }
-    val endHour = match.groupValues[4].toIntOrNull() ?: return null
-    val endMin = match.groupValues[5].toIntOrNull() ?: 0
-    val endMeridiem = match.groupValues[6].takeIf { it.isNotBlank() }
-
-    val startTotal = toMinutes(startHour, startMin, startMeridiem) ?: return null
-    val endTotal = toMinutes(
-        endHour,
-        endMin,
-        endMeridiem,
-        defaultPmIfSmall = endMeridiem == null && startMeridiem == null && endHour <= startHour && endHour in 1..11
-    ) ?: return null
-
-    val now = Calendar.getInstance()
-    val currentMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
-    return if (endTotal >= startTotal) {
-        currentMinutes in startTotal until endTotal
-    } else {
-        currentMinutes >= startTotal || currentMinutes < endTotal
     }
 }

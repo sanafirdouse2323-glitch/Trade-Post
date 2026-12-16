@@ -66,7 +66,9 @@ import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
 import com.example.data.local.ListingDraft
 import com.example.location.LocationHelper
+import com.example.model.AiPhotoAssistanceResult
 import com.example.model.CategorySelection
+import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
 import com.example.model.ConditionWordingAudit
 import com.example.model.Listing
@@ -74,9 +76,12 @@ import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
+import com.example.model.ModerationTriageOutcome
 import com.example.model.MonetizationPlan
+import com.example.model.OnDevicePhotoReport
 import com.example.model.PriceType
 import com.example.model.PromotionTier
+import com.example.model.ReportReason
 import com.example.model.VisualConditionAssessment
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
@@ -222,6 +227,75 @@ fun PostListingScreen(
         condition: String,
         bitmap: Bitmap?,
         overrideNote: String
+    ) -> Unit)? = null,
+    onDevicePhotoReports: List<OnDevicePhotoReport> = emptyList(),
+    photoAssistanceState: AiTaskState<AiPhotoAssistanceResult> = AiTaskState.Idle,
+    onRunOnDevicePhotoChecks: (List<String>) -> Unit = {},
+    onAnalyzeListingPhotos: (photoRefs: List<String>, category: ListingCategory, title: String) -> Unit = { _, _, _ -> },
+    onClearPhotoAssistance: () -> Unit = {},
+    comparablePriceGuidanceFor: ((
+        category: ListingCategory,
+        currencyCode: String,
+        level2: String,
+        condition: String,
+        excludeId: String?
+    ) -> ComparablePriceGuidance)? = null,
+    onEvaluatePublishModeration: (suspend (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        editingId: String?,
+        condition: String,
+        bitmap: Bitmap?,
+        overrideNote: String,
+        unconfirmedMismatch: Boolean
+    ) -> ModerationTriageOutcome)? = null,
+    onSubmitModeratedNew: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?,
+        initialStatus: ListingStatus,
+        moderationFlagDetails: String?,
+        moderationReportReason: ReportReason
+    ) -> Unit)? = null,
+    onSubmitModeratedExisting: ((
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?,
+        moderationFlagDetails: String?,
+        moderationReportReason: ReportReason
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -338,6 +412,11 @@ fun PostListingScreen(
     var confirmConditionOverride by remember(editKey) { mutableStateOf(false) }
     var conditionOverrideNote by remember(editKey) { mutableStateOf("") }
     var lastAutoInspectedPhotoKey by remember(editKey) { mutableStateOf<String?>(null) }
+    var isEvaluatingPublish by remember { mutableStateOf(false) }
+
+    LaunchedEffect(photoUrls.toList()) {
+        onRunOnDevicePhotoChecks(photoUrls.toList())
+    }
 
     fun triggerVisualConditionCheck(forceReInspect: Boolean = false) {
         val coverRef = photoUrls.firstOrNull() ?: return
@@ -379,6 +458,9 @@ fun PostListingScreen(
         tagsText = draft.tagsCsv
         safeZoneName = draft.safeZoneName
         buyerProtectionEnabled = draft.buyerProtectionEnabled
+        if (draft.locationName.isNotBlank()) {
+            locationName = draft.locationName
+        }
         photoUrls.clear()
         photoUrls.addAll(draft.photoUrls)
         attributesMap.clear()
@@ -529,7 +611,9 @@ fun PostListingScreen(
         safeZoneName,
         buyerProtectionEnabled,
         currentStep,
-        photoUrls.size
+        photoUrls.toList(),
+        attributesMap.toMap(),
+        locationName
     ) {
         if (!isEditing && duplicateFrom == null) {
             val draft = ListingDraft(
@@ -547,6 +631,7 @@ fun PostListingScreen(
                 photoUrls = photoUrls.toList(),
                 safeZoneName = safeZoneName,
                 buyerProtectionEnabled = buyerProtectionEnabled,
+                locationName = locationName,
                 currentStep = currentStep
             )
             if (draft.hasContent) {
@@ -651,7 +736,7 @@ fun PostListingScreen(
         }
     }
 
-    fun submitListing(forceOneTime: Boolean) {
+    fun dispatchListingSubmission(forceOneTime: Boolean, moderationOutcome: ModerationTriageOutcome?) {
         val finalAttrs = attributesMap.toMutableMap()
         if (condition.isNotBlank()) {
             finalAttrs["condition"] = condition
@@ -678,26 +763,55 @@ fun PostListingScreen(
         } else {
             Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
         }
+        val isHighRisk = moderationOutcome?.requiresHumanReview == true
+        val effectiveStatus = if (isHighRisk) ListingStatus.PENDING else status
+        val flagDetails = if (isHighRisk) {
+            moderationOutcome.reasons.joinToString(" | ").ifBlank { moderationOutcome.summary }
+        } else null
+        val flagReason = if (flagDetails?.contains("prohibit", ignoreCase = true) == true ||
+            flagDetails?.contains("weapon", ignoreCase = true) == true
+        ) {
+            ReportReason.PROHIBITED_ITEM
+        } else {
+            ReportReason.MISLEADING
+        }
+
         if (existingListing != null) {
+            val submitModExisting = onSubmitModeratedExisting
             val submitFull = onSubmitExistingWithMeta
-            if (submitFull != null) {
+            if (submitModExisting != null) {
+                submitModExisting(
+                    existingListing.id, title, description, category, parsedPrice, priceType,
+                    locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry, flagDetails, flagReason
+                )
+            } else if (submitFull != null) {
                 submitFull(
                     existingListing.id, title, description, category, parsedPrice, priceType,
-                    locationName, combinedAttributes, parsedTags, status, capturedLat, capturedLon,
+                    locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
                     condition, resolvedExpiry
                 )
             } else {
                 onUpdateExisting(
                     existingListing.id, title, description, category, parsedPrice, priceType,
-                    locationName, combinedAttributes, parsedTags, status, capturedLat, capturedLon,
+                    locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
                 )
             }
         } else {
             onClearDraft()
+            val submitModNew = onSubmitModeratedNew
             val submitNewFull = onSubmitNewWithMeta
-            if (submitNewFull != null) {
+            if (submitModNew != null) {
+                submitModNew(
+                    title, description, category, parsedPrice, priceType, locationName,
+                    combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry, effectiveStatus, flagDetails, flagReason
+                )
+            } else if (submitNewFull != null) {
                 submitNewFull(
                     title, description, category, parsedPrice, priceType, locationName,
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
@@ -710,6 +824,36 @@ fun PostListingScreen(
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
                 )
+            }
+        }
+    }
+
+    fun submitListing(forceOneTime: Boolean) {
+        val evaluator = onEvaluatePublishModeration
+        if (evaluator == null) {
+            dispatchListingSubmission(forceOneTime, null)
+            return
+        }
+        if (isEvaluatingPublish) return
+        scope.launch {
+            isEvaluatingPublish = true
+            try {
+                val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+                val outcome = evaluator(
+                    title,
+                    description,
+                    category,
+                    parsedPrice,
+                    activeCurrencyCode,
+                    existingListing?.id,
+                    condition,
+                    firstBmp,
+                    conditionOverrideNote,
+                    hasUnconfirmedVisualMismatch
+                )
+                dispatchListingSubmission(forceOneTime, outcome)
+            } finally {
+                isEvaluatingPublish = false
             }
         }
     }
@@ -802,7 +946,7 @@ fun PostListingScreen(
                             submitListing(forceOneTime = false)
                         }
                     },
-                    enabled = !isBusy,
+                    enabled = !isBusy && !isEvaluatingPublish,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -814,6 +958,7 @@ fun PostListingScreen(
                     val localizedOneTime = selectedTier.localizedOneTimePriceLabel(activeCurrencyCode, regionSelection.countryCode)
                     Text(
                         text = when {
+                            isEvaluatingPublish -> "Checking Safety..."
                             isBusy -> "Saving..."
                             isEditing -> "Save Changes"
                             selectedTier != PromotionTier.NONE && effectivePayOneTime ->
@@ -870,6 +1015,7 @@ fun PostListingScreen(
                             if (photoUrls.isEmpty()) {
                                 lastAutoInspectedPhotoKey = null
                                 onClearVisualCondition()
+                                onClearPhotoAssistance()
                             }
                         },
                         onMovePhotoLeft = { idx -> movePhoto(idx, idx - 1) },
@@ -897,6 +1043,11 @@ fun PostListingScreen(
                             condition = detected
                             attributesMap["condition"] = detected
                             confirmConditionOverride = false
+                        },
+                        onDevicePhotoReports = onDevicePhotoReports,
+                        photoAssistanceState = photoAssistanceState,
+                        onCheckPhotoQualityClick = {
+                            onAnalyzeListingPhotos(photoUrls.toList(), category, title)
                         }
                     )
 
@@ -926,9 +1077,6 @@ fun PostListingScreen(
                                 categorySelection = CategorySelection.defaultFor(result.suggestedCategory)
                                 attributesMap.clear()
                             }
-                            if (result.suggestedPrice > 0.0) {
-                                priceText = formatEditablePrice(result.suggestedPrice)
-                            }
                             if (result.suggestedTags.isNotEmpty()) {
                                 tagsText = result.suggestedTags.joinToString(", ")
                             }
@@ -941,7 +1089,32 @@ fun PostListingScreen(
                                 }
                             }
                         },
-                        onClearAiAnalysis = onClearAiAnalysis
+                        onClearAiAnalysis = onClearAiAnalysis,
+                        currentTitle = title,
+                        currentDescription = description,
+                        currentCategory = category,
+                        currentCondition = condition,
+                        currentTagsText = tagsText,
+                        onApplySelectedFields = { selTitle, selDesc, selCat, selTags, selCond ->
+                            if (!selTitle.isNullOrBlank()) title = selTitle.take(100)
+                            if (!selDesc.isNullOrBlank()) description = selDesc.take(1000)
+                            if (selCat != null && category != selCat) {
+                                category = selCat
+                                categorySelection = CategorySelection.defaultFor(selCat)
+                                attributesMap.clear()
+                            }
+                            if (!selTags.isNullOrEmpty()) {
+                                tagsText = selTags.joinToString(", ")
+                            }
+                            if (!selCond.isNullOrBlank()) {
+                                val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
+                                if (category != ListingCategory.SERVICES && category != ListingCategory.COMMUNITY && !isJobs) {
+                                    condition = selCond
+                                    attributesMap["condition"] = selCond
+                                    confirmConditionOverride = false
+                                }
+                            }
+                        }
                     )
                 }
 
@@ -1045,6 +1218,31 @@ fun PostListingScreen(
                                         .fillMaxWidth()
                                         .testTag("post_price_input")
                                 )
+                                val priceGuidance = remember(
+                                    category,
+                                    activeCurrencyCode,
+                                    categorySelection.level2,
+                                    condition,
+                                    existingListing?.id,
+                                    comparablePriceGuidanceFor
+                                ) {
+                                    comparablePriceGuidanceFor?.invoke(
+                                        category,
+                                        activeCurrencyCode,
+                                        categorySelection.level2,
+                                        condition,
+                                        existingListing?.id
+                                    )
+                                }
+                                if (priceGuidance != null) {
+                                    ComparablePriceGuidanceCard(
+                                        guidance = priceGuidance,
+                                        countryCode = regionSelection.countryCode,
+                                        onUseMedianPrice = { suggestedMed ->
+                                            priceText = formatEditablePrice(suggestedMed)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

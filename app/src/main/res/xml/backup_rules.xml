@@ -5,4 +5,5 @@
     <exclude domain="database" path="tradepost_local.db-shm" />
     <exclude domain="sharedpref" path="localtrust_appcheck.xml" />
     <exclude domain="sharedpref" path="guest_sync_prefs.xml" />
+    <exclude domain="file" path="datastore/localtrust_user_prefs.preferences_pb" />
 </full-backup-content>

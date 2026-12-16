@@ -40,17 +40,19 @@ data class ListingDraft(
     val photoUrls: List<String> = emptyList(),
     val safeZoneName: String = "",
     val buyerProtectionEnabled: Boolean = true,
+    val locationName: String = "",
     val currentStep: Int = 0,
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
     val hasContent: Boolean
-        get() = title.isNotBlank() || description.isNotBlank() || priceText.isNotBlank() || photoUrls.isNotEmpty()
+        get() = title.isNotBlank() || description.isNotBlank() || priceText.isNotBlank() || photoUrls.isNotEmpty() || locationName.isNotBlank()
 }
 
 data class PersistedUserPrefs(
     val region: PersistedRegionPrefs = PersistedRegionPrefs(),
     val savedSearches: List<String> = emptyList(),
     val recentlyViewedIds: List<String> = emptyList(),
+    val customQuickReplies: List<String> = emptyList(),
     val listingDraft: ListingDraft? = null
 )
 
@@ -64,6 +66,7 @@ class UserPreferencesStore(context: Context) {
         val LOCALITY = stringPreferencesKey("region_locality")
         val SAVED_SEARCHES = stringSetPreferencesKey("saved_searches")
         val RECENTLY_VIEWED_IDS = stringPreferencesKey("recently_viewed_ids_json")
+        val CUSTOM_QUICK_REPLIES = stringPreferencesKey("custom_quick_replies_json")
         val LISTING_DRAFT = stringPreferencesKey("listing_draft_json")
     }
 
@@ -88,6 +91,7 @@ class UserPreferencesStore(context: Context) {
                     .filter { it.isNotBlank() }
                     .sorted(),
                 recentlyViewedIds = decodeStringList(prefs[Keys.RECENTLY_VIEWED_IDS]),
+                customQuickReplies = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]),
                 listingDraft = decodeListingDraft(prefs[Keys.LISTING_DRAFT])
             )
         }
@@ -157,6 +161,25 @@ class UserPreferencesStore(context: Context) {
         }
     }
 
+    suspend fun addCustomQuickReply(template: String) {
+        val clean = template.trim().replace("\n", " ").take(140)
+        if (clean.length < 3) return
+        dataStore.edit { prefs ->
+            val current = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]).toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            current.add(0, clean)
+            prefs[Keys.CUSTOM_QUICK_REPLIES] = JSONArray(current.take(8)).toString()
+        }
+    }
+
+    suspend fun removeCustomQuickReply(template: String) {
+        dataStore.edit { prefs ->
+            val current = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]).toMutableList()
+            current.removeAll { it.equals(template.trim(), ignoreCase = true) }
+            prefs[Keys.CUSTOM_QUICK_REPLIES] = JSONArray(current).toString()
+        }
+    }
+
     suspend fun clearAll() {
         dataStore.edit { prefs ->
             prefs.clear()
@@ -189,6 +212,7 @@ class UserPreferencesStore(context: Context) {
             put("photoUrls", JSONArray(draft.photoUrls))
             put("safeZoneName", draft.safeZoneName)
             put("buyerProtectionEnabled", draft.buyerProtectionEnabled)
+            put("locationName", draft.locationName)
             put("currentStep", draft.currentStep)
             put("updatedAtMillis", draft.updatedAtMillis)
         }.toString()
@@ -228,6 +252,7 @@ class UserPreferencesStore(context: Context) {
                 photoUrls = photos,
                 safeZoneName = obj.optString("safeZoneName"),
                 buyerProtectionEnabled = obj.optBoolean("buyerProtectionEnabled", true),
+                locationName = obj.optString("locationName"),
                 currentStep = obj.optInt("currentStep", 0).coerceIn(0, 4),
                 updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
             ).takeIf { it.hasContent }

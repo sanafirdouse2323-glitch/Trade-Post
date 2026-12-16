@@ -26,6 +26,8 @@ import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
+import com.example.model.ReviewReasonTag
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
@@ -128,6 +130,11 @@ class LocalMarketplaceRepository(
             rows.filter { userId in it.participantUids }.map { it.toModel() }
         }
 
+    override fun observeAllDisputedOrders(): Flow<List<EscrowOrder>> =
+        dao.observeAllEscrowOrders().map { rows ->
+            rows.filter { it.status == EscrowStatus.DISPUTED.name }.map { it.toModel() }
+        }
+
     override suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?> =
         withContext(Dispatchers.IO) {
             runCatching { dao.getSellerProfile(userId)?.toModel() }
@@ -186,6 +193,7 @@ class LocalMarketplaceRepository(
         runCatching {
             val now = System.currentTimeMillis()
             val profile = dao.getSellerProfile(localUserId) ?: return@runCatching
+            if (!profile.showLastSeen) return@runCatching
             dao.upsertSellerProfile(profile.copy(lastSeenAtMillis = now))
             dao.getBusinessPage(localUserId)?.let { biz ->
                 dao.upsertBusinessPage(biz.copy(lastSeenAtMillis = now))
@@ -1371,7 +1379,8 @@ class LocalMarketplaceRepository(
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        showLastSeen: Boolean
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = displayName.trim().take(60)
@@ -1382,7 +1391,7 @@ class LocalMarketplaceRepository(
             val now = System.currentTimeMillis()
             val current = getOrCreateLocalProfile(cleanName)
             val resolvedCountry = MarketplaceRegions.findCountry(countryCode)
-            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, localUserId)
             val updatedProfile = current.copy(
                 displayName = cleanName,
                 bio = bio.trim().take(300),
@@ -1395,7 +1404,8 @@ class LocalMarketplaceRepository(
                 responseRate = responseRate.trim().take(50).ifBlank { "Usually replies quickly" },
                 latitude = obfuscated?.first ?: current.latitude,
                 longitude = obfuscated?.second ?: current.longitude,
-                lastSeenAtMillis = now,
+                showLastSeen = showLastSeen,
+                lastSeenAtMillis = if (showLastSeen) now else 0L,
                 updatedAtMillis = now
             )
             dao.upsertSellerProfile(updatedProfile)
@@ -1403,18 +1413,17 @@ class LocalMarketplaceRepository(
             val activeBiz = dao.getBusinessPage(localUserId)?.takeIf {
                 updatedProfile.accountType == AccountType.BUSINESS.name && it.active
             }
-            if (activeBiz == null) {
-                val ownListings = dao.getListingsBySeller(localUserId)
-                if (ownListings.isNotEmpty()) {
-                    dao.upsertListings(
-                        ownListings.map {
-                            it.copy(
-                                sellerName = cleanName,
-                                sellerLastSeenAtMillis = now
-                            )
-                        }
-                    )
-                }
+            val ownListings = dao.getListingsBySeller(localUserId)
+            if (ownListings.isNotEmpty()) {
+                dao.upsertListings(
+                    ownListings.map {
+                        it.copy(
+                            sellerName = if (activeBiz == null) cleanName else it.sellerName,
+                            sellerShowLastSeen = showLastSeen,
+                            sellerLastSeenAtMillis = if (showLastSeen) now else 0L
+                        )
+                    }
+                )
             }
         }
     }
@@ -1461,7 +1470,9 @@ class LocalMarketplaceRepository(
         city: String,
         locality: String,
         bannerUrl: String,
-        logoUrl: String
+        logoUrl: String,
+        returnPolicy: String,
+        invoiceAvailable: Boolean
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = businessName.trim().take(80)
@@ -1471,9 +1482,11 @@ class LocalMarketplaceRepository(
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
             val cleanBanner = bannerUrl.trim().take(140_000)
             val cleanLogo = logoUrl.trim().take(140_000)
+            val cleanReturnPolicy = returnPolicy.trim().take(240)
             val now = System.currentTimeMillis()
             val existing = dao.getBusinessPage(localUserId)
             val profile = getOrCreateLocalProfile(cleanName)
+            val showLastSeen = profile.showLastSeen
             val resolvedCountryCode = countryCode.trim().uppercase().take(8)
                 .ifBlank { existing?.countryCode.orEmpty().ifBlank { profile.countryCode } }
             val resolvedCountryName = countryName.trim().take(60)
@@ -1481,7 +1494,7 @@ class LocalMarketplaceRepository(
             val resolvedState = state.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else existing?.state ?: profile.state }
             val resolvedCity = city.trim().take(80).ifBlank { if (countryCode.isNotBlank()) "" else existing?.city ?: profile.city }
             val resolvedLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) cleanHood else existing?.locality ?: profile.locality }
-            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, localUserId)
 
             dao.upsertBusinessPage(
                 BusinessPageEntity(
@@ -1498,6 +1511,8 @@ class LocalMarketplaceRepository(
                     city = resolvedCity,
                     locality = resolvedLocality,
                     hoursText = hoursText.trim().take(80),
+                    returnPolicy = cleanReturnPolicy,
+                    invoiceAvailable = invoiceAvailable,
                     websiteOrHandle = websiteOrHandle.trim().take(120),
                     seoSlug = toSeoSlug(cleanName),
                     serviceTags = cleanTags,
@@ -1512,7 +1527,7 @@ class LocalMarketplaceRepository(
                     negativeCount = profile.negativeCount,
                     latitude = obfuscated?.first ?: existing?.latitude ?: profile.latitude,
                     longitude = obfuscated?.second ?: existing?.longitude ?: profile.longitude,
-                    lastSeenAtMillis = now,
+                    lastSeenAtMillis = if (showLastSeen) now else 0L,
                     createdAtMillis = existing?.createdAtMillis ?: now,
                     updatedAtMillis = now
                 )
@@ -1523,7 +1538,7 @@ class LocalMarketplaceRepository(
                     accountType = if (active) AccountType.BUSINESS.name else AccountType.PERSONAL.name,
                     latitude = obfuscated?.first ?: profile.latitude,
                     longitude = obfuscated?.second ?: profile.longitude,
-                    lastSeenAtMillis = now,
+                    lastSeenAtMillis = if (showLastSeen) now else 0L,
                     updatedAtMillis = now
                 )
             )
@@ -1539,7 +1554,8 @@ class LocalMarketplaceRepository(
                             sellerName = nextSellerName,
                             sellerAccountType = nextAccountType,
                             businessId = nextBizId,
-                            sellerLastSeenAtMillis = now
+                            sellerShowLastSeen = showLastSeen,
+                            sellerLastSeenAtMillis = if (showLastSeen) now else 0L
                         )
                     }
                 )
@@ -1572,7 +1588,8 @@ class LocalMarketplaceRepository(
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        initialStatus: ListingStatus
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
@@ -1617,11 +1634,12 @@ class LocalMarketplaceRepository(
                 }
             }
 
-            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
+            val newId = "local_${UUID.randomUUID().toString().take(12)}"
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, newId)
             val now = System.currentTimeMillis()
             val resolvedExpiresAtMillis = expiresAt?.let { it.seconds * 1000L }
                 ?: (now + 30L * 24L * 3600L * 1000L)
-            val newId = "local_${UUID.randomUUID().toString().take(12)}"
+            val showLastSeen = profile.showLastSeen
             dao.upsertListing(
                 ListingEntity(
                     id = newId,
@@ -1652,14 +1670,15 @@ class LocalMarketplaceRepository(
                     promoted = effectiveTier != PromotionTier.NONE,
                     premiumPaymentMode = paymentMode.name,
                     oneTimePaidAmount = 0.0,
-                    status = ListingStatus.ACTIVE.name,
+                    status = if (initialStatus == ListingStatus.PENDING) ListingStatus.PENDING.name else ListingStatus.ACTIVE.name,
                     inquiriesCount = 0L,
                     latitude = obfuscated?.first ?: profile.latitude,
                     longitude = obfuscated?.second ?: profile.longitude,
                     sellerVerified = false,
                     sellerRating = profile.ratingAverage,
                     sellerReviewCount = profile.reviewCount,
-                    sellerLastSeenAtMillis = now,
+                    sellerShowLastSeen = showLastSeen,
+                    sellerLastSeenAtMillis = if (showLastSeen) now else 0L,
                     expiresAtMillis = resolvedExpiresAtMillis,
                     createdAtMillis = now,
                     updatedAtMillis = now
@@ -1747,7 +1766,9 @@ class LocalMarketplaceRepository(
                     if (countryCode.isNotBlank()) MarketplaceRegions.currencyCodeForCountry(resolvedCountryCode)
                     else existing.currencyCode
                 }
-            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
+            val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, listingId)
+            val profile = dao.getSellerProfile(localUserId)
+            val showLastSeen = profile?.showLastSeen ?: true
             val now = System.currentTimeMillis()
             dao.upsertListing(
                 existing.copy(
@@ -1774,7 +1795,8 @@ class LocalMarketplaceRepository(
                     latitude = obfuscated?.first ?: existing.latitude,
                     longitude = obfuscated?.second ?: existing.longitude,
                     expiresAtMillis = expiresAt?.let { it.seconds * 1000L } ?: existing.expiresAtMillis,
-                    sellerLastSeenAtMillis = now,
+                    sellerShowLastSeen = showLastSeen,
+                    sellerLastSeenAtMillis = if (showLastSeen) now else 0L,
                     updatedAtMillis = now
                 )
             )
@@ -1810,13 +1832,33 @@ class LocalMarketplaceRepository(
             }
         }
 
+    override suspend fun setAwayMode(pauseAll: Boolean): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val fromStatus = if (pauseAll) ListingStatus.ACTIVE.name else ListingStatus.PAUSED.name
+            val toStatus = if (pauseAll) ListingStatus.PAUSED.name else ListingStatus.ACTIVE.name
+            val own = dao.getListingsBySeller(localUserId).filter { it.status == fromStatus }
+            val now = System.currentTimeMillis()
+            if (own.isNotEmpty()) {
+                dao.upsertListings(own.map { it.copy(status = toStatus, updatedAtMillis = now) })
+            }
+            own.size
+        }
+    }
+
     override suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
+                val nextPrev = when {
+                    cleanPrice < existing.price && existing.price > 0.0 -> existing.price
+                    cleanPrice > existing.price && (existing.previousPrice == null || cleanPrice >= existing.previousPrice) -> null
+                    else -> existing.previousPrice
+                }
                 dao.upsertListing(
                     existing.copy(
-                        price = newPrice.coerceIn(0.0, 10_000_000.0),
+                        price = cleanPrice,
+                        previousPrice = nextPrev,
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -1900,9 +1942,14 @@ class LocalMarketplaceRepository(
 
     override suspend fun deleteListing(listingId: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val activeOrderCount = dao.countActiveEscrowOrdersForListing(listingId)
+            require(activeOrderCount == 0) {
+                "Cannot delete listing while a Safe-Meetup order is active or disputed."
+            }
             dao.deleteListingMedia(listingId)
+            dao.deleteCommentsForListing(listingId)
+            dao.deleteSavedListingsByListingId(listingId)
             dao.deleteListingById(listingId)
-            dao.deleteSavedListing(localUserId, listingId)
         }
     }
 
@@ -1960,26 +2007,38 @@ class LocalMarketplaceRepository(
         rating: Int,
         sentiment: ReviewSentiment,
         comment: String,
-        listingTitle: String
+        listingTitle: String,
+        reasonTag: String,
+        reviewRole: ReviewRole
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(targetUserId != localUserId) { "You cannot review your own profile." }
             val cleanOrderId = orderId.trim()
             require(cleanOrderId.isNotBlank()) {
-                "Complete a safe-meetup order with this seller before submitting a review."
+                "Complete a safe-meetup order before submitting a review."
             }
             val orderEntity = dao.getEscrowOrderById(cleanOrderId)
                 ?: error("Completed order not found for this review.")
             require(orderEntity.status == EscrowStatus.RELEASED.name) {
-                "You can review this seller after confirming meetup completion."
+                "You can review this member after confirming meetup completion."
             }
-            require(orderEntity.buyerId == localUserId && orderEntity.sellerId == targetUserId) {
-                "Only the buyer of a completed order can review this seller."
+            if (reviewRole == ReviewRole.BUYER_REVIEW) {
+                require(orderEntity.sellerId == localUserId && orderEntity.buyerId == targetUserId) {
+                    "Only the seller of a completed order can review this buyer."
+                }
+            } else {
+                require(orderEntity.buyerId == localUserId && orderEntity.sellerId == targetUserId) {
+                    "Only the buyer of a completed order can review this seller."
+                }
             }
             val cleanComment = comment.trim().take(400)
             require(cleanComment.length >= 3) { "Review comment must be at least 3 characters" }
+            val cleanReasonTag = ReviewReasonTag.fromRaw(reasonTag)?.name.orEmpty()
+            if (sentiment == ReviewSentiment.NEGATIVE) {
+                require(cleanReasonTag.isNotEmpty()) { "Select a reason tag when leaving a negative review." }
+            }
             val clampedRating = rating.coerceIn(1, 5)
-            val cleanReviewer = reviewerName.trim().take(60).ifBlank { "Local Buyer" }
+            val cleanReviewer = reviewerName.trim().take(60).ifBlank { "Local Neighbor" }
             val now = System.currentTimeMillis()
 
             dao.insertReview(
@@ -1989,11 +2048,35 @@ class LocalMarketplaceRepository(
                     reviewerId = localUserId,
                     reviewerName = cleanReviewer,
                     orderId = cleanOrderId,
+                    reviewRole = reviewRole.name,
                     rating = clampedRating,
                     sentiment = sentiment.name,
                     comment = cleanComment,
                     listingTitle = listingTitle.trim().take(100).ifBlank { orderEntity.listingTitle },
+                    reasonTag = cleanReasonTag,
                     createdAtMillis = now
+                )
+            )
+        }
+    }
+
+    override suspend fun replyToProfileReview(
+        targetUserId: String,
+        reviewId: String,
+        replyText: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(targetUserId == localUserId) { "Only the reviewed seller can post a public reply." }
+            val cleanReply = replyText.trim().take(300)
+            require(cleanReply.length >= 2) { "Reply must be at least 2 characters." }
+            val existing = dao.getReviewById(reviewId) ?: error("Review not found.")
+            require(existing.sellerReply.isBlank()) {
+                "You have already posted a public reply to this review."
+            }
+            dao.insertReview(
+                existing.copy(
+                    sellerReply = cleanReply,
+                    sellerReplyAtMillis = System.currentTimeMillis()
                 )
             )
         }
@@ -2251,6 +2334,11 @@ class LocalMarketplaceRepository(
                 liveListing.currencyCode,
                 liveListing.countryCode
             ).take(40)
+            val generatedPin = String.format(
+                java.util.Locale.US,
+                "%04d",
+                java.security.SecureRandom().nextInt(10000)
+            )
 
             dao.upsertEscrowOrder(
                 EscrowOrderEntity(
@@ -2266,6 +2354,9 @@ class LocalMarketplaceRepository(
                     currencyCode = liveListing.currencyCode,
                     formattedAmount = formattedAmount,
                     safeZoneName = resolvedZone,
+                    handoffPin = generatedPin,
+                    disputeReason = "",
+                    disputeResolutionNote = "",
                     status = EscrowStatus.ESCROW_HELD.name,
                     createdAtMillis = existingOrder?.createdAtMillis ?: now,
                     updatedAtMillis = now
@@ -2284,7 +2375,9 @@ class LocalMarketplaceRepository(
     override suspend fun advanceEscrowOrder(
         order: EscrowOrder,
         nextStatus: EscrowStatus,
-        safeZoneName: String?
+        safeZoneName: String?,
+        enteredPin: String?,
+        disputeReason: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getEscrowOrderById(order.id) ?: error("Meetup order not found")
@@ -2302,6 +2395,11 @@ class LocalMarketplaceRepository(
                     require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
                         "Invalid transition to handover confirmation."
                     }
+                    if (existing.handoffPin.isNotBlank()) {
+                        require(enteredPin?.trim() == existing.handoffPin.trim()) {
+                            "Enter the buyer's 4-digit Handoff PIN to confirm physical handover."
+                        }
+                    }
                 }
                 EscrowStatus.MEETUP_SCHEDULED -> {
                     require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
@@ -2309,8 +2407,8 @@ class LocalMarketplaceRepository(
                     }
                 }
                 EscrowStatus.CANCELLED -> {
-                    require(currentStatus == EscrowStatus.ESCROW_HELD) {
-                        "Only newly reserved orders can be cancelled."
+                    require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
+                        "Only open reserved/scheduled orders can be cancelled."
                     }
                 }
                 EscrowStatus.DISPUTED -> {
@@ -2321,10 +2419,75 @@ class LocalMarketplaceRepository(
                 EscrowStatus.ESCROW_HELD -> Unit
             }
             val now = System.currentTimeMillis()
+            val cleanDisputeReason = if (nextStatus == EscrowStatus.DISPUTED && disputeReason.isNotBlank()) {
+                disputeReason.trim().take(300)
+            } else {
+                existing.disputeReason
+            }
             dao.upsertEscrowOrder(
                 existing.copy(
                     status = nextStatus.name,
                     safeZoneName = safeZoneName?.trim()?.take(120)?.ifBlank { existing.safeZoneName } ?: existing.safeZoneName,
+                    disputeReason = cleanDisputeReason,
+                    updatedAtMillis = now
+                )
+            )
+            val listing = dao.getListingById(existing.listingId)
+            if (listing != null) {
+                if (nextStatus == EscrowStatus.MEETUP_SCHEDULED &&
+                    listing.status == ListingStatus.ACTIVE.name
+                ) {
+                    dao.upsertListing(
+                        listing.copy(
+                            status = ListingStatus.RESERVED.name,
+                            updatedAtMillis = now
+                        )
+                    )
+                } else if (nextStatus == EscrowStatus.RELEASED &&
+                    listing.status in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
+                ) {
+                    dao.upsertListing(
+                        listing.copy(
+                            status = ListingStatus.SOLD.name,
+                            promoted = false,
+                            promotionTier = PromotionTier.NONE.name,
+                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                            oneTimePaidAmount = 0.0,
+                            updatedAtMillis = now
+                        )
+                    )
+                } else if (nextStatus == EscrowStatus.CANCELLED &&
+                    listing.status == ListingStatus.RESERVED.name
+                ) {
+                    dao.upsertListing(
+                        listing.copy(
+                            status = ListingStatus.ACTIVE.name,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override suspend fun resolveDisputedOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        resolutionNote: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(nextStatus == EscrowStatus.RELEASED || nextStatus == EscrowStatus.CANCELLED) {
+                "Disputed orders can only be resolved to Completed or Cancelled."
+            }
+            val existing = dao.getEscrowOrderById(order.id) ?: error("Disputed order not found.")
+            require(existing.status == EscrowStatus.DISPUTED.name) {
+                "Order is no longer disputed."
+            }
+            val now = System.currentTimeMillis()
+            dao.upsertEscrowOrder(
+                existing.copy(
+                    status = nextStatus.name,
+                    disputeResolutionNote = resolutionNote.trim().take(400),
                     updatedAtMillis = now
                 )
             )

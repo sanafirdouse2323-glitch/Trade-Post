@@ -37,9 +37,11 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,17 +63,22 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.AiListingAnalysis
 import com.example.ai.MediaPickerUtils
+import com.example.model.AiPhotoAssistanceResult
 import com.example.model.CategorySelection
+import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
+import com.example.model.OnDevicePhotoReport
+import com.example.model.PhotoQualitySeverity
 import com.example.model.PromotionTier
 import com.example.model.SafeMeetupZone
 import com.example.model.VisualConditionAssessment
@@ -95,7 +102,10 @@ internal fun PostListingPhotosCard(
     visualConditionState: AiTaskState<VisualConditionAssessment> = AiTaskState.Idle,
     currentCondition: String = "",
     onInspectPhotoConditionClick: () -> Unit = {},
-    onApplyDetectedCondition: (String) -> Unit = {}
+    onApplyDetectedCondition: (String) -> Unit = {},
+    onDevicePhotoReports: List<OnDevicePhotoReport> = emptyList(),
+    photoAssistanceState: AiTaskState<AiPhotoAssistanceResult> = AiTaskState.Idle,
+    onCheckPhotoQualityClick: () -> Unit = {}
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -329,6 +339,129 @@ internal fun PostListingPhotosCard(
                     else -> Unit
                 }
 
+                if (onDevicePhotoReports.isNotEmpty()) {
+                    val reportsWithIssues = onDevicePhotoReports.filter { it.hasIssues }
+                    val hasCritical = reportsWithIssues.any { r ->
+                        r.issues.any { it.severity == PhotoQualitySeverity.CRITICAL }
+                    }
+                    Surface(
+                        color = when {
+                            hasCritical -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                            reportsWithIssues.isNotEmpty() -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                            else -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("on_device_photo_checks_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    reportsWithIssues.isEmpty() ->
+                                        "On-device photo checks: ${onDevicePhotoReports.size} photo(s) sharp, well-lit & unique"
+                                    hasCritical ->
+                                        "Photo alerts (${reportsWithIssues.size} photo(s) need attention)"
+                                    else ->
+                                        "Photo suggestions (${reportsWithIssues.size} photo(s) can be improved)"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (hasCritical) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            reportsWithIssues.forEach { report ->
+                                report.issues.forEach { issue ->
+                                    Text(
+                                        text = "• Photo ${report.slotIndex + 1}: ${issue.message}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (issue.severity == PhotoQualitySeverity.CRITICAL) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when (photoAssistanceState) {
+                    is AiTaskState.Loading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text("Reviewing photo framing, clarity, and suitability...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    is AiTaskState.Error -> {
+                        Text(
+                            text = photoAssistanceState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    is AiTaskState.Success -> {
+                        val assist = photoAssistanceState.data
+                        Surface(
+                            color = if (assist.isClean) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_photo_assistance_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (assist.isClean) "Photo Quality Review: Looks good" else "Photo Quality Review: Needs better photos",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (assist.overallSummary.isNotBlank()) {
+                                    Text(assist.overallSummary, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (assist.hasWatermarkOrStockRisk) {
+                                    Text(
+                                        text = "• Watermark or stock-photo pattern detected — upload real photos of your item.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (assist.prohibitedSignal.isNotBlank()) {
+                                    Text(
+                                        text = "• Safety review note: ${assist.prohibitedSignal}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                assist.itemNotes.forEach { note ->
+                                    if (!note.isSuitable || note.suggestion.isNotBlank()) {
+                                        Text(
+                                            text = "• Photo ${note.slotIndex + 1} (${note.clarity}): ${note.suggestion}",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                                assist.recommendedTips.forEach { tip ->
+                                    Text("• Tip: $tip", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+
                 Button(
                     onClick = onAutoFillFromFirstPhoto,
                     enabled = !isAiLoading,
@@ -338,7 +471,18 @@ internal fun PostListingPhotosCard(
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Auto-Fill Listing from 1st Photo")
+                    Text("Draft Title & Details from 1st Photo")
+                }
+                OutlinedButton(
+                    onClick = onCheckPhotoQualityClick,
+                    enabled = photoAssistanceState !is AiTaskState.Loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("check_photo_quality_button")
+                ) {
+                    Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Check Photo Quality & Duplicates (AI)")
                 }
                 OutlinedButton(
                     onClick = onInspectPhotoConditionClick,
@@ -370,7 +514,13 @@ internal fun PostListingAiCopilotCard(
     onAnalyzePhotoClick: () -> Unit,
     onAnalyzePdfClick: () -> Unit,
     onApplyResult: (AiListingAnalysis) -> Unit,
-    onClearAiAnalysis: () -> Unit
+    onClearAiAnalysis: () -> Unit,
+    currentTitle: String = "",
+    currentDescription: String = "",
+    currentCategory: ListingCategory = ListingCategory.PRODUCTS,
+    currentCondition: String = "",
+    currentTagsText: String = "",
+    onApplySelectedFields: ((title: String?, description: String?, category: ListingCategory?, tags: List<String>?, condition: String?) -> Unit)? = null
 ) {
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
@@ -389,9 +539,9 @@ internal fun PostListingAiCopilotCard(
             ) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Listing Co-Pilot", style = MaterialTheme.typography.titleSmall)
+                    Text("AI Listing Assistant", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Auto-fill from a photo or PDF, or score your draft & pricing. Avoid sensitive IDs or payment info.",
+                        "Suggests a clear title, description, category, and tags for you to review and approve before publishing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -405,7 +555,7 @@ internal fun PostListingAiCopilotCard(
                 ) {
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Score & Check ($activeCurrencyCode)")
+                    Text("Suggest Copy from Details")
                 }
                 OutlinedButton(
                     onClick = onAnalyzePhotoClick,
@@ -433,7 +583,7 @@ internal fun PostListingAiCopilotCard(
                 is AiTaskState.Loading -> {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Analyzing in $activeCurrencyCode with Gemini...", style = MaterialTheme.typography.bodySmall)
+                        Text("Drafting suggestions with Gemini...", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 is AiTaskState.Error -> {
@@ -441,60 +591,121 @@ internal fun PostListingAiCopilotCard(
                 }
                 is AiTaskState.Success -> {
                     val result = aiAnalysisState.data
-                    val suggestedPriceFormatted = MarketplaceRegions.formatCurrencyAmount(
-                        amount = result.suggestedPrice,
-                        currencyCode = result.currencyCode.ifBlank { activeCurrencyCode },
-                        countryCode = countryCode
-                    )
+                    var approveTitle by remember(result) { mutableStateOf(result.suggestedTitle.isNotBlank()) }
+                    var approveDesc by remember(result) { mutableStateOf(result.suggestedDescription.isNotBlank()) }
+                    var approveCategory by remember(result) { mutableStateOf(result.suggestedCategory != currentCategory) }
+                    var approveTags by remember(result) { mutableStateOf(result.suggestedTags.isNotEmpty()) }
+                    var approveCondition by remember(result) { mutableStateOf(result.detectedCondition.isNotBlank()) }
+
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .testTag("ai_copilot_diff_card")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Quality Score: ${result.score}/100",
+                                    text = "Review & Approve Suggestions",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = result.verdict,
+                                    text = "Clarity ${result.score}/100 · ${result.verdict}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            if (result.suggestedPrice > 0.0) {
-                                Text(
-                                    text = "Suggested local price (${result.currencyCode.ifBlank { activeCurrencyCode }}): $suggestedPriceFormatted",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary
+                            if (result.suggestedTitle.isNotBlank()) {
+                                SuggestionDiffRow(
+                                    fieldLabel = "Title",
+                                    currentValue = currentTitle,
+                                    suggestedValue = result.suggestedTitle,
+                                    checked = approveTitle,
+                                    onCheckedChange = { approveTitle = it },
+                                    testTag = "approve_ai_title_checkbox"
+                                )
+                            }
+                            if (result.suggestedDescription.isNotBlank()) {
+                                SuggestionDiffRow(
+                                    fieldLabel = "Description",
+                                    currentValue = currentDescription,
+                                    suggestedValue = result.suggestedDescription,
+                                    checked = approveDesc,
+                                    onCheckedChange = { approveDesc = it },
+                                    testTag = "approve_ai_desc_checkbox"
+                                )
+                            }
+                            if (result.suggestedCategory != currentCategory) {
+                                SuggestionDiffRow(
+                                    fieldLabel = "Category",
+                                    currentValue = currentCategory.label,
+                                    suggestedValue = result.suggestedCategory.label,
+                                    checked = approveCategory,
+                                    onCheckedChange = { approveCategory = it },
+                                    testTag = "approve_ai_category_checkbox"
+                                )
+                            }
+                            if (result.suggestedTags.isNotEmpty()) {
+                                SuggestionDiffRow(
+                                    fieldLabel = "Tags",
+                                    currentValue = currentTagsText,
+                                    suggestedValue = result.suggestedTags.joinToString(", "),
+                                    checked = approveTags,
+                                    onCheckedChange = { approveTags = it },
+                                    testTag = "approve_ai_tags_checkbox"
                                 )
                             }
                             if (result.detectedCondition.isNotBlank()) {
-                                Text(
-                                    text = "Visual Condition: ${result.detectedCondition}" +
-                                        if (result.visualConditionEvidence.isNotBlank()) " · ${result.visualConditionEvidence}" else "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
+                                SuggestionDiffRow(
+                                    fieldLabel = "Condition",
+                                    currentValue = currentCondition,
+                                    suggestedValue = result.detectedCondition,
+                                    checked = approveCondition,
+                                    onCheckedChange = { approveCondition = it },
+                                    testTag = "approve_ai_condition_checkbox"
                                 )
                             }
                             result.tips.forEach { tip ->
                                 Text("• $tip", style = MaterialTheme.typography.bodySmall)
                             }
+                            HorizontalDivider()
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onApplyResult(result) }) {
-                                    Text("Apply Suggestions")
+                                val anyChecked = (approveTitle && result.suggestedTitle.isNotBlank()) ||
+                                    (approveDesc && result.suggestedDescription.isNotBlank()) ||
+                                    (approveCategory && result.suggestedCategory != currentCategory) ||
+                                    (approveTags && result.suggestedTags.isNotEmpty()) ||
+                                    (approveCondition && result.detectedCondition.isNotBlank())
+                                Button(
+                                    enabled = anyChecked,
+                                    onClick = {
+                                        val selectedCallback = onApplySelectedFields
+                                        if (selectedCallback != null) {
+                                            selectedCallback(
+                                                result.suggestedTitle.takeIf { approveTitle && it.isNotBlank() },
+                                                result.suggestedDescription.takeIf { approveDesc && it.isNotBlank() },
+                                                result.suggestedCategory.takeIf { approveCategory },
+                                                result.suggestedTags.takeIf { approveTags && it.isNotEmpty() },
+                                                result.detectedCondition.takeIf { approveCondition && it.isNotBlank() }
+                                            )
+                                        } else {
+                                            onApplyResult(result)
+                                        }
+                                        onClearAiAnalysis()
+                                    },
+                                    modifier = Modifier.testTag("apply_selected_ai_button")
+                                ) {
+                                    Text("Approve Selected")
                                 }
                                 TextButton(onClick = onClearAiAnalysis) {
-                                    Text("Dismiss")
+                                    Text("Reject / Dismiss")
                                 }
                             }
                         }
@@ -502,6 +713,126 @@ internal fun PostListingAiCopilotCard(
                 }
                 else -> Unit
             }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionDiffRow(
+    fieldLabel: String,
+    currentValue: String,
+    suggestedValue: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = fieldLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Current: ${currentValue.ifBlank { "(empty)" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Suggested: $suggestedValue",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ComparablePriceGuidanceCard(
+    guidance: ComparablePriceGuidance,
+    countryCode: String,
+    onUseMedianPrice: (Double) -> Unit
+) {
+    Surface(
+        color = if (guidance.isReliable) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .testTag("comparable_price_guidance_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Suggested Price Guidance (${guidance.scopeLabel})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+            if (!guidance.isReliable || guidance.medianPrice == null || guidance.lowPrice == null || guidance.highPrice == null) {
+                Text(
+                    text = "Not enough comparable listings yet (${guidance.sampleCount} of ${guidance.minComparablesNeeded} needed in ${guidance.currencyCode}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val lowStr = MarketplaceRegions.formatCurrencyAmount(guidance.lowPrice, guidance.currencyCode, countryCode)
+                val medStr = MarketplaceRegions.formatCurrencyAmount(guidance.medianPrice, guidance.currencyCode, countryCode)
+                val highStr = MarketplaceRegions.formatCurrencyAmount(guidance.highPrice, guidance.currencyCode, countryCode)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Typical range: $lowStr – $highStr",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Median: $medStr (${guidance.sampleCount} comparable ads)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { onUseMedianPrice(guidance.medianPrice) },
+                        modifier = Modifier.testTag("use_median_price_button")
+                    ) {
+                        Text("Use Median")
+                    }
+                }
+            }
+            Text(
+                text = guidance.disclaimer,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

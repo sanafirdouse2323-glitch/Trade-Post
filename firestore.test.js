@@ -1826,5 +1826,393 @@ test("Conversations unread counts & mark-read; Listings condition/expiresAt/PEND
   );
 });
 
+test("ProfileReview: allows optional reasonTag and single public sellerReply by reviewed seller", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      neighborhood: "Mitte",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("orders").doc("listing_rev_1_" + BOB_UID).set({
+      listingId: "listing_rev_1",
+      listingTitle: "Oak Stool",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 45,
+      currencyCode: "EUR",
+      formattedAmount: "€45",
+      safeZoneName: "Central Station",
+      status: "RELEASED",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const reviewId = "listing_rev_1_" + BOB_UID + "_" + BOB_UID;
+  const reviewRefAlice = aliceDb.collection("sellers").doc(ALICE_UID).collection("reviews").doc(reviewId);
+  const reviewRefBob = bobDb.collection("sellers").doc(ALICE_UID).collection("reviews").doc(reviewId);
+
+  await assertSucceeds(
+    reviewRefBob.set({
+      targetUserId: ALICE_UID,
+      reviewerId: BOB_UID,
+      reviewerName: "Bob",
+      orderId: "listing_rev_1_" + BOB_UID,
+      rating: 2,
+      sentiment: "NEGATIVE",
+      reasonTag: "LATE_NO_SHOW",
+      comment: "Arrived 25 minutes late to pickup.",
+      listingTitle: "Oak Stool",
+      createdAt: pastDate(5000),
+    })
+  );
+
+  // Reviewer cannot edit own review or post sellerReply
+  await assertFails(
+    reviewRefBob.update({
+      sellerReply: "Sorry!",
+      sellerReplyAt: pastDate(4000),
+    })
+  );
+
+  // Reviewed seller cannot edit buyer's rating or comment alongside sellerReply
+  await assertFails(
+    reviewRefAlice.update({
+      rating: 5,
+      sellerReply: "Thanks for the feedback",
+      sellerReplyAt: pastDate(4000),
+    })
+  );
+
+  // Reviewed seller CAN post one public reply
+  await assertSucceeds(
+    reviewRefAlice.update({
+      sellerReply: "Apologies for the tram delay that day—thank you for waiting!",
+      sellerReplyAt: pastDate(3000),
+    })
+  );
+
+  // Second reply/edit is blocked
+  await assertFails(
+    reviewRefAlice.update({
+      sellerReply: "Trying to overwrite reply",
+      sellerReplyAt: pastDate(2000),
+    })
+  );
+});
+
+// --- 14. Bidirectional Blocking, Reserved Delete Protection, 2-Way Reviews, Admin Dispute Resolution & New Fields ---
+
+test("Bidirectional block enforcement blocks chat & orders; RESERVED listing cannot be deleted", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(9000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_blk_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Vintage Kettle",
+      description: "Clean brushed steel kettle.",
+      category: "PRODUCTS",
+      price: 35,
+      previousPrice: 48,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Berlin",
+      attributes: {},
+      tags: ["kitchen"],
+      seoSlug: "vintage-kettle",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      sellerShowLastSeen: false,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("listings").doc("listing_reserved_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Reserved Table",
+      description: "Reserved for pickup.",
+      category: "PRODUCTS",
+      price: 80,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Berlin",
+      attributes: {},
+      tags: ["furniture"],
+      seoSlug: "reserved-table",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "RESERVED",
+      inquiriesCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Seller CANNOT delete a RESERVED listing
+  await assertFails(aliceDb.collection("listings").doc("listing_reserved_1").delete());
+
+  // Alice blocks Bob
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("blocked").doc(BOB_UID).set({
+      userId: ALICE_UID,
+      blockedUserId: BOB_UID,
+      blockedName: "Bob",
+      reason: "Spam",
+      createdAt: ts,
+    })
+  );
+
+  // Blocked user Bob CANNOT start a conversation on Alice's listing
+  await assertFails(
+    bobDb.collection("conversations").doc(`listing_blk_1_${BOB_UID}`).set({
+      listingId: "listing_blk_1",
+      listingTitle: "Vintage Kettle",
+      listingPriceLabel: "€35",
+      listingCategory: "PRODUCTS",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, ALICE_UID],
+      lastMessageText: "Hello",
+      lastSenderId: BOB_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Blocked user Bob CANNOT create an escrow order on Alice's listing
+  await assertFails(
+    bobDb.collection("orders").doc(`listing_blk_1_${BOB_UID}`).set({
+      listingId: "listing_blk_1",
+      listingTitle: "Vintage Kettle",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 35,
+      currencyCode: "EUR",
+      formattedAmount: "€35",
+      safeZoneName: "Central Station",
+      status: "ESCROW_HELD",
+      handoffPin: "4821",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Unblocked user Charlie CAN start chat and create an order with handoffPin
+  const charlieConvId = `listing_blk_1_${CHARLIE_UID}`;
+  const charlieBatch = charlieDb.batch();
+  charlieBatch.set(charlieDb.collection("conversations").doc(charlieConvId), {
+    listingId: "listing_blk_1",
+    listingTitle: "Vintage Kettle",
+    listingPriceLabel: "€35",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: CHARLIE_UID,
+    buyerName: "Charlie",
+    participantUids: [CHARLIE_UID, ALICE_UID],
+    lastMessageText: "Can I buy this?",
+    lastSenderId: CHARLIE_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  charlieBatch.set(charlieDb.collection("conversations").doc(charlieConvId).collection("messages").doc("m1"), {
+    conversationId: charlieConvId,
+    senderId: CHARLIE_UID,
+    senderName: "Charlie",
+    text: "Can I buy this?",
+    participantUids: [CHARLIE_UID, ALICE_UID],
+    createdAt: ts,
+  });
+  await assertSucceeds(charlieBatch.commit());
+
+  await assertSucceeds(
+    charlieDb.collection("orders").doc(`listing_blk_1_${CHARLIE_UID}`).set({
+      listingId: "listing_blk_1",
+      listingTitle: "Vintage Kettle",
+      buyerId: CHARLIE_UID,
+      buyerName: "Charlie",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [CHARLIE_UID, ALICE_UID],
+      amount: 35,
+      currencyCode: "EUR",
+      formattedAmount: "€35",
+      safeZoneName: "Central Station",
+      status: "ESCROW_HELD",
+      handoffPin: "7391",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("2-way buyer/seller review parity, privacy/business fields, and admin DISPUTED resolution", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ADMIN_UID).set({ role: "MODERATOR" });
+    await ctx.firestore().collection("orders").doc(`listing_2way_${BOB_UID}`).set({
+      listingId: "listing_2way",
+      listingTitle: "Espresso Grinder",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 120,
+      currencyCode: "EUR",
+      formattedAmount: "€120",
+      safeZoneName: "Library Plaza",
+      status: "RELEASED",
+      handoffPin: "2468",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await ctx.firestore().collection("orders").doc(`listing_disp_${BOB_UID}`).set({
+      listingId: "listing_disp",
+      listingTitle: "Tablet Pro",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 300,
+      currencyCode: "EUR",
+      formattedAmount: "€300",
+      safeZoneName: "Library Plaza",
+      status: "MEETUP_SCHEDULED",
+      handoffPin: "9912",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // SellerProfile with showLastSeen=false + BusinessPage with returnPolicy & invoiceAvailable
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Studio",
+      neighborhood: "Mitte",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      showLastSeen: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc(ALICE_UID).set({
+      ownerId: ALICE_UID,
+      businessName: "Alice Coffee Gear",
+      categoryFocus: "PRODUCTS",
+      neighborhood: "Mitte",
+      hoursText: "Mon-Sat 9am-6pm",
+      returnPolicy: "7-day pickup inspection guarantee",
+      invoiceAvailable: true,
+      seoSlug: "alice-coffee-gear",
+      serviceTags: ["coffee"],
+      active: true,
+      planTier: "FREE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Seller Alice CAN review Buyer Bob with BUYER_REVIEW on a RELEASED order
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(BOB_UID).collection("reviews").doc(`listing_2way_${BOB_UID}_${ALICE_UID}`).set({
+      targetUserId: BOB_UID,
+      reviewerId: ALICE_UID,
+      reviewerName: "Alice",
+      orderId: `listing_2way_${BOB_UID}`,
+      reviewRole: "BUYER_REVIEW",
+      rating: 5,
+      sentiment: "POSITIVE",
+      reasonTag: "SHOWED_ON_TIME",
+      comment: "Punctual buyer, smooth cashless confirmation.",
+      listingTitle: "Espresso Grinder",
+      createdAt: pastDate(5000),
+    })
+  );
+
+  // Buyer Bob CANNOT fake a BUYER_REVIEW against himself or impersonate seller
+  await assertFails(
+    bobDb.collection("sellers").doc(ALICE_UID).collection("reviews").doc(`listing_2way_${BOB_UID}_${BOB_UID}`).set({
+      targetUserId: ALICE_UID,
+      reviewerId: BOB_UID,
+      reviewerName: "Bob",
+      orderId: `listing_2way_${BOB_UID}`,
+      reviewRole: "BUYER_REVIEW",
+      rating: 5,
+      sentiment: "POSITIVE",
+      comment: "Wrong role test.",
+      createdAt: pastDate(4500),
+    })
+  );
+
+  // Participant moves order to DISPUTED with disputeReason
+  await assertSucceeds(
+    bobDb.collection("orders").doc(`listing_disp_${BOB_UID}`).update({
+      status: "DISPUTED",
+      safeZoneName: "Library Plaza",
+      disputeReason: "Item screen had crack not shown in listing photos.",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Participant CANNOT resolve their own DISPUTED order or set disputeResolutionNote
+  await assertFails(
+    bobDb.collection("orders").doc(`listing_disp_${BOB_UID}`).update({
+      status: "CANCELLED",
+      safeZoneName: "Library Plaza",
+      disputeResolutionNote: "Self resolved",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Admin CAN resolve DISPUTED order to CANCELLED with disputeResolutionNote
+  await assertSucceeds(
+    adminDb.collection("orders").doc(`listing_disp_${BOB_UID}`).update({
+      status: "CANCELLED",
+      disputeResolutionNote: "Verified photo evidence; refunded & released listing reservation.",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+
+
 
 

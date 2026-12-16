@@ -72,12 +72,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -89,6 +94,7 @@ import com.example.model.CategoryInspectionChecklist
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
@@ -652,8 +658,23 @@ fun EscrowProtectionCard(
     defaultSafeZone: String,
     isBusy: Boolean,
     onRequestEscrow: (safeZoneName: String) -> Unit,
-    onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit
+    onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit,
+    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null
 ) {
+    var showBuyerPinDialog by remember { mutableStateOf(false) }
+    var showSellerPinEntry by remember { mutableStateOf(false) }
+    var showPreReleaseChecklist by remember { mutableStateOf(false) }
+    var showDisputeDialog by remember { mutableStateOf(false) }
+
+    fun advanceOrder(order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String? = null, disputeReason: String = "") {
+        val detailed = onAdvanceEscrowWithDetails
+        if (detailed != null) {
+            detailed(order, nextStatus, enteredPin, disputeReason)
+        } else {
+            onAdvanceEscrow(order, nextStatus)
+        }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(20.dp),
@@ -715,6 +736,9 @@ fun EscrowProtectionCard(
             } else {
                 val st = escrowOrder.statusEnum
                 val progress = ((st.stepIndex + 1).toFloat() / 4f).coerceIn(0f, 1f)
+                val isBuyer = escrowOrder.buyerId == currentUserId
+                val isSeller = escrowOrder.sellerId == currentUserId
+
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(14.dp),
@@ -752,11 +776,43 @@ fun EscrowProtectionCard(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
                         }
+                        if (isBuyer && st != EscrowStatus.RELEASED && escrowOrder.handoffPin.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Safe-Meetup Handoff PIN: ••••",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                TextButton(
+                                    onClick = { showBuyerPinDialog = true },
+                                    modifier = Modifier.testTag("reveal_handoff_pin_button")
+                                ) {
+                                    Text("Reveal PIN")
+                                }
+                            }
+                        }
+                        if (escrowOrder.disputeReason.isNotBlank()) {
+                            Text(
+                                text = "Dispute reason: ${escrowOrder.disputeReason}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (escrowOrder.disputeResolutionNote.isNotBlank()) {
+                            Text(
+                                text = "Resolution note: ${escrowOrder.disputeResolutionNote}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
                     }
                 }
 
-                val isBuyer = escrowOrder.buyerId == currentUserId
-                val isSeller = escrowOrder.sellerId == currentUserId
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -764,7 +820,7 @@ fun EscrowProtectionCard(
                 ) {
                     if (st == EscrowStatus.ESCROW_HELD && (isBuyer || isSeller)) {
                         OutlinedButton(
-                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.MEETUP_SCHEDULED) },
+                            onClick = { advanceOrder(escrowOrder, EscrowStatus.MEETUP_SCHEDULED) },
                             enabled = !isBusy
                         ) {
                             Text("Confirm Meetup")
@@ -772,16 +828,24 @@ fun EscrowProtectionCard(
                     }
                     if ((st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED) && isSeller) {
                         Button(
-                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.DELIVERED_CONFIRMED) },
-                            enabled = !isBusy
+                            onClick = {
+                                if (escrowOrder.handoffPin.isNotBlank()) {
+                                    showSellerPinEntry = true
+                                } else {
+                                    advanceOrder(escrowOrder, EscrowStatus.DELIVERED_CONFIRMED)
+                                }
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("mark_handed_over_button")
                         ) {
                             Text("Mark Handed Over")
                         }
                     }
                     if (isBuyer && st == EscrowStatus.DELIVERED_CONFIRMED) {
                         Button(
-                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.RELEASED) },
-                            enabled = !isBusy
+                            onClick = { showPreReleaseChecklist = true },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("confirm_pickup_button")
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -790,7 +854,7 @@ fun EscrowProtectionCard(
                     }
                     if ((isBuyer || isSeller) && (st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED)) {
                         TextButton(
-                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.CANCELLED) },
+                            onClick = { advanceOrder(escrowOrder, EscrowStatus.CANCELLED) },
                             enabled = !isBusy,
                             modifier = Modifier.testTag("cancel_escrow_button")
                         ) {
@@ -799,8 +863,9 @@ fun EscrowProtectionCard(
                     }
                     if (isBuyer && st != EscrowStatus.RELEASED && st != EscrowStatus.CANCELLED && st != EscrowStatus.DISPUTED) {
                         TextButton(
-                            onClick = { onAdvanceEscrow(escrowOrder, EscrowStatus.DISPUTED) },
-                            enabled = !isBusy
+                            onClick = { showDisputeDialog = true },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("open_dispute_button")
                         ) {
                             Text("Dispute", color = MaterialTheme.colorScheme.error)
                         }
@@ -808,7 +873,7 @@ fun EscrowProtectionCard(
                 }
                 if (isBuyer && st == EscrowStatus.MEETUP_SCHEDULED) {
                     Text(
-                        text = "Meetup scheduled — once the seller marks handover at pickup, you can confirm completion and leave a verified review.",
+                        text = "Meetup scheduled — share your 4-digit Handoff PIN in person so the seller can confirm handover.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -816,6 +881,301 @@ fun EscrowProtectionCard(
             }
         }
     }
+
+    if (showBuyerPinDialog && escrowOrder != null) {
+        HandoffPinRevealDialog(
+            pin = escrowOrder.handoffPin,
+            listingTitle = escrowOrder.listingTitle.ifBlank { listing.title },
+            onDismiss = { showBuyerPinDialog = false }
+        )
+    }
+
+    if (showSellerPinEntry && escrowOrder != null) {
+        HandoffPinEntryDialog(
+            listingTitle = escrowOrder.listingTitle.ifBlank { listing.title },
+            onDismiss = { showSellerPinEntry = false },
+            onConfirm = { entered ->
+                showSellerPinEntry = false
+                advanceOrder(escrowOrder, EscrowStatus.DELIVERED_CONFIRMED, enteredPin = entered)
+            }
+        )
+    }
+
+    if (showPreReleaseChecklist && escrowOrder != null) {
+        PreReleaseChecklistDialog(
+            category = listing.categoryEnum,
+            level1Category = listing.categorySelection.level1,
+            listingTitle = escrowOrder.listingTitle.ifBlank { listing.title },
+            onDismiss = { showPreReleaseChecklist = false },
+            onConfirm = {
+                showPreReleaseChecklist = false
+                advanceOrder(escrowOrder, EscrowStatus.RELEASED)
+            }
+        )
+    }
+
+    if (showDisputeDialog && escrowOrder != null) {
+        DisputeReasonDialog(
+            listingTitle = escrowOrder.listingTitle.ifBlank { listing.title },
+            onDismiss = { showDisputeDialog = false },
+            onConfirm = { reason ->
+                showDisputeDialog = false
+                advanceOrder(escrowOrder, EscrowStatus.DISPUTED, disputeReason = reason)
+            }
+        )
+    }
+}
+
+@Composable
+internal fun HandoffPinRevealDialog(
+    pin: String,
+    listingTitle: String,
+    onDismiss: () -> Unit
+) {
+    ScreenCaptureProtectionEffect()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Safe-Meetup Handoff PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Share this 4-digit code only in person when inspecting \"$listingTitle\" at the Safe Zone.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = pin.ifBlank { "----" },
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .padding(vertical = 14.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("revealed_handoff_pin_text")
+                    )
+                }
+                Text(
+                    text = "Screen capture is blocked while this PIN is visible.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Hide PIN") }
+        }
+    )
+}
+
+@Composable
+internal fun HandoffPinEntryDialog(
+    listingTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var pinInput by remember { mutableStateOf("") }
+    var showError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Verify Buyer Handoff PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Ask the buyer for the 4-digit Safe-Meetup Handoff PIN for \"$listingTitle\" to confirm handover.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = { raw ->
+                        val digits = raw.filter { it.isDigit() }.take(4)
+                        pinInput = digits
+                        if (digits.length == 4) showError = false
+                    },
+                    label = { Text("4-Digit Buyer PIN") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    isError = showError && pinInput.length != 4,
+                    supportingText = if (showError && pinInput.length != 4) {
+                        { Text("Enter the 4-digit PIN shown on the buyer's device") }
+                    } else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("seller_handoff_pin_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (pinInput.length != 4) {
+                        showError = true
+                    } else {
+                        onConfirm(pinInput)
+                    }
+                },
+                modifier = Modifier.testTag("confirm_handoff_pin_button")
+            ) {
+                Text("Verify & Mark Handed Over")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+internal fun PreReleaseChecklistDialog(
+    category: ListingCategory,
+    level1Category: String,
+    listingTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val checks = remember(category, level1Category) {
+        CategoryInspectionChecklist.checklistFor(category, level1Category)
+    }
+    var checkedIndices by remember(checks) { mutableStateOf(emptySet<Int>()) }
+    val allChecked = checks.isNotEmpty() && checkedIndices.size == checks.size
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pre-Release Safety Checklist") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Confirm all ${checks.size} inspection checks for \"$listingTitle\" before marking pickup complete:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                checks.forEachIndexed { index, prompt ->
+                    val checked = index in checkedIndices
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                checkedIndices = if (checked) checkedIndices - index else checkedIndices + index
+                            }
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { next ->
+                                checkedIndices = if (next) checkedIndices + index else checkedIndices - index
+                            }
+                        )
+                        Text(
+                            text = prompt,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = allChecked,
+                modifier = Modifier.testTag("confirm_pre_release_checklist_button")
+            ) {
+                Text("All Inspected — Complete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DisputeReasonDialog(
+    listingTitle: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    val presets = remember {
+        listOf(
+            "Item condition did not match listing",
+            "Seller did not arrive at Safe Zone",
+            "Missing accessories or serial mismatch",
+            "Suspicious off-platform payment demand"
+        )
+    }
+    var reason by remember { mutableStateOf("") }
+    var showError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open Order Dispute") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Describe what went wrong with \"$listingTitle\" so our Trust & Safety queue can review:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    presets.forEach { preset ->
+                        FilterChip(
+                            selected = reason == preset,
+                            onClick = {
+                                reason = preset
+                                showError = false
+                            },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = {
+                        if (it.length <= 240) {
+                            reason = it
+                            if (it.trim().length >= 5) showError = false
+                        }
+                    },
+                    label = { Text("Dispute Reason") },
+                    isError = showError && reason.trim().length < 5,
+                    supportingText = if (showError && reason.trim().length < 5) {
+                        { Text("Enter at least 5 characters") }
+                    } else null,
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dispute_reason_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = reason.trim()
+                    if (trimmed.length < 5) showError = true else onConfirm(trimmed)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("confirm_dispute_button")
+            ) {
+                Text("Submit Dispute")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -878,14 +1238,18 @@ fun ListingCommentsSection(
             }
 
             if (kind == "REVIEW" && canLeaveVerifiedReview) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Rating:", style = MaterialTheme.typography.labelMedium)
                     (1..5).forEach { star ->
-                        IconButton(onClick = { rating = star }, modifier = Modifier.size(36.dp)) {
+                        IconButton(
+                            onClick = { rating = star },
+                            modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                        ) {
                             Icon(
                                 imageVector = if (star <= rating) Icons.Filled.Star else Icons.Outlined.StarOutline,
                                 contentDescription = "$star stars",
-                                tint = MaterialTheme.colorScheme.tertiary
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }

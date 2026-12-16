@@ -90,6 +90,7 @@ data class SellerProfileEntity(
     val negativeCount: Int = 0,
     val latitude: Double? = null,
     val longitude: Double? = null,
+    val showLastSeen: Boolean = true,
     val lastSeenAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
@@ -117,6 +118,7 @@ data class SellerProfileEntity(
         negativeCount = negativeCount,
         latitude = latitude,
         longitude = longitude,
+        showLastSeen = showLastSeen,
         lastSeenAt = (if (lastSeenAtMillis > 0L) lastSeenAtMillis else updatedAtMillis).toTimestamp(),
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
@@ -138,6 +140,8 @@ data class BusinessPageEntity(
     val city: String = "",
     val locality: String = "",
     val hoursText: String,
+    val returnPolicy: String = "",
+    val invoiceAvailable: Boolean = false,
     val websiteOrHandle: String,
     val seoSlug: String,
     val serviceTags: List<String>,
@@ -170,6 +174,8 @@ data class BusinessPageEntity(
         city = city,
         locality = locality,
         hoursText = hoursText,
+        returnPolicy = returnPolicy,
+        invoiceAvailable = invoiceAvailable,
         websiteOrHandle = websiteOrHandle,
         seoSlug = seoSlug,
         serviceTags = serviceTags,
@@ -202,6 +208,7 @@ data class ListingEntity(
     val category: String,
     val condition: String = "",
     val price: Double,
+    val previousPrice: Double? = null,
     val priceType: String,
     val currencyCode: String = "USD",
     val locationName: String,
@@ -227,6 +234,7 @@ data class ListingEntity(
     val sellerVerified: Boolean = false,
     val sellerRating: Double = 0.0,
     val sellerReviewCount: Int = 0,
+    val sellerShowLastSeen: Boolean = true,
     val sellerLastSeenAtMillis: Long = 0L,
     val expiresAtMillis: Long? = null,
     val createdAtMillis: Long,
@@ -243,6 +251,7 @@ data class ListingEntity(
         category = category,
         condition = condition,
         price = price,
+        previousPrice = previousPrice,
         priceType = priceType,
         currencyCode = currencyCode,
         locationName = locationName,
@@ -268,6 +277,7 @@ data class ListingEntity(
         sellerVerified = sellerVerified,
         sellerRating = sellerRating,
         sellerReviewCount = sellerReviewCount,
+        sellerShowLastSeen = sellerShowLastSeen,
         sellerLastSeenAt = if (sellerLastSeenAtMillis > 0L) sellerLastSeenAtMillis.toTimestamp() else null,
         expiresAt = expiresAtMillis?.takeIf { it > 0L }?.toTimestamp(),
         createdAt = createdAtMillis.toTimestamp(),
@@ -312,10 +322,14 @@ data class ProfileReviewEntity(
     val reviewerId: String,
     val reviewerName: String,
     val orderId: String = "",
+    val reviewRole: String = "SELLER_REVIEW",
     val rating: Int,
     val sentiment: String,
+    val reasonTag: String = "",
     val comment: String,
     val listingTitle: String,
+    val sellerReply: String = "",
+    val sellerReplyAtMillis: Long = 0L,
     val createdAtMillis: Long
 ) {
     fun toModel(): ProfileReview = ProfileReview(
@@ -324,10 +338,14 @@ data class ProfileReviewEntity(
         reviewerId = reviewerId,
         reviewerName = reviewerName,
         orderId = orderId,
+        reviewRole = reviewRole,
         rating = rating,
         sentiment = sentiment,
+        reasonTag = reasonTag,
         comment = comment,
         listingTitle = listingTitle,
+        sellerReply = sellerReply,
+        sellerReplyAt = if (sellerReplyAtMillis > 0L) sellerReplyAtMillis.toTimestamp() else null,
         createdAt = createdAtMillis.toTimestamp()
     )
 }
@@ -554,6 +572,9 @@ data class EscrowOrderEntity(
     val formattedAmount: String,
     val safeZoneName: String,
     val status: String,
+    val handoffPin: String = "",
+    val disputeReason: String = "",
+    val disputeResolutionNote: String = "",
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -571,6 +592,9 @@ data class EscrowOrderEntity(
         formattedAmount = formattedAmount,
         safeZoneName = safeZoneName,
         status = status,
+        handoffPin = handoffPin,
+        disputeReason = disputeReason,
+        disputeResolutionNote = disputeResolutionNote,
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
     )
@@ -626,6 +650,9 @@ interface TradePostDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertListingComments(comments: List<ListingCommentEntity>)
 
+    @Query("DELETE FROM listing_comments WHERE listingId = :listingId")
+    suspend fun deleteCommentsForListing(listingId: String)
+
     @Query("SELECT * FROM saved_listings WHERE userId = :userId ORDER BY savedAtMillis DESC")
     fun observeSavedListings(userId: String): Flow<List<SavedListingEntity>>
 
@@ -637,6 +664,9 @@ interface TradePostDao {
 
     @Query("DELETE FROM saved_listings WHERE userId = :userId AND listingId = :listingId")
     suspend fun deleteSavedListing(userId: String, listingId: String)
+
+    @Query("DELETE FROM saved_listings WHERE listingId = :listingId")
+    suspend fun deleteSavedListingsByListingId(listingId: String)
 
     @Query("SELECT * FROM business_pages WHERE active = 1 ORDER BY updatedAtMillis DESC")
     fun observeActiveBusinesses(): Flow<List<BusinessPageEntity>>
@@ -673,6 +703,9 @@ interface TradePostDao {
 
     @Query("SELECT * FROM profile_reviews WHERE targetUserId = :targetUserId ORDER BY createdAtMillis DESC")
     suspend fun getReviewsForUserOnce(targetUserId: String): List<ProfileReviewEntity>
+
+    @Query("SELECT * FROM profile_reviews WHERE id = :reviewId LIMIT 1")
+    suspend fun getReviewById(reviewId: String): ProfileReviewEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReview(review: ProfileReviewEntity)
@@ -746,6 +779,9 @@ interface TradePostDao {
     @Query("SELECT * FROM escrow_orders WHERE id = :orderId LIMIT 1")
     suspend fun getEscrowOrderById(orderId: String): EscrowOrderEntity?
 
+    @Query("SELECT COUNT(*) FROM escrow_orders WHERE listingId = :listingId AND status IN ('ESCROW_HELD', 'MEETUP_SCHEDULED', 'DELIVERED_CONFIRMED', 'DISPUTED')")
+    suspend fun countActiveEscrowOrdersForListing(listingId: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertEscrowOrder(order: EscrowOrderEntity)
 
@@ -794,7 +830,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 7,
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -949,13 +985,37 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "profile_reviews", "reasonTag", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "profile_reviews", "sellerReply", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "profile_reviews", "sellerReplyAtMillis", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "seller_profiles", "showLastSeen", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "business_pages", "returnPolicy", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "invoiceAvailable", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "listings", "previousPrice", "REAL")
+                addColumnIfMissing(db, "listings", "sellerShowLastSeen", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "profile_reviews", "reviewRole", "TEXT NOT NULL DEFAULT 'SELLER_REVIEW'")
+                addColumnIfMissing(db, "escrow_orders", "handoffPin", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "escrow_orders", "disputeReason", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "escrow_orders", "disputeResolutionNote", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
             MIGRATION_5_6,
-            MIGRATION_6_7
+            MIGRATION_6_7,
+            MIGRATION_7_8,
+            MIGRATION_8_9
         )
 
         fun getInstance(context: Context): TradePostDatabase {

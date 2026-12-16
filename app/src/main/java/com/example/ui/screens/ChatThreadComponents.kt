@@ -28,12 +28,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
@@ -53,6 +57,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +76,7 @@ import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.ReportReason
@@ -204,6 +210,102 @@ internal fun ChatListingContextStrip(
             }
         }
     }
+
+    if (showManageTemplates) {
+        ManageQuickRepliesDialog(
+            customReplies = customQuickReplies,
+            onAddReply = onAddCustomQuickReply,
+            onRemoveReply = onRemoveCustomQuickReply,
+            onDismiss = { showManageTemplates = false }
+        )
+    }
+}
+
+@Composable
+private fun ManageQuickRepliesDialog(
+    customReplies: List<String>,
+    onAddReply: (String) -> Unit,
+    onRemoveReply: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var draft by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Quick-Reply Templates") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Save frequent meetup or inquiry replies for 1-tap sending.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { if (it.length <= 100) draft = it },
+                        placeholder = { Text("Add custom reply...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("new_quick_reply_input")
+                    )
+                    Button(
+                        onClick = {
+                            val clean = draft.trim()
+                            if (clean.length >= 2) {
+                                onAddReply(clean)
+                                draft = ""
+                            }
+                        },
+                        enabled = draft.trim().length >= 2,
+                        modifier = Modifier.testTag("add_quick_reply_button")
+                    ) {
+                        Text("Add")
+                    }
+                }
+                if (customReplies.isEmpty()) {
+                    Text(
+                        text = "No custom templates saved yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    customReplies.forEach { tmpl ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp, end = 2.dp)
+                            ) {
+                                Text(
+                                    text = tmpl,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onRemoveReply(tmpl) },
+                                    modifier = Modifier.minimumInteractiveComponentSize().size(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = "Remove template $tmpl", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
 }
 
 @Composable
@@ -236,8 +338,14 @@ internal fun ChatVoiceTranslatorPanel(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Push-to-Talk Voice Translator", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close voice translator", modifier = Modifier.size(16.dp))
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .testTag("chat_voice_close")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close voice translator", modifier = Modifier.size(18.dp))
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -299,9 +407,24 @@ internal fun ChatSafeMeetupStrip(
     isSending: Boolean,
     onAdvanceEscrow: (EscrowOrder, EscrowStatus) -> Unit,
     onRouteSafeZone: () -> Unit,
-    onShareSpot: () -> Unit
+    onShareSpot: () -> Unit,
+    listingCategory: ListingCategory = ListingCategory.PRODUCTS,
+    level1Category: String = "",
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
 ) {
     if (activeEscrowOrder == null && primarySafeZone.isBlank()) return
+    var showSellerPinEntry by remember { mutableStateOf(false) }
+    var showPreReleaseChecklist by remember { mutableStateOf(false) }
+
+    fun advanceOrder(order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String? = null) {
+        val detailed = onAdvanceEscrowWithDetails
+        if (detailed != null) {
+            detailed(order, nextStatus, enteredPin, "")
+        } else {
+            onAdvanceEscrow(order, nextStatus)
+        }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
         modifier = Modifier
@@ -341,7 +464,19 @@ internal fun ChatSafeMeetupStrip(
                     }
                     if (nextAction != null) {
                         FilledTonalButton(
-                            onClick = { onAdvanceEscrow(activeEscrowOrder, nextAction.second) },
+                            onClick = {
+                                when (nextAction.second) {
+                                    EscrowStatus.DELIVERED_CONFIRMED -> {
+                                        if (activeEscrowOrder.handoffPin.isNotBlank()) {
+                                            showSellerPinEntry = true
+                                        } else {
+                                            advanceOrder(activeEscrowOrder, EscrowStatus.DELIVERED_CONFIRMED)
+                                        }
+                                    }
+                                    EscrowStatus.RELEASED -> showPreReleaseChecklist = true
+                                    else -> advanceOrder(activeEscrowOrder, nextAction.second)
+                                }
+                            },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(nextAction.first, style = MaterialTheme.typography.labelSmall)
@@ -379,6 +514,30 @@ internal fun ChatSafeMeetupStrip(
             }
         }
     }
+
+    if (showSellerPinEntry && activeEscrowOrder != null) {
+        HandoffPinEntryDialog(
+            listingTitle = activeEscrowOrder.listingTitle,
+            onDismiss = { showSellerPinEntry = false },
+            onConfirm = { pin ->
+                showSellerPinEntry = false
+                advanceOrder(activeEscrowOrder, EscrowStatus.DELIVERED_CONFIRMED, enteredPin = pin)
+            }
+        )
+    }
+
+    if (showPreReleaseChecklist && activeEscrowOrder != null) {
+        PreReleaseChecklistDialog(
+            category = listingCategory,
+            level1Category = level1Category,
+            listingTitle = activeEscrowOrder.listingTitle,
+            onDismiss = { showPreReleaseChecklist = false },
+            onConfirm = {
+                showPreReleaseChecklist = false
+                advanceOrder(activeEscrowOrder, EscrowStatus.RELEASED)
+            }
+        )
+    }
 }
 
 @Composable
@@ -398,9 +557,14 @@ internal fun ChatMessageBubbleItem(
     onAcceptOffer: (String, Double) -> Unit,
     onCounterOffer: (Double) -> Unit,
     counterpartUnreadCount: Int = 0,
-    isLatestMine: Boolean = false
+    isLatestMine: Boolean = false,
+    onAnalyzeFraud: (() -> Unit)? = null
 ) {
     val offerVal = msg.offerPrice
+    val hasBlockedUrl = remember(msg.text, isMine) { !isMine && ScamSafetyDetector.containsExternalUrl(msg.text) }
+    val displayText = remember(msg.text, isMine) {
+        if (!isMine) ScamSafetyDetector.defangExternalUrls(msg.text) else msg.text
+    }
     Column(
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -453,10 +617,31 @@ internal fun ChatMessageBubbleItem(
                     }
                 }
                 Text(
-                    text = msg.text,
+                    text = displayText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                 )
+                if (hasBlockedUrl) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("chat_blocked_link_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Icon(Icons.Filled.LinkOff, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "External link blocked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
                 if (!isMine && isTranslatingThis) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -498,7 +683,9 @@ internal fun ChatMessageBubbleItem(
                             }
                             IconButton(
                                 onClick = { onSpeakTranslated(inlineTranslated) },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(48.dp)
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.VolumeUp,
@@ -538,6 +725,17 @@ internal fun ChatMessageBubbleItem(
                                 text = if (inlineTranslated.isNullOrBlank()) "Translate" else "Translated",
                                 style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                        if (onAnalyzeFraud != null) {
+                            TextButton(
+                                onClick = onAnalyzeFraud,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("ai_fraud_check_btn_${msg.id}")
+                            ) {
+                                Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.size(4.dp))
+                                Text("AI Check", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -589,8 +787,15 @@ internal fun ChatComposerBar(
     onAcceptConversationOffer: (String, Double) -> Unit,
     onCounterConversationOffer: (Double) -> Unit,
     onUpdateListingStatus: ((ListingStatus) -> Unit)?,
-    onSendClick: () -> Unit
+    onSendClick: () -> Unit,
+    customQuickReplies: List<String> = emptyList(),
+    onAddCustomQuickReply: (String) -> Unit = {},
+    onRemoveCustomQuickReply: (String) -> Unit = {}
 ) {
+    var showManageTemplates by remember { mutableStateOf(false) }
+    val allReplies = remember(customQuickReplies, quickReplies) {
+        (customQuickReplies + quickReplies).distinct()
+    }
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp,
@@ -701,7 +906,15 @@ internal fun ChatComposerBar(
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(quickReplies) { reply ->
+                item(key = "manage_templates_chip") {
+                    SuggestionChip(
+                        onClick = { showManageTemplates = true },
+                        icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                        label = { Text("Templates", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("manage_quick_replies_chip")
+                    )
+                }
+                items(allReplies, key = { "qr_$it" }) { reply ->
                     SuggestionChip(
                         onClick = { onQuickReplySend(reply) },
                         enabled = !isSending,

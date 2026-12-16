@@ -293,7 +293,9 @@ internal fun PostListingPreviewAndSafetyCard(
                     is AiTaskState.Success -> {
                         val res = safetyState.data
                         val isHighOrMed = res.riskLevel.equals("HIGH", ignoreCase = true) ||
+                            res.riskLevel.equals("HIGH_RISK", ignoreCase = true) ||
                             res.riskLevel.equals("MEDIUM", ignoreCase = true) ||
+                            res.riskLevel.equals("CAUTION", ignoreCase = true) ||
                             res.isDuplicateLikely
                         Surface(
                             color = if (isHighOrMed) {

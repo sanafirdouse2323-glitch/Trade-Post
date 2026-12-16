@@ -12,6 +12,8 @@ import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
+import com.example.model.ComparablePriceCalculator
+import com.example.model.ComparablePriceGuidance
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
@@ -29,6 +31,7 @@ import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SafetyReport
 import com.example.model.SavedListing
@@ -268,6 +271,17 @@ class MarketplaceViewModel(
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    val eligibleBuyerOrdersToRateAsSeller: StateFlow<Map<String, List<EscrowOrder>>> =
+        escrowOrdersState.map { state ->
+            if (state is UiState.Success) {
+                state.data
+                    .filter { it.statusEnum == EscrowStatus.RELEASED && it.sellerId == currentUserId && it.buyerId.isNotBlank() }
+                    .groupBy { it.buyerId }
+            } else {
+                emptyMap()
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
     val isAdmin: StateFlow<Boolean> =
         repository.observeIsAdmin()
             .catch { error ->
@@ -302,6 +316,21 @@ class MarketplaceViewModel(
                         val rootError = error.unwrapFirestoreOrRethrow()
                         Log.w(TAG, "Error observing verification queue", rootError)
                         emit(UiState.Error(rootError.message ?: "Failed to load verification requests"))
+                    }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
+
+    val moderationDisputedOrdersState: StateFlow<UiState<List<EscrowOrder>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (!admin) {
+                flowOf(UiState.Success(emptyList()))
+            } else {
+                repository.observeAllDisputedOrders()
+                    .map<List<EscrowOrder>, UiState<List<EscrowOrder>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val rootError = error.unwrapFirestoreOrRethrow()
+                        Log.w(TAG, "Error observing disputed orders", rootError)
+                        emit(UiState.Error(rootError.message ?: "Failed to load disputed orders"))
                     }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
@@ -437,6 +466,10 @@ class MarketplaceViewModel(
 
     val savedSearches: StateFlow<List<String>> =
         (preferencesStore?.preferencesFlow?.map { it.savedSearches } ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val customQuickReplies: StateFlow<List<String>> =
+        (preferencesStore?.preferencesFlow?.map { it.customQuickReplies } ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val recentlyViewedIds: StateFlow<List<String>> =
@@ -714,6 +747,23 @@ class MarketplaceViewModel(
         val store = preferencesStore ?: return
         viewModelScope.launch {
             runCatching { store.removeSavedSearch(query) }
+        }
+    }
+
+    fun addCustomQuickReply(text: String) {
+        val clean = text.trim().take(120)
+        if (clean.length < 3) return
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.addCustomQuickReply(clean) }
+                .onSuccess { _statusBanner.value = "Quick reply template saved" }
+        }
+    }
+
+    fun removeCustomQuickReply(text: String) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.removeCustomQuickReply(text) }
         }
     }
 
@@ -1132,6 +1182,24 @@ class MarketplaceViewModel(
         }
     }
 
+    fun computeComparablePriceGuidance(
+        category: ListingCategory,
+        currencyCode: String,
+        level2Category: String = "",
+        condition: String = "",
+        excludeListingId: String? = null
+    ): ComparablePriceGuidance {
+        val pool = (activeListingsState.value as? UiState.Success)?.data.orEmpty()
+        return ComparablePriceCalculator.calculate(
+            allListings = pool,
+            category = category,
+            currencyCode = currencyCode,
+            level2Category = level2Category,
+            condition = condition,
+            excludeListingId = excludeListingId
+        )
+    }
+
     fun createListing(
         title: String,
         description: String,
@@ -1156,6 +1224,9 @@ class MarketplaceViewModel(
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
         expiresAt: Timestamp? = null,
+        initialStatus: ListingStatus = ListingStatus.ACTIVE,
+        moderationFlagDetails: String? = null,
+        moderationReportReason: ReportReason = ReportReason.MISLEADING,
         onSuccess: (String) -> Unit
     ) {
         if (_isBusy.value) return
@@ -1191,15 +1262,29 @@ class MarketplaceViewModel(
                     safeZoneName = safeZoneName,
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     condition = condition,
-                    expiresAt = expiresAt
+                    expiresAt = expiresAt,
+                    initialStatus = initialStatus
                 )
                 result.onSuccess { newId ->
                     val resolvedCountry = countryCode.ifBlank {
                         profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
                     }
                     val resolvedCurrency = currencyCode.ifBlank { MarketplaceRegions.currencyCodeForCountry(resolvedCountry) }
+                    if (!moderationFlagDetails.isNullOrBlank()) {
+                        runCatching {
+                            repository.submitSafetyReport(
+                                targetType = ReportTargetType.LISTING,
+                                targetId = newId,
+                                targetLabel = title.trim().take(120),
+                                reason = moderationReportReason,
+                                details = moderationFlagDetails.trim().take(500)
+                            )
+                        }
+                    }
                     runCatching { preferencesStore?.clearListingDraft() }
                     _statusBanner.value = when {
+                        initialStatus == ListingStatus.PENDING ->
+                            "Listing saved as Pending and queued for human safety review."
                         promotionTier != PromotionTier.NONE && payOneTime ->
                             "Listing published! Paid ${promotionTier.badgeText} (${promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) logged as Pending Payment Verification."
                         promotionTier != PromotionTier.NONE ->
@@ -1244,6 +1329,8 @@ class MarketplaceViewModel(
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
         expiresAt: Timestamp? = null,
+        moderationFlagDetails: String? = null,
+        moderationReportReason: ReportReason = ReportReason.MISLEADING,
         onSuccess: () -> Unit
     ) {
         if (_isBusy.value) return
@@ -1276,7 +1363,22 @@ class MarketplaceViewModel(
                     expiresAt = expiresAt
                 )
                 res.onSuccess {
-                    _statusBanner.value = "Listing updated"
+                    if (!moderationFlagDetails.isNullOrBlank()) {
+                        runCatching {
+                            repository.submitSafetyReport(
+                                targetType = ReportTargetType.LISTING,
+                                targetId = listingId,
+                                targetLabel = title.trim().take(120),
+                                reason = moderationReportReason,
+                                details = moderationFlagDetails.trim().take(500)
+                            )
+                        }
+                    }
+                    _statusBanner.value = if (status == ListingStatus.PENDING) {
+                        "Listing updated as Pending for human safety review."
+                    } else {
+                        "Listing updated"
+                    }
                     onSuccess()
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Failed to update listing"
@@ -1306,6 +1408,33 @@ class MarketplaceViewModel(
                 throw e
             } catch (e: Exception) {
                 _statusBanner.value = e.localizedMessage ?: "Could not update status"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun toggleAwayMode(pauseAll: Boolean) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.setAwayMode(pauseAll)
+                res.onSuccess { count ->
+                    _statusBanner.value = if (pauseAll) {
+                        if (count > 0) "Away Mode enabled: paused $count active listing(s)."
+                        else "Away Mode checked: no active listings to pause."
+                    } else {
+                        if (count > 0) "Welcome back! Reactivated $count paused listing(s)."
+                        else "No paused listings to reactivate."
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not update Away Mode"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not update Away Mode"
             } finally {
                 _isBusy.value = false
             }
@@ -1420,6 +1549,7 @@ class MarketplaceViewModel(
         state: String = "",
         city: String = "",
         locality: String = "",
+        showLastSeen: Boolean = mySellerProfile.value?.showLastSeen ?: true,
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -1437,7 +1567,8 @@ class MarketplaceViewModel(
                     countryName = countryName,
                     state = state,
                     city = city,
-                    locality = locality
+                    locality = locality,
+                    showLastSeen = showLastSeen
                 )
                 res.onSuccess {
                     _statusBanner.value = "Seller profile updated"
@@ -1502,6 +1633,8 @@ class MarketplaceViewModel(
         locality: String = "",
         bannerUrl: String = "",
         logoUrl: String = "",
+        returnPolicy: String = "",
+        invoiceAvailable: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -1528,7 +1661,9 @@ class MarketplaceViewModel(
                     city = city,
                     locality = locality,
                     bannerUrl = bannerUrl,
-                    logoUrl = logoUrl
+                    logoUrl = logoUrl,
+                    returnPolicy = returnPolicy,
+                    invoiceAvailable = invoiceAvailable
                 )
                 res.onSuccess {
                     _statusBanner.value = "Business Page published!"
@@ -1596,6 +1731,8 @@ class MarketplaceViewModel(
         sentiment: ReviewSentiment,
         comment: String,
         listingTitle: String = "",
+        reasonTag: String = "",
+        reviewRole: ReviewRole = ReviewRole.SELLER_REVIEW,
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -1611,7 +1748,9 @@ class MarketplaceViewModel(
                     rating = rating,
                     sentiment = sentiment,
                     comment = comment,
-                    listingTitle = listingTitle
+                    listingTitle = listingTitle,
+                    reasonTag = reasonTag,
+                    reviewRole = reviewRole
                 )
                 res.onSuccess {
                     loadSellerAndBusiness(targetUserId, _viewedBusinessPage.value?.id)
@@ -1624,6 +1763,34 @@ class MarketplaceViewModel(
                 throw e
             } catch (e: Exception) {
                 _statusBanner.value = e.localizedMessage ?: "Could not submit review"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun replyToProfileReview(
+        targetUserId: String,
+        reviewId: String,
+        replyText: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.replyToProfileReview(targetUserId, reviewId, replyText)
+                res.onSuccess {
+                    loadSellerAndBusiness(targetUserId, _viewedBusinessPage.value?.id)
+                    _statusBanner.value = "Public reply posted"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not post reply"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not post reply"
             } finally {
                 _isBusy.value = false
             }
@@ -1861,14 +2028,33 @@ class MarketplaceViewModel(
     fun advanceEscrowOrder(
         order: EscrowOrder,
         nextStatus: EscrowStatus,
-        safeZoneName: String? = null
+        safeZoneName: String? = null,
+        enteredPin: String? = null,
+        disputeReason: String = ""
     ) {
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val res = repository.advanceEscrowOrder(order, nextStatus, safeZoneName)
+                val res = repository.advanceEscrowOrder(
+                    order = order,
+                    nextStatus = nextStatus,
+                    safeZoneName = safeZoneName,
+                    enteredPin = enteredPin,
+                    disputeReason = disputeReason
+                )
                 res.onSuccess {
+                    if (nextStatus == EscrowStatus.DISPUTED && disputeReason.isNotBlank()) {
+                        runCatching {
+                            repository.submitSafetyReport(
+                                targetType = ReportTargetType.LISTING,
+                                targetId = order.listingId,
+                                targetLabel = order.listingTitle.take(120),
+                                reason = ReportReason.MISLEADING,
+                                details = "Order ${order.id} disputed: ${disputeReason.trim()}".take(500)
+                            )
+                        }
+                    }
                     _statusBanner.value = "Meetup order updated: ${nextStatus.label}"
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Could not update meetup order"
@@ -1877,6 +2063,31 @@ class MarketplaceViewModel(
                 throw e
             } catch (e: Exception) {
                 _statusBanner.value = e.localizedMessage ?: "Could not update meetup order"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun resolveDisputedOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        resolutionNote: String
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.resolveDisputedOrder(order, nextStatus, resolutionNote)
+                res.onSuccess {
+                    _statusBanner.value = "Dispute resolved as ${nextStatus.label}"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to resolve disputed order"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to resolve disputed order"
             } finally {
                 _isBusy.value = false
             }

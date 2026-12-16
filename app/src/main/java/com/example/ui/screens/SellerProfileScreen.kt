@@ -125,7 +125,16 @@ fun SellerStudioScreen(
     onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)? = null,
     onDeleteAccountClick: () -> Unit = {},
     recentlyViewedListings: List<Listing> = emptyList(),
-    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> }
+    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> },
+    onReplyToReview: (reviewId: String, replyText: String) -> Unit = { _, _ -> },
+    onToggleAwayMode: (Boolean) -> Unit = {},
+    onUpdateSellerProfileWithPrivacy: ((String, String, String, String, Double?, Double?, RegionSelection, Boolean) -> Unit)? = null,
+    onSaveBusinessPageWithPolicy: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean) -> Unit)? = null,
+    eligibleBuyerOrdersToRateAsSeller: Map<String, List<EscrowOrder>> = emptyMap(),
+    onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit = { _, _, _, _, _, _ -> },
+    moderationDisputedOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
+    onResolveDisputedOrder: (EscrowOrder, EscrowStatus, String) -> Unit = { _, _, _ -> },
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -285,7 +294,8 @@ fun SellerStudioScreen(
                     )
                     LastSeenLabel(
                         timestamp = profile.effectiveLastSeen,
-                        modifier = Modifier.padding(vertical = 4.dp)
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        showLastSeen = profile.showLastSeen
                     )
                 }
 
@@ -329,7 +339,8 @@ fun SellerStudioScreen(
                 onDropListingPrice = onDropListingPrice,
                 onDuplicateListing = onDuplicateListing,
                 onBoostClick = { pendingBoostListing = it },
-                onDeleteClick = { pendingDeleteListing = it }
+                onDeleteClick = { pendingDeleteListing = it },
+                onToggleAwayMode = onToggleAwayMode
             )
 
             1 -> SellerStudioSavedTab(
@@ -344,7 +355,11 @@ fun SellerStudioScreen(
                 profileReviewsState = profileReviewsState,
                 reviewFilter = reviewFilter,
                 onSelectReviewFilter = { reviewFilter = it },
-                onOpenVerificationDialog = { showVerificationDialog = true }
+                onOpenVerificationDialog = { showVerificationDialog = true },
+                isBusy = isBusy,
+                onReplyToReview = onReplyToReview,
+                eligibleBuyerOrdersToRateAsSeller = eligibleBuyerOrdersToRateAsSeller,
+                onRateBuyer = onRateBuyer
             )
 
             3 -> SellerStudioBizPlanTab(
@@ -378,7 +393,10 @@ fun SellerStudioScreen(
                 onSignOutClick = onSignOutClick,
                 onOpenPrivacyNotice = { showPrivacyNoticeDialog = true },
                 onOpenDeleteAccountConfirm = { showDeleteAccountConfirm = true },
-                onModerateReportedListing = onModerateReportedListing
+                onModerateReportedListing = onModerateReportedListing,
+                moderationDisputedOrdersState = moderationDisputedOrdersState,
+                onResolveDisputedOrder = onResolveDisputedOrder,
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
             )
         }
     }
@@ -439,6 +457,12 @@ fun SellerStudioScreen(
             onSave = { name, bio, hood, rate, lat, lon, region ->
                 showEditProfileDialog = false
                 onUpdateSellerProfile(name, bio, hood, rate, lat, lon, region)
+            },
+            onSaveWithPrivacy = onUpdateSellerProfileWithPrivacy?.let { handler ->
+                { name, bio, hood, rate, lat, lon, region, showLastSeen ->
+                    showEditProfileDialog = false
+                    handler(name, bio, hood, rate, lat, lon, region, showLastSeen)
+                }
             }
         )
     }
@@ -456,6 +480,12 @@ fun SellerStudioScreen(
                 { name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo ->
                     showBusinessEditorDialog = false
                     handler(name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo)
+                }
+            },
+            onSaveBusinessPageWithPolicy = onSaveBusinessPageWithPolicy?.let { handler ->
+                { name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable ->
+                    showBusinessEditorDialog = false
+                    handler(name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable)
                 }
             }
         )

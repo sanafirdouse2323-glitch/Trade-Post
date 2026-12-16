@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.ai.PhotoQualityAnalyzer
+import com.example.ai.TradePostAiService
 import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
 import com.example.location.LocationHelper
@@ -9,6 +11,7 @@ import com.example.model.BusinessPage
 import com.example.model.CategoryInspectionChecklist
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
+import com.example.model.ComparablePriceCalculator
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
@@ -20,6 +23,7 @@ import com.example.model.CategorySelection
 import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
+import com.example.model.ModerationRiskLevel
 import com.example.model.MonetizationPlan
 import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
@@ -27,7 +31,9 @@ import com.example.model.ProfileReview
 import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
+import com.example.model.ReviewReasonTag
 import com.example.model.ReviewSentiment
+import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
@@ -833,6 +839,205 @@ class ExampleUnitTest {
         assertFalse(vm.isBusy.value)
         assertNotNull(vm.statusBanner.value)
     }
+
+    @Test
+    fun comparablePriceCalculator_enforcesMinimumFiveComparablesAndNonGuaranteeDisclaimer() {
+        val samplePrices = listOf(100.0, 120.0, 150.0, 200.0)
+        val tooFew = samplePrices.mapIndexed { idx, p ->
+            Listing(
+                id = "c_$idx",
+                category = ListingCategory.PRODUCTS.name,
+                currencyCode = "USD",
+                price = p,
+                priceType = PriceType.FIXED.name,
+                status = ListingStatus.ACTIVE.name
+            )
+        }
+        val insufficient = ComparablePriceCalculator.calculate(
+            allListings = tooFew,
+            category = ListingCategory.PRODUCTS,
+            currencyCode = "USD"
+        )
+        assertFalse(insufficient.isReliable)
+        assertEquals(4, insufficient.sampleCount)
+        assertNull(insufficient.lowPrice)
+        assertNull(insufficient.medianPrice)
+        assertNull(insufficient.highPrice)
+        assertTrue(insufficient.disclaimer.contains("not enough comparable", ignoreCase = true))
+
+        val enoughListings = tooFew + listOf(
+            Listing(
+                id = "c_5",
+                category = ListingCategory.PRODUCTS.name,
+                currencyCode = "USD",
+                price = 250.0,
+                priceType = PriceType.FIXED.name,
+                status = ListingStatus.ACTIVE.name
+            ),
+            Listing(
+                id = "c_free_ignored",
+                category = ListingCategory.PRODUCTS.name,
+                currencyCode = "USD",
+                price = 0.0,
+                priceType = PriceType.FREE.name,
+                status = ListingStatus.ACTIVE.name
+            ),
+            Listing(
+                id = "c_self_excluded",
+                category = ListingCategory.PRODUCTS.name,
+                currencyCode = "USD",
+                price = 9999.0,
+                priceType = PriceType.FIXED.name,
+                status = ListingStatus.ACTIVE.name
+            )
+        )
+        val reliable = ComparablePriceCalculator.calculate(
+            allListings = enoughListings,
+            category = ListingCategory.PRODUCTS,
+            currencyCode = "USD",
+            excludeListingId = "c_self_excluded"
+        )
+        assertTrue(reliable.isReliable)
+        assertEquals(5, reliable.sampleCount)
+        assertEquals(120.0, reliable.lowPrice!!, 0.01)
+        assertEquals(150.0, reliable.medianPrice!!, 0.01)
+        assertEquals(200.0, reliable.highPrice!!, 0.01)
+        assertTrue(reliable.disclaimer.contains("not a guaranteed", ignoreCase = true))
+    }
+
+    @Test
+    fun photoQualityAnalyzer_computesSharpnessBrightnessDHashAndDuplicates() {
+        val w = 160
+        val h = 160
+        val blurryLuma = FloatArray(w * h) { 110f }
+        assertTrue(PhotoQualityAnalyzer.computeLaplacianSharpness(blurryLuma, w, h) < 1.0)
+
+        val sharpLuma = FloatArray(w * h) { idx ->
+            val x = idx % w
+            val y = idx / w
+            if ((x / 4 + y / 4) % 2 == 0) 20f else 220f
+        }
+        assertTrue(PhotoQualityAnalyzer.computeLaplacianSharpness(sharpLuma, w, h) > 25.0)
+        assertEquals(120.0, PhotoQualityAnalyzer.computeMeanBrightness(sharpLuma), 2.0)
+
+        val grayGradientA = FloatArray(72) { idx -> ((idx % 9) * 28).toFloat() }
+        val grayGradientB = FloatArray(72) { idx -> (255 - (idx % 9) * 28).toFloat() }
+        val dHashA = PhotoQualityAnalyzer.computeDHash(grayGradientA)
+        val dHashB = PhotoQualityAnalyzer.computeDHash(grayGradientB)
+        assertEquals(0, PhotoQualityAnalyzer.hammingDistance(dHashA, dHashA))
+        assertTrue(PhotoQualityAnalyzer.hammingDistance(dHashA, dHashB) > 0)
+
+        val blurryReport = PhotoQualityAnalyzer.evaluateMetricsForSlot(
+            slotIndex = 0,
+            width = 180,
+            height = 140,
+            sharpnessScore = 8.0,
+            meanBrightness = 25.0,
+            sha256 = "abc",
+            dHash = 123L,
+            seenDraftSha256s = mapOf("abc" to 1),
+            seenDraftDHashes = emptyList(),
+            existingCatalogSha256s = emptySet(),
+            existingCatalogDHashes = emptyList()
+        )
+        assertTrue(blurryReport.isBlurry)
+        assertTrue(blurryReport.isDuplicate)
+        assertTrue(blurryReport.issues.any { it.code == "LOW_RESOLUTION" })
+        assertTrue(blurryReport.issues.any { it.code == "LOW_LIGHT" })
+
+        val cleanReport = PhotoQualityAnalyzer.evaluateMetricsForSlot(
+            slotIndex = 0,
+            width = 1200,
+            height = 900,
+            sharpnessScore = 140.0,
+            meanBrightness = 128.0,
+            sha256 = "unique",
+            dHash = 999L,
+            seenDraftSha256s = emptyMap(),
+            seenDraftDHashes = emptyList(),
+            existingCatalogSha256s = emptySet(),
+            existingCatalogDHashes = emptyList()
+        )
+        assertFalse(cleanReport.hasIssues)
+    }
+
+    @Test
+    fun tradePostAiService_offlineModeration_queuesHighRiskPendingWithoutAutoBan() {
+        val suspicious = TradePostAiService.evaluatePublishModerationOffline(
+            title = "iPhone 15 Pro wire transfer only",
+            description = "Message me on w h a t s a p p and pay gift card bit.ly/fastpay",
+            price = 250.0,
+            existingListings = emptyList(),
+            editingListingId = null
+        )
+        assertEquals(ModerationRiskLevel.HIGH_RISK, suspicious.riskLevel)
+        assertEquals(ListingStatus.PENDING, suspicious.recommendedStatus)
+        assertTrue(suspicious.requiresHumanReview)
+        assertTrue(suspicious.reasons.isNotEmpty())
+
+        val safe = TradePostAiService.evaluatePublishModerationOffline(
+            title = "Solid Pine Bookshelf",
+            description = "Clean 4-shelf wooden bookcase, ready for daytime lobby pickup.",
+            price = 65.0,
+            existingListings = emptyList(),
+            editingListingId = null
+        )
+        assertEquals(ModerationRiskLevel.SAFE, safe.riskLevel)
+        assertEquals(ListingStatus.ACTIVE, safe.recommendedStatus)
+        assertFalse(safe.requiresHumanReview)
+    }
+
+    @Test
+    fun viewModel_moderatedPendingAutoReport_andSingleReviewReply_workCorrectly() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val myAdsCollector = backgroundScope.launch { vm.myListingsState.collect {} }
+        val reviewsCollector = backgroundScope.launch { vm.myProfileReviewsState.collect {} }
+
+        var pendingId = ""
+        vm.createListing(
+            title = "Flagged Item",
+            description = "Testing automatic moderation queue",
+            category = ListingCategory.PRODUCTS,
+            price = 100.0,
+            priceType = PriceType.FIXED,
+            locationName = "Downtown",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE,
+            initialStatus = ListingStatus.PENDING,
+            moderationFlagDetails = "Off-platform link detected",
+            moderationReportReason = ReportReason.MISLEADING
+        ) { pendingId = it }
+
+        val created = (vm.myListingsState.value as UiState.Success).data.first { it.id == pendingId }
+        assertEquals(ListingStatus.PENDING, created.statusEnum)
+        assertEquals(1, repo.submittedSafetyReports.size)
+        assertEquals("OPEN", repo.submittedSafetyReports.first().status)
+
+        repo.addCompletedReviewForSelf(
+            ProfileReview(
+                id = "rev_1",
+                targetUserId = "local_member",
+                reviewerId = "buyer_1",
+                reviewerName = "Buyer One",
+                orderId = "ord_99",
+                rating = 2,
+                sentiment = ReviewSentiment.NEGATIVE.name,
+                reasonTag = ReviewReasonTag.LATE_NO_SHOW.name,
+                comment = "Arrived 20 minutes late to meetup."
+            )
+        )
+        vm.replyToProfileReview("local_member", "rev_1", "Sorry about transit delay, thanks for meeting.")
+        val firstRev = (vm.myProfileReviewsState.value as UiState.Success).data.first { it.id == "rev_1" }
+        assertEquals("Sorry about transit delay, thanks for meeting.", firstRev.sellerReply)
+
+        vm.replyToProfileReview("local_member", "rev_1", "Second attempt should fail")
+        assertEquals("Seller reply already posted for this review", vm.statusBanner.value)
+
+        myAdsCollector.cancel()
+        reviewsCollector.cancel()
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -911,6 +1116,7 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     private val verificationRequests = MutableStateFlow<List<VerificationRequest>>(emptyList())
     private val checkoutReceipts = MutableStateFlow<List<CheckoutReceipt>>(emptyList())
     private val escrowOrders = MutableStateFlow<List<EscrowOrder>>(emptyList())
+    val submittedSafetyReports = mutableListOf<SafetyReport>()
     private var idSeq = 1
 
     override fun observeActiveListings(): Flow<List<Listing>> =
@@ -1141,7 +1347,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        initialStatus: ListingStatus
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -1172,6 +1379,7 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 buyerProtectionEnabled = buyerProtectionEnabled,
                 condition = condition,
                 expiresAt = expiresAt,
+                status = initialStatus.name,
                 promotionTier = boostedTier.name,
                 promoted = boostedTier != PromotionTier.NONE,
                 premiumPaymentMode = mode.name,
@@ -1296,7 +1504,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         rating: Int,
         sentiment: ReviewSentiment,
         comment: String,
-        listingTitle: String
+        listingTitle: String,
+        reasonTag: String
     ): Result<Unit> {
         if (throwOnReview) throw IllegalStateException("Unexpected review failure")
         val order = escrowOrders.value.firstOrNull { it.id == orderId }
@@ -1316,10 +1525,35 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
             orderId = orderId,
             rating = rating,
             sentiment = sentiment.name,
+            reasonTag = reasonTag,
             comment = comment,
             listingTitle = listingTitle
         )
         reviews.update { it + rev }
+        return Result.success(Unit)
+    }
+
+    fun addCompletedReviewForSelf(review: ProfileReview) {
+        reviews.update { it + review }
+    }
+
+    override suspend fun replyToProfileReview(
+        targetUserId: String,
+        reviewId: String,
+        replyText: String
+    ): Result<Unit> {
+        val clean = replyText.trim()
+        if (clean.length < 2) return Result.failure(IllegalArgumentException("Reply too short"))
+        val existing = reviews.value.firstOrNull { it.id == reviewId && it.targetUserId == uid }
+            ?: return Result.failure(IllegalStateException("Review not found"))
+        if (existing.sellerReply.isNotBlank()) {
+            return Result.failure(IllegalStateException("Seller reply already posted for this review"))
+        }
+        reviews.update { list ->
+            list.map {
+                if (it.id == reviewId) it.copy(sellerReply = clean) else it
+            }
+        }
         return Result.success(Unit)
     }
 
@@ -1410,7 +1644,19 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         targetLabel: String,
         reason: ReportReason,
         details: String
-    ): Result<Unit> = Result.success(Unit)
+    ): Result<Unit> {
+        submittedSafetyReports += SafetyReport(
+            id = "rep_${idSeq++}",
+            reporterId = uid,
+            targetType = targetType.name,
+            targetId = targetId,
+            targetLabel = targetLabel,
+            reason = reason.name,
+            details = details,
+            status = "OPEN"
+        )
+        return Result.success(Unit)
+    }
 
     override suspend fun blockUser(blockedUserId: String, blockedName: String, reason: String): Result<Unit> {
         blockedUsers.update {

@@ -78,7 +78,8 @@ internal fun SellerStudioMyAdsTab(
     onDropListingPrice: (Listing) -> Unit,
     onDuplicateListing: (Listing) -> Unit,
     onBoostClick: (Listing) -> Unit,
-    onDeleteClick: (Listing) -> Unit
+    onDeleteClick: (Listing) -> Unit,
+    onToggleAwayMode: (Boolean) -> Unit = {}
 ) {
     val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
     var statusFilter by remember { mutableStateOf(MyAdsStatusFilter.ALL) }
@@ -135,6 +136,48 @@ internal fun SellerStudioMyAdsTab(
         }
 
         if (myItems.isNotEmpty()) {
+            val hasActive = myItems.any { it.effectiveStatusEnum() == ListingStatus.ACTIVE }
+            val hasPaused = myItems.any { it.effectiveStatusEnum() == ListingStatus.PAUSED }
+            if (hasActive || hasPaused) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Away Mode", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (hasActive) "Temporarily pause all active ads while away" else "Resume paused ads back to Discover",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { onToggleAwayMode(hasActive) },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("studio_away_mode_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (hasActive) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (hasActive) "Pause All" else "Resume Ads", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(MyAdsStatusFilter.entries) { filter ->

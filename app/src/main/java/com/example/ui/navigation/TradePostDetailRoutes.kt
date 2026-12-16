@@ -246,7 +246,10 @@ internal fun SellerStudioRoute(
             }
         },
         recentlyViewedListings = recentlyViewedListings,
-        onModerateReportedListing = viewModel::moderateReportedListing
+        onModerateReportedListing = viewModel::moderateReportedListing,
+        onReplyToReview = { reviewId, replyText ->
+            viewModel.replyToProfileReview(currentUserId, reviewId, replyText)
+        }
     )
 }
 
@@ -415,13 +418,7 @@ internal fun ListingDetailRoute(
         },
         onRequestEscrow = { safeZone -> viewModel.createEscrowOrder(listing, safeZone) },
         onAdvanceEscrow = { order, nextStatus -> viewModel.advanceEscrowOrder(order, nextStatus) },
-        galleryPhotos = viewedListingGalleryPhotos,
-        onAskAiValuation = {
-            onNavigateSingleTop(TradePostDestinations.aiStudio(AiStudioTab.MATCH_GROUND, listing.title))
-        },
-        onAskAiMeetup = {
-            onNavigateSingleTop(TradePostDestinations.aiStudio(AiStudioTab.MATCH_GROUND, listing.formattedLocation))
-        }
+        galleryPhotos = viewedListingGalleryPhotos
     )
 }
 
@@ -437,12 +434,14 @@ internal fun PostListingRoute(
         aiViewModel.clearListingAnalysis()
         aiViewModel.clearVisualCondition()
         aiViewModel.clearListingSafetyCheck()
+        aiViewModel.clearPhotoAssistance()
     }
     DisposableEffect(Unit) {
         onDispose {
             aiViewModel.clearListingAnalysis()
             aiViewModel.clearVisualCondition()
             aiViewModel.clearListingSafetyCheck()
+            aiViewModel.clearPhotoAssistance()
         }
     }
 
@@ -455,12 +454,17 @@ internal fun PostListingRoute(
     val aiListingAnalysisState by aiViewModel.listingAnalysisState.collectAsStateWithLifecycle()
     val visualConditionState by aiViewModel.visualConditionState.collectAsStateWithLifecycle()
     val listingSafetyState by aiViewModel.listingSafetyState.collectAsStateWithLifecycle()
+    val onDevicePhotoReports by aiViewModel.onDevicePhotoReportsState.collectAsStateWithLifecycle()
+    val photoAssistanceState by aiViewModel.photoAssistanceState.collectAsStateWithLifecycle()
 
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
     val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
     val duplicateFrom = if (existing == null && duplicateId != null) myList.firstOrNull { it.id == duplicateId } else null
     val sourceRegionListing = existing ?: duplicateFrom
+    val otherSellerPhotoRefs = remember(myList, existing?.id) {
+        myList.filter { it.id != existing?.id }.flatMap { it.photoUrls }
+    }
 
     val defaultRegion = remember(
         sourceRegionListing,
@@ -666,6 +670,94 @@ internal fun PostListingRoute(
                 expiresAt = expiresAt,
                 onSuccess = onBack
             )
+        },
+        onDevicePhotoReports = onDevicePhotoReports,
+        photoAssistanceState = photoAssistanceState,
+        onRunOnDevicePhotoChecks = { refs ->
+            aiViewModel.runOnDevicePhotoChecks(refs, otherSellerPhotoRefs)
+        },
+        onAnalyzeListingPhotos = { refs, cat, titleVal ->
+            aiViewModel.analyzeListingPhotosWithAi(refs, otherSellerPhotoRefs, cat, titleVal)
+        },
+        onClearPhotoAssistance = aiViewModel::clearPhotoAssistance,
+        comparablePriceGuidanceFor = { cat, curr, l2, cond, exId ->
+            viewModel.computeComparablePriceGuidance(cat, curr, l2, cond, exId)
+        },
+        onEvaluatePublishModeration = { t, d, cat, priceVal, curr, edId, cond, bmp, ovNote, unconfirmedMismatch ->
+            aiViewModel.evaluatePublishModeration(
+                title = t,
+                description = d,
+                category = cat,
+                price = priceVal,
+                currencyCode = curr,
+                existingListings = allActive,
+                editingListingId = edId,
+                selectedCondition = cond,
+                photoBitmap = bmp,
+                sellerOverrideNote = ovNote,
+                unconfirmedVisualMismatch = unconfirmedMismatch
+            )
+        },
+        onSubmitModeratedNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt, initialStatus, flagDetails, flagReason ->
+            viewModel.createListing(
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                promotionTier = tier,
+                payOneTime = payOneTime,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                initialStatus = initialStatus,
+                moderationFlagDetails = flagDetails,
+                moderationReportReason = flagReason,
+                onSuccess = { onBack() }
+            )
+        },
+        onSubmitModeratedExisting = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt, flagDetails, flagReason ->
+            viewModel.updateListing(
+                listingId = id,
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                status = st,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                moderationFlagDetails = flagDetails,
+                moderationReportReason = flagReason,
+                onSuccess = onBack
+            )
         }
     )
 }
@@ -754,6 +846,16 @@ internal fun StorefrontRoute(
                 rating = rating,
                 sentiment = sentiment,
                 comment = comment
+            )
+        },
+        onSubmitReviewWithReason = { orderId, rating, sentiment, comment, reasonTag ->
+            viewModel.submitProfileReview(
+                targetUserId = sellerId,
+                orderId = orderId,
+                rating = rating,
+                sentiment = sentiment,
+                comment = comment,
+                reasonTag = reasonTag
             )
         },
         sellerTrustState = aiSellerTrustState,

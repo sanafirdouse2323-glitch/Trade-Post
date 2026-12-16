@@ -91,10 +91,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `discover header post ai and empty action buttons respond to clicks`() {
+    fun `discover header gps and empty action buttons respond to clicks`() {
         var postClicks = 0
         var seedClicks = 0
-        var aiClicks = 0
         composeRule.setContent {
             TradePostTheme {
                 DiscoverScreen(
@@ -111,13 +110,12 @@ class ExampleRobolectricTest {
                     onListingClick = {},
                     onToggleSave = {},
                     onPostListingClick = { postClicks++ },
-                    onSeedStarterClick = { seedClicks++ },
-                    onOpenAiStudio = { _, _ -> aiClicks++ }
+                    onSeedStarterClick = { seedClicks++ }
                 )
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("header_ai_button").performClick()
+        composeRule.onNodeWithTag("header_ai_button").assertDoesNotExist()
         composeRule.onNodeWithTag("gps_nearby_button").assertIsDisplayed()
         composeRule.onNodeWithTag("header_post_button").assertDoesNotExist()
         composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(1)
@@ -125,7 +123,6 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("empty_post_listing_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("seed_starter_listings_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(1, aiClicks)
         assertEquals(1, postClicks)
         assertEquals(1, seedClicks)
     }
