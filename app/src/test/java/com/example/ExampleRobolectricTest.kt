@@ -110,7 +110,8 @@ class ExampleRobolectricTest {
                     onListingClick = {},
                     onToggleSave = {},
                     onPostListingClick = { postClicks++ },
-                    onSeedStarterClick = { seedClicks++ }
+                    onSeedStarterClick = { seedClicks++ },
+                    showStarterCatalogAction = true
                 )
             }
         }
