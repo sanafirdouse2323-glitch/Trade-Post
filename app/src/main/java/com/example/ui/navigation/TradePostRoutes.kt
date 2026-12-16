@@ -8,6 +8,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessDirectoryScreen
 import com.example.ui.screens.DiscoverScreen
+import com.example.data.local.LocalMarketplaceRepository
 import com.example.ui.screens.MessagesInboxScreen
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
@@ -76,6 +77,7 @@ internal fun DiscoverRoute(
         onToggleSave = viewModel::toggleSaveListing,
         onPostListingClick = { onNavigateSingleTop(TradePostDestinations.postListing()) },
         onSeedStarterClick = viewModel::seedStarterCatalog,
+        showStarterCatalogAction = currentUserId == LocalMarketplaceRepository.LOCAL_GUEST_UID,
         sellersById = allSellersMap,
         onGpsResolved = viewModel::setGpsLocation,
         onClearGps = viewModel::clearGpsLocation,
