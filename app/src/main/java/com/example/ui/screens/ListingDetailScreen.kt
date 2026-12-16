@@ -156,6 +156,10 @@ fun ListingDetailScreen(
     val context = LocalContext.current
     // Use the effective status so an ACTIVE listing whose expiry time has passed is not contactable.
     val effectiveListingStatus = listing.effectiveStatusEnum()
+    val canContactSeller = !isOwnListing && (
+        effectiveListingStatus == ListingStatus.ACTIVE ||
+            effectiveListingStatus == ListingStatus.RESERVED
+        )
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
@@ -375,12 +379,15 @@ fun ListingDetailScreen(
             ListingPhotoGalleryCard(
                 listing = listing,
                 galleryPhotos = galleryPhotos,
+                canRequestPhotosInChat = canContactSeller,
                 onRequestPhotosInChat = {
-                    if (existingConversationId != null) {
-                        onOpenExistingChat(existingConversationId)
-                    } else if (!isOwnListing) {
-                        includeOfferInitially = false
-                        showInquiryDialog = true
+                    if (canContactSeller) {
+                        if (existingConversationId != null) {
+                            onOpenExistingChat(existingConversationId)
+                        } else {
+                            includeOfferInitially = false
+                            showInquiryDialog = true
+                        }
                     }
                 }
             )
