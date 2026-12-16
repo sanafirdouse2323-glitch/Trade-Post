@@ -5,10 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.LocalMarketplaceRepository
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessDirectoryScreen
 import com.example.ui.screens.DiscoverScreen
-import com.example.data.local.LocalMarketplaceRepository
 import com.example.ui.screens.MessagesInboxScreen
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
