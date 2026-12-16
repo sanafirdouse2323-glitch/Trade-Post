@@ -154,6 +154,8 @@ fun ListingDetailScreen(
     var showBlockDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    // Use the effective status so an ACTIVE listing whose expiry time has passed is not contactable.
+    val effectiveListingStatus = listing.effectiveStatusEnum()
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
@@ -284,7 +286,10 @@ fun ListingDetailScreen(
                                 Text("Remove Sold Listing")
                             }
                         }
-                    } else {
+                    } else if (
+                        effectiveListingStatus == ListingStatus.ACTIVE ||
+                        effectiveListingStatus == ListingStatus.RESERVED
+                    ) {
                         OutlinedButton(
                             onClick = {
                                 includeOfferInitially = true
@@ -318,6 +323,39 @@ fun ListingDetailScreen(
                             Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(if (existingConversationId != null) "Open Chat" else "Message Seller")
+                        }
+                    } else {
+                        val unavailableMessage = when (effectiveListingStatus) {
+                            ListingStatus.PENDING -> "This listing is awaiting review."
+                            ListingStatus.PAUSED -> "The seller has paused this listing."
+                            ListingStatus.SOLD -> "This listing has been sold."
+                            ListingStatus.EXPIRED -> "This listing has expired."
+                            else -> "This listing is no longer available."
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("listing_unavailable_notice")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = unavailableMessage,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Offers and messaging are unavailable for this listing.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -408,10 +446,10 @@ fun ListingDetailScreen(
                                 )
                             }
                         }
-                        if (listing.statusEnum != ListingStatus.ACTIVE) {
+                        if (effectiveListingStatus != ListingStatus.ACTIVE) {
                             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(50)) {
                                 Text(
-                                    text = listing.statusEnum.label,
+                                    text = effectiveListingStatus.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
