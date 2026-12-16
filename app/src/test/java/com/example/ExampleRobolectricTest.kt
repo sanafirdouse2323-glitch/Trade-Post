@@ -1652,6 +1652,7 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("listing_unavailable_notice").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithText("Make Offer").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("Message Seller").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("request_live_photos_button").assertDoesNotExist()
         composeRule.onNodeWithText("This listing has expired.").assertIsDisplayed()
     }
 
