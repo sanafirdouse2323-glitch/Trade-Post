@@ -57,6 +57,7 @@ internal fun DiscoverRoute(
     val savedSearches by viewModel.savedSearches.collectAsStateWithLifecycle()
     val hasMoreListings by viewModel.hasMoreListings.collectAsStateWithLifecycle()
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
+    val recentlyViewedListings by viewModel.recentlyViewedListings.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
@@ -112,7 +113,8 @@ internal fun DiscoverRoute(
                 postedWithin = postedWithin
             )
         },
-        isLoadingMore = isLoadingMore
+        isLoadingMore = isLoadingMore,
+        recentlyViewedListings = recentlyViewedListings
     )
 }
 
