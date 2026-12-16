@@ -210,15 +210,6 @@ internal fun ChatListingContextStrip(
             }
         }
     }
-
-    if (showManageTemplates) {
-        ManageQuickRepliesDialog(
-            customReplies = customQuickReplies,
-            onAddReply = onAddCustomQuickReply,
-            onRemoveReply = onRemoveCustomQuickReply,
-            onDismiss = { showManageTemplates = false }
-        )
-    }
 }
 
 @Composable
@@ -985,6 +976,15 @@ internal fun ChatComposerBar(
                 }
             }
         }
+    }
+
+    if (showManageTemplates) {
+        ManageQuickRepliesDialog(
+            customReplies = customQuickReplies,
+            onAddReply = onAddCustomQuickReply,
+            onRemoveReply = onRemoveCustomQuickReply,
+            onDismiss = { showManageTemplates = false }
+        )
     }
 }
 

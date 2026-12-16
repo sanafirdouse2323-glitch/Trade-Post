@@ -195,6 +195,20 @@ fun BusinessStorefrontScreen(
     val shownReviews = remember(liveReviews, reviewFilter) {
         if (reviewFilter == null) liveReviews else liveReviews.filter { it.sentimentEnum == reviewFilter }
     }
+    val availableCategories = remember(sellerListings) {
+        sellerListings.map { it.categoryEnum }.distinct()
+    }
+    val filteredCatalog = remember(sellerListings, catalogQuery, catalogCategoryFilter) {
+        val q = catalogQuery.trim().lowercase(Locale.US)
+        sellerListings.filter { item ->
+            val matchesCategory = catalogCategoryFilter == null || item.categoryEnum == catalogCategoryFilter
+            val matchesQuery = q.isEmpty() ||
+                item.title.lowercase(Locale.US).contains(q) ||
+                item.description.lowercase(Locale.US).contains(q) ||
+                item.categoryBreadcrumb.lowercase(Locale.US).contains(q)
+            matchesCategory && matchesQuery
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -294,21 +308,6 @@ fun BusinessStorefrontScreen(
                         listings = featuredCatalog,
                         onListingClick = onListingClick
                     )
-                }
-            }
-
-            val availableCategories = remember(sellerListings) {
-                sellerListings.map { it.categoryEnum }.distinct()
-            }
-            val filteredCatalog = remember(sellerListings, catalogQuery, catalogCategoryFilter) {
-                val q = catalogQuery.trim().lowercase(Locale.US)
-                sellerListings.filter { item ->
-                    val matchesCategory = catalogCategoryFilter == null || item.categoryEnum == catalogCategoryFilter
-                    val matchesQuery = q.isEmpty() ||
-                        item.title.lowercase(Locale.US).contains(q) ||
-                        item.description.lowercase(Locale.US).contains(q) ||
-                        item.categoryBreadcrumb.lowercase(Locale.US).contains(q)
-                    matchesCategory && matchesQuery
                 }
             }
 
@@ -1095,6 +1094,7 @@ private fun StorefrontReviewDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileReviewCard(
     review: ProfileReview,

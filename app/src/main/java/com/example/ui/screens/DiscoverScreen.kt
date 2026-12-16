@@ -436,7 +436,7 @@ fun DiscoverScreen(
                                         item.description.lowercase().contains(q) ||
                                         item.locationName.lowercase().contains(q) ||
                                         item.categoryBreadcrumb.lowercase().contains(q) ||
-                                        item.seoTags.any { tag -> tag.lowercase().contains(q) }
+                                        item.tags.any { tag -> tag.lowercase().contains(q) }
                                 }
                             }
                         }
