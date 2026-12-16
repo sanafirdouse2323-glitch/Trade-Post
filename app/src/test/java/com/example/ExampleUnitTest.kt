@@ -1038,8 +1038,27 @@ class ExampleUnitTest {
         myAdsCollector.cancel()
         reviewsCollector.cancel()
     }
-}
+    @Test
+    fun viewModel_doesNotCreateSampleListingsForCloudAccounts() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(
+            repository = repo,
+            currentUserId = "cloud_user_123",
+            currentUserDisplayName = "Cloud Seller",
+            computeDispatcher = testDispatcher,
+            searchDebounceMs = 0L
+        )
 
+        vm.seedStarterCatalog()
+
+        assertEquals(0, repo.seedStarterCatalogCalls)
+        assertEquals(
+            "Sample listings are only available in local demo mode. Publish a real listing instead.",
+            vm.statusBanner.value
+        )
+    }
+}
+ 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
     var throwOnCreateListing = false
     var failStartInquiry = false
@@ -1047,6 +1066,7 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
     var failSendMessage = false
     var deleteMyAccountCalled = false
     private val uid = "local_member"
+    var seedStarterCatalogCalls = 0
     private val sellers = MutableStateFlow(
         listOf(
             SellerProfile(
@@ -1712,8 +1732,10 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         return Result.success(Unit)
     }
 
-    override suspend fun seedStarterCatalog(sellerProfile: SellerProfile, businessPage: BusinessPage?): Result<Int> =
-        Result.success(3)
+    override suspend fun seedStarterCatalog(sellerProfile: SellerProfile, businessPage: BusinessPage?): Result<Int> {
+        seedStarterCatalogCalls++
+        return Result.success(3)
+    }
 
     override suspend fun deleteMyAccount(): Result<Unit> {
         deleteMyAccountCalled = true
