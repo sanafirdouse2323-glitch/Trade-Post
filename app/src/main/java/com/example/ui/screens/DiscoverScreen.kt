@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -162,7 +163,8 @@ fun DiscoverScreen(
     },
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
     isLoadingMore: Boolean = false,
-    allActiveListings: List<Listing> = emptyList()
+    allActiveListings: List<Listing> = emptyList(),
+    recentlyViewedListings: List<Listing> = emptyList()
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -595,6 +597,28 @@ fun DiscoverScreen(
                                     sellersById = sellersById,
                                     distanceProvider = ::distanceLabelFor,
                                     onListingClick = onListingClick
+                                )
+                            }
+                        }
+
+                        val showRecentlyViewed = recentlyViewedListings.isNotEmpty() &&
+                            filterState.query.isBlank() &&
+                            filterState.selectedCategory == null &&
+                            !filterState.hasCategoryHierarchyFilter &&
+                            !filterState.hasLocationFilter &&
+                            activeFilterCount == 0 &&
+                            activeFeedTab == HomeFeedTab.ALL
+
+                        if (showRecentlyViewed) {
+                            item(key = "home_recently_viewed") {
+                                RecentlyViewedRailSection(
+                                    items = recentlyViewedListings.take(5),
+                                    savedIds = savedIds,
+                                    currentUserId = currentUserId,
+                                    sellersById = sellersById,
+                                    distanceProvider = ::distanceLabelFor,
+                                    onListingClick = onListingClick,
+                                    onToggleSave = onToggleSave
                                 )
                             }
                         }
@@ -1080,6 +1104,61 @@ private fun DiscoveryRailSection(
                     sellerProfile = sellersById[item.sellerId],
                     distanceLabel = dist,
                     onClick = { onListingClick(item) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentlyViewedRailSection(
+    items: List<Listing>,
+    savedIds: Set<String>,
+    currentUserId: String,
+    sellersById: Map<String, SellerProfile>,
+    distanceProvider: (Listing) -> String?,
+    onListingClick: (Listing) -> Unit,
+    onToggleSave: (Listing) -> Unit
+) {
+    if (items.isEmpty()) return
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.testTag("recently_viewed_section")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Recently viewed",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(items, key = { "recently_viewed_${it.id}" }) { listing ->
+                val dist = remember(listing.id, listing.latitude, listing.longitude) {
+                    distanceProvider(listing)
+                }
+                ListingCard(
+                    listing = listing,
+                    isSaved = listing.id in savedIds,
+                    isOwnListing = listing.sellerId == currentUserId,
+                    sellerProfile = sellersById[listing.sellerId],
+                    distanceLabel = dist,
+                    onClick = { onListingClick(listing) },
+                    onToggleSave = { onToggleSave(listing) },
+                    modifier = Modifier
+                        .width(296.dp)
+                        .testTag("recently_viewed_listing_${listing.id}")
                 )
             }
         }
