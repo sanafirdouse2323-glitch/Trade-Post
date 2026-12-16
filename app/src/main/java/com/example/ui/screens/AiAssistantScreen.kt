@@ -94,6 +94,7 @@ import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.Listing
+import com.example.model.MarketplaceRegions
 import com.example.ui.state.AiChatBubble
 import com.example.ui.state.AiTaskState
 import com.example.util.ParsedSvgDocument
@@ -133,9 +134,9 @@ fun AiAssistantScreen(
     onTranscribeOrTranslate: (text: String, audio: LoadedDocumentBytes?, targetLang: String) -> Unit,
     onGenerateImage: (prompt: String, refBitmap: Bitmap?) -> Unit,
     onClearGeneratedImage: () -> Unit,
-    activeCountryName: String = "Germany",
-    activeCurrencyCode: String = "EUR",
-    activeCurrencySymbol: String = "€",
+    activeCountryName: String = MarketplaceRegions.defaultCountry().name,
+    activeCurrencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+    activeCurrencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
     valuationState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
     meetupAgentState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
     svgFlyerState: AiTaskState<ParsedSvgDocument> = AiTaskState.Idle,
@@ -654,7 +655,7 @@ private fun AiMatchAndGroundTab(
                     value = meetupArea,
                     onValueChange = { meetupArea = it },
                     label = { Text("Neighborhood or city") },
-                    placeholder = { Text("e.g. Mitte, Berlin or Shoreditch, London") },
+                    placeholder = { Text("e.g. Downtown, Midtown, or Shoreditch") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

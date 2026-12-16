@@ -83,7 +83,7 @@ internal fun VerificationRequestDialog(
                     value = submissionNote,
                     onValueChange = { if (it.length <= 240) submissionNote = it },
                     label = { Text("Business Registry / Reference Note") },
-                    placeholder = { Text("e.g. HRB 123456 Berlin or storefront details") },
+                    placeholder = { Text("e.g. Business Registry ID, tax certificate, or storefront details") },
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )

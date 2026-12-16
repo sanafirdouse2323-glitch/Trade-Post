@@ -1139,7 +1139,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         currencyCode: String,
         photoUrls: List<String>,
         safeZoneName: String,
-        buyerProtectionEnabled: Boolean
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -1168,6 +1170,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 photoUrls = photoUrls,
                 safeZoneName = safeZoneName,
                 buyerProtectionEnabled = buyerProtectionEnabled,
+                condition = condition,
+                expiresAt = expiresAt,
                 promotionTier = boostedTier.name,
                 promoted = boostedTier != PromotionTier.NONE,
                 premiumPaymentMode = mode.name,
@@ -1223,7 +1227,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         currencyCode: String,
         photoUrls: List<String>,
         safeZoneName: String,
-        buyerProtectionEnabled: Boolean
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
     ): Result<Unit> = Result.success(Unit)
 
     override suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit> {

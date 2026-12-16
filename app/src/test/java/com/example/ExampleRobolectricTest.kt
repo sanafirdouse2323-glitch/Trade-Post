@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -116,9 +118,11 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("header_ai_button").performClick()
-        composeRule.onNodeWithTag("header_post_button").performClick()
+        composeRule.onNodeWithTag("gps_nearby_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_post_button").assertDoesNotExist()
         composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(1)
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("empty_post_listing_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("seed_starter_listings_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(1, aiClicks)
@@ -514,8 +518,10 @@ class ExampleRobolectricTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("region_picker_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("region_picker_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("country_chip_de").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("apply_region_picker_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("DE", filterState.selectedCountryCode)
 
@@ -1071,6 +1077,15 @@ class ExampleRobolectricTest {
                     onSelectCategoryL4 = { l4 ->
                         filterState = filterState.copy(selectedCategoryL4 = l4)
                     },
+                    onSelectCategoryPath = { l1, l2, l3, l4 ->
+                        filterState = filterState.copy(
+                            selectedCategory = MarketplaceCategories.resolveListingCategory(l1),
+                            selectedCategoryL1 = l1,
+                            selectedCategoryL2 = l2,
+                            selectedCategoryL3 = l3,
+                            selectedCategoryL4 = l4
+                        )
+                    },
                     onClearCategoryHierarchy = {
                         filterState = filterState.copy(
                             selectedCategory = null,
@@ -1084,13 +1099,16 @@ class ExampleRobolectricTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("category_chips_row")
+            .performScrollToNode(hasTestTag("category_picker_button"))
         composeRule.onNodeWithTag("category_picker_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(2)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Property › Properties for Sale › Houses › Terrace / Link House").assertIsDisplayed()
+        composeRule.onNodeWithTag("listing_card_house_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("UNVERIFIED").assertDoesNotExist()
         composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(0)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("category_l1_chip_property").performScrollTo().performClick()
+        composeRule.onNodeWithTag("category_chips_row")
+            .performScrollToNode(hasTestTag("home_cat_property"))
+        composeRule.onNodeWithTag("home_cat_property").performClick()
         composeRule.waitForIdle()
         assertEquals("Property", filterState.selectedCategoryL1)
 
@@ -1547,5 +1565,72 @@ class ExampleRobolectricTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("listing_comment_kind_review").performScrollTo().assertIsEnabled()
+    }
+
+    @Test
+    fun `discover segmented feed tabs filter badge and calm card layout work cleanly`() {
+        val sampleItems = listOf(
+            Listing(
+                id = "feed_a",
+                sellerId = "seller_verified",
+                sellerName = "Clara Studio",
+                sellerVerified = true,
+                title = "Refurbished Mirrorless Camera",
+                description = "Shutter count 4k",
+                category = ListingCategory.PRODUCTS.name,
+                condition = "Like New",
+                price = 620.0,
+                currencyCode = "EUR",
+                countryCode = "DE",
+                locationName = "Mitte, Berlin",
+                inquiriesCount = 12
+            ),
+            Listing(
+                id = "feed_b",
+                sellerId = "seller_regular",
+                sellerName = "Sam Neighbor",
+                sellerVerified = false,
+                title = "Wooden Dining Table",
+                description = "Solid oak seats six",
+                category = ListingCategory.PRODUCTS.name,
+                condition = "Good",
+                price = 180.0,
+                currencyCode = "EUR",
+                countryCode = "DE",
+                locationName = "Neukolln, Berlin",
+                inquiriesCount = 1
+            )
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(sampleItems),
+                    filterState = DiscoverFilterState(conditionFilter = "Good"),
+                    savedIds = emptySet(),
+                    currentUserId = "viewer_1",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("active_filters_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_feed_segmented_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("feed_tab_recent").performClick()
+        composeRule.onNodeWithTag("feed_tab_nearby").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nearby_tab_gps_prompt").assertIsDisplayed()
+        composeRule.onNodeWithTag("feed_tab_popular").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("listing_card_feed_a").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("UNVERIFIED").assertDoesNotExist()
     }
 }

@@ -35,7 +35,7 @@ class GuestToCloudMigrator(
         const val PREFS_NAME = "guest_sync_prefs"
         private const val DEFAULT_GUEST_NAME = "Local Neighbor"
         private const val DEFAULT_GUEST_BIO = "Active local buyer & seller on LocalTrust."
-        private const val DEFAULT_GUEST_HOOD = "Mitte, Berlin"
+        private const val DEFAULT_GUEST_HOOD = "Local Area"
     }
 
     private fun profileSyncedKey(uid: String) = "profile_synced_$uid"
@@ -50,7 +50,9 @@ class GuestToCloudMigrator(
         val profileCustomized = localProfile != null && !prefs.getBoolean(profileSyncedKey(cloudUserId), false) && (
             localProfile.displayName != DEFAULT_GUEST_NAME ||
                 localProfile.bio != DEFAULT_GUEST_BIO ||
-                localProfile.neighborhood != DEFAULT_GUEST_HOOD
+                (localProfile.neighborhood != DEFAULT_GUEST_HOOD &&
+                    localProfile.neighborhood != "Mitte, Berlin" &&
+                    localProfile.neighborhood.isNotBlank())
             )
 
         val userCreatedListings = dao.getListingsBySeller(LocalMarketplaceRepository.LOCAL_GUEST_UID)
@@ -84,7 +86,9 @@ class GuestToCloudMigrator(
             if (localProfileEntity != null && !prefs.getBoolean(profileSyncedKey(cloudUserId), false)) {
                 val customized = localProfileEntity.displayName != DEFAULT_GUEST_NAME ||
                     localProfileEntity.bio != DEFAULT_GUEST_BIO ||
-                    localProfileEntity.neighborhood != DEFAULT_GUEST_HOOD
+                    (localProfileEntity.neighborhood != DEFAULT_GUEST_HOOD &&
+                        localProfileEntity.neighborhood != "Mitte, Berlin" &&
+                        localProfileEntity.neighborhood.isNotBlank())
                 if (customized) {
                     val res = target.updateSellerProfile(
                         displayName = localProfileEntity.displayName,
@@ -143,7 +147,8 @@ class GuestToCloudMigrator(
                     currencyCode = entity.currencyCode,
                     photoUrls = entity.photoUrls,
                     safeZoneName = entity.safeZoneName,
-                    buyerProtectionEnabled = entity.buyerProtectionEnabled
+                    buyerProtectionEnabled = entity.buyerProtectionEnabled,
+                    condition = entity.condition
                 )
                 res.onSuccess { newCloudId ->
                     prefs.edit().putString(key, newCloudId).apply()

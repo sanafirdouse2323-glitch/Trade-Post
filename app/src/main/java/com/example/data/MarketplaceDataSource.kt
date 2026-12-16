@@ -25,14 +25,40 @@ import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
 import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+
+data class ListingsPageResult(
+    val items: List<Listing>,
+    val hasMore: Boolean,
+    val nextCursor: String?
+)
 
 interface MarketplaceDataSource {
     fun observeActiveListings(): Flow<List<Listing>>
     fun observeActiveListingsPaged(limit: Int): Flow<List<Listing>> =
         observeActiveListings().map { it.take(limit) }
+    suspend fun fetchActiveListingsPage(
+        pageSize: Int,
+        afterCursor: String? = null
+    ): Result<ListingsPageResult> = runCatching {
+        val all = observeActiveListings().first()
+        val slice = if (afterCursor.isNullOrBlank()) {
+            all
+        } else {
+            val idx = all.indexOfFirst { it.id == afterCursor }
+            if (idx >= 0) all.drop(idx + 1) else emptyList()
+        }
+        val items = slice.take(pageSize)
+        ListingsPageResult(
+            items = items,
+            hasMore = slice.size > pageSize,
+            nextCursor = items.lastOrNull()?.id
+        )
+    }
     fun observeMyListings(sellerId: String): Flow<List<Listing>>
     fun observeSavedListings(userId: String): Flow<List<SavedListing>>
     fun observeActiveBusinesses(): Flow<List<BusinessPage>>
@@ -122,7 +148,9 @@ interface MarketplaceDataSource {
         currencyCode: String = "",
         photoUrls: List<String> = emptyList(),
         safeZoneName: String = "",
-        buyerProtectionEnabled: Boolean = true
+        buyerProtectionEnabled: Boolean = true,
+        condition: String = "",
+        expiresAt: Timestamp? = null
     ): Result<String>
 
     suspend fun updateListing(
@@ -146,7 +174,9 @@ interface MarketplaceDataSource {
         currencyCode: String = "",
         photoUrls: List<String> = emptyList(),
         safeZoneName: String = "",
-        buyerProtectionEnabled: Boolean = true
+        buyerProtectionEnabled: Boolean = true,
+        condition: String = "",
+        expiresAt: Timestamp? = null
     ): Result<Unit>
 
     suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit>
@@ -209,6 +239,8 @@ interface MarketplaceDataSource {
         offerPrice: Double?
     ): Result<Unit>
 
+    suspend fun markConversationRead(conversation: Conversation): Result<Unit> = Result.success(Unit)
+
     suspend fun submitSafetyReport(
         targetType: ReportTargetType,
         targetId: String,
@@ -241,6 +273,13 @@ interface MarketplaceDataSource {
         reportId: String,
         nextStatus: String,
         resolutionNote: String
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Moderator privileges required."))
+
+    suspend fun moderateListingStatus(
+        listingId: String,
+        nextStatus: ListingStatus,
+        reportId: String? = null,
+        resolutionNote: String = ""
     ): Result<Unit> = Result.failure(UnsupportedOperationException("Moderator privileges required."))
 
     suspend fun reviewVerificationRequest(

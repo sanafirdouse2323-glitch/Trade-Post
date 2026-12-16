@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import com.example.data.ListingsPageResult
 import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
@@ -31,6 +32,7 @@ import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
 import com.example.model.VerificationRequest
 import com.example.model.toSeoSlug
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -52,6 +54,28 @@ class LocalMarketplaceRepository(
 
     override fun observeActiveListingsPaged(limit: Int): Flow<List<Listing>> =
         dao.observeActiveListingsPaged(limit.coerceIn(10, 200)).map { rows -> rows.map { it.toModel() } }
+
+    override suspend fun fetchActiveListingsPage(
+        pageSize: Int,
+        afterCursor: String?
+    ): Result<ListingsPageResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounded = pageSize.coerceIn(1, 50)
+            val all = dao.getActiveListingsPage(limit = 300, offset = 0).map { it.toModel() }
+            val slice = if (afterCursor.isNullOrBlank()) {
+                all
+            } else {
+                val idx = all.indexOfFirst { it.id == afterCursor }
+                if (idx >= 0) all.drop(idx + 1) else emptyList()
+            }
+            val items = slice.take(bounded)
+            ListingsPageResult(
+                items = items,
+                hasMore = slice.size > bounded,
+                nextCursor = items.lastOrNull()?.id
+            )
+        }
+    }
 
     override fun observeMyListings(sellerId: String): Flow<List<Listing>> =
         dao.observeMyListings(sellerId).map { rows -> rows.map { it.toModel() } }
@@ -121,45 +145,34 @@ class LocalMarketplaceRepository(
                 if (dao.getSellerProfile(localUserId) == null) {
                     val safeName = defaultDisplayName.trim().take(60).ifBlank { "Local Neighbor" }
                     val cleanName = if (safeName.length < 2) "Neighbor $safeName" else safeName
+                    val defaultCountry = MarketplaceRegions.defaultCountry()
+                    val defaultState = defaultCountry.states.firstOrNull()?.name.orEmpty()
                     dao.upsertSellerProfile(
                         SellerProfileEntity(
                             userId = localUserId,
                             displayName = cleanName,
                             bio = "Active local buyer & seller on LocalTrust.",
-                            neighborhood = "Mitte, Berlin",
-                            countryCode = "DE",
-                            countryName = "Germany",
-                            state = "Berlin",
-                            city = "Berlin",
-                            locality = "Mitte",
+                            neighborhood = "${defaultCountry.defaultCity}, ${defaultCountry.name}",
+                            countryCode = defaultCountry.code,
+                            countryName = defaultCountry.name,
+                            state = defaultState,
+                            city = defaultCountry.defaultCity,
+                            locality = "",
                             accountType = AccountType.PERSONAL.name,
                             monetizationPlan = MonetizationPlan.FREE.name,
                             promoCredits = 3L,
                             responseRate = "Usually replies in < 1 hr",
                             verified = false,
                             verificationMethod = "Unverified Account",
-                            ratingAverage = 5.0,
-                            reviewCount = 1,
-                            positiveCount = 1,
+                            ratingAverage = 0.0,
+                            reviewCount = 0,
+                            positiveCount = 0,
                             negativeCount = 0,
-                            latitude = 52.5200,
-                            longitude = 13.4050,
+                            latitude = null,
+                            longitude = null,
                             lastSeenAtMillis = now,
                             createdAtMillis = now,
                             updatedAtMillis = now
-                        )
-                    )
-                    dao.insertReview(
-                        ProfileReviewEntity(
-                            id = "rev_local_welcome",
-                            targetUserId = localUserId,
-                            reviewerId = "community_artisan",
-                            reviewerName = "Berliner Holzwerk Studio",
-                            rating = 5,
-                            sentiment = ReviewSentiment.POSITIVE.name,
-                            comment = "Smooth local meetup and prompt communication.",
-                            listingTitle = "Community Exchange",
-                            createdAtMillis = now - 3_600_000L
                         )
                     )
                 }
@@ -1315,28 +1328,30 @@ class LocalMarketplaceRepository(
         if (existing != null) return existing
         val now = System.currentTimeMillis()
         val cleanName = fallbackName.trim().take(60).ifBlank { "Local Neighbor" }
+        val defaultCountry = MarketplaceRegions.defaultCountry()
+        val defaultState = defaultCountry.states.firstOrNull()?.name.orEmpty()
         val created = SellerProfileEntity(
             userId = localUserId,
             displayName = if (cleanName.length < 2) "Neighbor" else cleanName,
             bio = "Active local buyer & seller on LocalTrust.",
-            neighborhood = "Mitte, Berlin",
-            countryCode = "DE",
-            countryName = "Germany",
-            state = "Berlin",
-            city = "Berlin",
-            locality = "Mitte",
+            neighborhood = "${defaultCountry.defaultCity}, ${defaultCountry.name}",
+            countryCode = defaultCountry.code,
+            countryName = defaultCountry.name,
+            state = defaultState,
+            city = defaultCountry.defaultCity,
+            locality = "",
             accountType = AccountType.PERSONAL.name,
             monetizationPlan = MonetizationPlan.FREE.name,
             promoCredits = 3L,
             responseRate = "Usually replies in < 1 hr",
             verified = false,
             verificationMethod = "Unverified Account",
-            ratingAverage = 5.0,
-            reviewCount = 1,
-            positiveCount = 1,
+            ratingAverage = 0.0,
+            reviewCount = 0,
+            positiveCount = 0,
             negativeCount = 0,
-            latitude = 52.5200,
-            longitude = 13.4050,
+            latitude = null,
+            longitude = null,
             lastSeenAtMillis = now,
             createdAtMillis = now,
             updatedAtMillis = now
@@ -1419,7 +1434,7 @@ class LocalMarketplaceRepository(
                     userId = localUserId,
                     requestedMethod = method.name,
                     submittedNote = cleanNote,
-                    countryCode = countryCode.trim().uppercase().take(8).ifBlank { "DE" },
+                    countryCode = countryCode.trim().uppercase().take(8).ifBlank { MarketplaceRegions.defaultCountryCode() },
                     status = "PENDING_REVIEW",
                     createdAtMillis = System.currentTimeMillis()
                 )
@@ -1555,11 +1570,15 @@ class LocalMarketplaceRepository(
         currencyCode: String,
         photoUrls: List<String>,
         safeZoneName: String,
-        buyerProtectionEnabled: Boolean
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
             val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
+            val cleanCondition = condition.trim().take(40)
+                .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
             val profile = getOrCreateLocalProfile(sellerProfile.displayName)
             val activeBiz = businessPage?.takeIf {
                 profile.accountType == AccountType.BUSINESS.name && it.active
@@ -1600,6 +1619,8 @@ class LocalMarketplaceRepository(
 
             val obfuscated = LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude)
             val now = System.currentTimeMillis()
+            val resolvedExpiresAtMillis = expiresAt?.let { it.seconds * 1000L }
+                ?: (now + 30L * 24L * 3600L * 1000L)
             val newId = "local_${UUID.randomUUID().toString().take(12)}"
             dao.upsertListing(
                 ListingEntity(
@@ -1611,6 +1632,7 @@ class LocalMarketplaceRepository(
                     title = clean.title,
                     description = clean.description,
                     category = category.name,
+                    condition = cleanCondition,
                     price = clean.price,
                     priceType = priceType.name,
                     currencyCode = resolvedCurrency,
@@ -1638,6 +1660,7 @@ class LocalMarketplaceRepository(
                     sellerRating = profile.ratingAverage,
                     sellerReviewCount = profile.reviewCount,
                     sellerLastSeenAtMillis = now,
+                    expiresAtMillis = resolvedExpiresAtMillis,
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -1705,12 +1728,17 @@ class LocalMarketplaceRepository(
         currencyCode: String,
         photoUrls: List<String>,
         safeZoneName: String,
-        buyerProtectionEnabled: Boolean
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getListingById(listingId) ?: error("Listing not found")
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
             val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
+            val cleanCondition = condition.trim().take(40)
+                .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
+                .ifBlank { existing.condition }
             val resolvedCountryCode = countryCode.trim().uppercase().take(8).ifBlank { existing.countryCode }
             val resolvedCountryName = countryName.trim().take(60)
                 .ifBlank { MarketplaceRegions.findCountry(resolvedCountryCode)?.name ?: existing.countryName }
@@ -1726,6 +1754,7 @@ class LocalMarketplaceRepository(
                     title = clean.title,
                     description = clean.description,
                     category = category.name,
+                    condition = cleanCondition,
                     price = clean.price,
                     priceType = priceType.name,
                     currencyCode = resolvedCurrency,
@@ -1744,6 +1773,7 @@ class LocalMarketplaceRepository(
                     status = status.name,
                     latitude = obfuscated?.first ?: existing.latitude,
                     longitude = obfuscated?.second ?: existing.longitude,
+                    expiresAtMillis = expiresAt?.let { it.seconds * 1000L } ?: existing.expiresAtMillis,
                     sellerLastSeenAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -1814,7 +1844,9 @@ class LocalMarketplaceRepository(
         runCatching {
             require(tier != PromotionTier.NONE) { "Select a promotion tier" }
             val profile = getOrCreateLocalProfile(sellerProfile.displayName)
-            val resolvedCountry = countryCode.trim().uppercase().ifBlank { profile.countryCode.ifBlank { "DE" } }
+            val resolvedCountry = countryCode.trim().uppercase().ifBlank {
+                profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
+            }
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank {
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
@@ -1885,7 +1917,9 @@ class LocalMarketplaceRepository(
         runCatching {
             val profile = getOrCreateLocalProfile()
             val now = System.currentTimeMillis()
-            val resolvedCountry = countryCode.trim().uppercase().ifBlank { profile.countryCode.ifBlank { "DE" } }
+            val resolvedCountry = countryCode.trim().uppercase().ifBlank {
+                profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
+            }
             val resolvedCurrency = currencyCode.trim().uppercase().ifBlank {
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
@@ -2062,6 +2096,8 @@ class LocalMarketplaceRepository(
                     lastMessageText = cleanText,
                     lastSenderId = localUserId,
                     offerAmount = cleanOffer ?: existingConv?.offerAmount,
+                    buyerUnreadCount = 0,
+                    sellerUnreadCount = (existingConv?.sellerUnreadCount ?: 0) + 1,
                     createdAtMillis = existingConv?.createdAtMillis ?: now,
                     updatedAtMillis = now
                 )
@@ -2111,17 +2147,31 @@ class LocalMarketplaceRepository(
             )
 
             if (existingConv != null) {
+                val isBuyerSending = localUserId == existingConv.buyerId
                 dao.upsertConversation(
                     existingConv.copy(
                         lastMessageText = cleanText,
                         lastSenderId = localUserId,
                         offerAmount = cleanOffer ?: existingConv.offerAmount,
+                        buyerUnreadCount = if (isBuyerSending) 0 else existingConv.buyerUnreadCount + 1,
+                        sellerUnreadCount = if (isBuyerSending) existingConv.sellerUnreadCount + 1 else 0,
                         updatedAtMillis = now
                     )
                 )
             }
         }
     }
+
+    override suspend fun markConversationRead(conversation: Conversation): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (localUserId == conversation.buyerId) {
+                    dao.clearBuyerUnread(conversation.id)
+                } else if (localUserId == conversation.sellerId) {
+                    dao.clearSellerUnread(conversation.id)
+                }
+            }
+        }
 
     override suspend fun submitSafetyReport(
         targetType: ReportTargetType,

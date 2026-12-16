@@ -54,6 +54,13 @@ data class CategorySearchHit(
     val resolvedListingCategory: ListingCategory
 )
 
+data class HomeCategoryShortcut(
+    val id: String,
+    val label: String,
+    val level1: String,
+    val level2: String? = null
+)
+
 object MarketplaceCategories {
     const val ATTR_CAT_L1 = "cat_l1"
     const val ATTR_CAT_L2 = "cat_l2"
@@ -61,6 +68,17 @@ object MarketplaceCategories {
     const val ATTR_CAT_L4 = "cat_l4"
 
     val CATEGORY_ATTR_KEYS: Set<String> = setOf(ATTR_CAT_L1, ATTR_CAT_L2, ATTR_CAT_L3, ATTR_CAT_L4)
+
+    val homeCategoryShortcuts: List<HomeCategoryShortcut> = listOf(
+        HomeCategoryShortcut("electronics", "Electronics", "Electronics"),
+        HomeCategoryShortcut("vehicles", "Vehicles", "Autos"),
+        HomeCategoryShortcut("property", "Property", "Property"),
+        HomeCategoryShortcut("furniture", "Furniture", "Home & Personal Items", "Furniture & Decoration"),
+        HomeCategoryShortcut("fashion", "Fashion", "Home & Personal Items", "Women's Collection"),
+        HomeCategoryShortcut("home", "Home", "Home & Personal Items", "Home Appliances & Kitchen"),
+        HomeCategoryShortcut("jobs", "Jobs", "Jobs & Services", "Jobs"),
+        HomeCategoryShortcut("services", "Services", "Jobs & Services", "Services")
+    )
 
     val categories: List<CategoryLevel1> = listOf(
         CategoryLevel1(

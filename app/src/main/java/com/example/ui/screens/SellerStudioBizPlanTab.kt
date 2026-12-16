@@ -58,6 +58,7 @@ import com.example.model.CheckoutReceipt
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.GuestSyncSummary
+import com.example.model.ListingStatus
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
 import com.example.model.SafetyReport
@@ -99,7 +100,8 @@ internal fun SellerStudioBizPlanTab(
     onSignInWithGoogleClick: () -> Unit,
     onSignOutClick: () -> Unit,
     onOpenPrivacyNotice: () -> Unit,
-    onOpenDeleteAccountConfirm: () -> Unit
+    onOpenDeleteAccountConfirm: () -> Unit,
+    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> }
 ) {
     val studioContext = LocalContext.current
     val requests = (verificationRequestsState as? UiState.Success)?.data.orEmpty()
@@ -557,12 +559,57 @@ internal fun SellerStudioBizPlanTab(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onReviewSafetyReport(report.id, "RESOLVED", "Reviewed & actioned by moderator") },
-                                        enabled = !isBusy
-                                    ) {
-                                        Text("Resolve", style = MaterialTheme.typography.labelSmall)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (report.targetType == "LISTING" && report.targetId.isNotBlank()) {
+                                        Button(
+                                            onClick = {
+                                                onModerateReportedListing(
+                                                    report.targetId,
+                                                    ListingStatus.PAUSED,
+                                                    report.id,
+                                                    "Paused by moderator for review"
+                                                )
+                                            },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text("Pause Ad", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                onModerateReportedListing(
+                                                    report.targetId,
+                                                    ListingStatus.EXPIRED,
+                                                    report.id,
+                                                    "Expired/removed by moderator"
+                                                )
+                                            },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text("Expire Ad", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                onModerateReportedListing(
+                                                    report.targetId,
+                                                    ListingStatus.ACTIVE,
+                                                    report.id,
+                                                    "Restored active after review"
+                                                )
+                                            },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text("Restore Active", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { onReviewSafetyReport(report.id, "RESOLVED", "Reviewed & actioned by moderator") },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text("Resolve", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = { onReviewSafetyReport(report.id, "DISMISSED", "No policy violation found") },

@@ -1695,4 +1695,136 @@ test("Conversations & Account Deletion: validates listing sellerId/status, atomi
   await assertSucceeds(aliceDb.collection("sellers").doc(ALICE_UID).delete());
 });
 
+// --- 13. Unread Message Counts, Mark-Read Updates, and Admin Listing Moderation ---
+
+test("Conversations unread counts & mark-read; Listings condition/expiresAt/PENDING/EXPIRED and admin moderation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate(8000);
+  const futureExpiry = new Date(Date.now() + 30 * 86400 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ADMIN_UID).set({ role: "MODERATOR" });
+  });
+
+  // Seller creates ACTIVE listing with condition & expiresAt
+  await assertSucceeds(
+    aliceDb.collection("listings").doc("listing_mod_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Road Bike 54cm",
+      description: "Lightweight commuter bike ready for pickup.",
+      category: "VEHICLES",
+      condition: "Like New",
+      price: 480.0,
+      priceType: "FIXED",
+      currencyCode: "USD",
+      locationName: "Austin, TX",
+      countryCode: "US",
+      attributes: { year: "2022", mileage: "420 mi" },
+      tags: ["bike"],
+      seoSlug: "road-bike-54cm",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      expiresAt: futureExpiry,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Buyer starts conversation setting sellerUnreadCount: 1, buyerUnreadCount: 0
+  const convId = `listing_mod_1_${BOB_UID}`;
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convId).set({
+      listingId: "listing_mod_1",
+      listingTitle: "Road Bike 54cm",
+      listingPriceLabel: "$480",
+      listingCategory: "VEHICLES",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, ALICE_UID],
+      lastMessageText: "Is it still available?",
+      lastSenderId: BOB_UID,
+      buyerUnreadCount: 0,
+      sellerUnreadCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Seller cannot tamper with buyer's unread count via mark-read
+  await assertFails(
+    aliceDb.collection("conversations").doc(convId).update({
+      buyerUnreadCount: 0,
+    })
+  );
+
+  // Seller cannot mutate lastMessageText during a mark-read-only update without setting lastSenderId to self
+  await assertFails(
+    aliceDb.collection("conversations").doc(convId).update({
+      sellerUnreadCount: 0,
+      lastMessageText: "Tampered text",
+    })
+  );
+
+  // Seller marks own unread count to 0
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).update({
+      sellerUnreadCount: 0,
+    })
+  );
+
+  // Seller replies -> buyerUnreadCount increments to 1
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc(convId).update({
+      lastMessageText: "Yes, free this evening.",
+      lastSenderId: ALICE_UID,
+      buyerUnreadCount: 1,
+      sellerUnreadCount: 0,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Buyer marks own unread count to 0
+  await assertSucceeds(
+    bobDb.collection("conversations").doc(convId).update({
+      buyerUnreadCount: 0,
+    })
+  );
+
+  // Non-admin Bob cannot moderate Alice's listing status
+  await assertFails(
+    bobDb.collection("listings").doc("listing_mod_1").update({
+      status: "PAUSED",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Admin moderator CAN read & pause/expire a reported listing
+  await assertSucceeds(adminDb.collection("listings").doc("listing_mod_1").get());
+  await assertSucceeds(
+    adminDb.collection("listings").doc("listing_mod_1").update({
+      status: "PAUSED",
+      promoted: false,
+      promotionTier: "NONE",
+      premiumPaymentMode: "NONE",
+      oneTimePaidAmount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("listings").doc("listing_mod_1").update({
+      status: "EXPIRED",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+
 

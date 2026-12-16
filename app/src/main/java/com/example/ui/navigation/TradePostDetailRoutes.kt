@@ -80,6 +80,7 @@ internal fun SellerStudioRoute(
     val moderationReportsState by viewModel.moderationReportsState.collectAsStateWithLifecycle()
     val moderationVerificationRequestsState by viewModel.moderationVerificationRequestsState.collectAsStateWithLifecycle()
     val guestSyncSummary by viewModel.guestSyncSummary.collectAsStateWithLifecycle()
+    val recentlyViewedListings by viewModel.recentlyViewedListings.collectAsStateWithLifecycle()
 
     SellerStudioScreen(
         sellerProfile = mySellerProfile,
@@ -243,7 +244,9 @@ internal fun SellerStudioRoute(
                     onSuccess = onPopToDiscover
                 )
             }
-        }
+        },
+        recentlyViewedListings = recentlyViewedListings,
+        onModerateReportedListing = viewModel::moderateReportedListing
     )
 }
 
@@ -277,6 +280,10 @@ internal fun ListingDetailRoute(
     val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
     val listing = activeList.firstOrNull { it.id == listingId } ?: myList.firstOrNull { it.id == listingId }
+
+    LaunchedEffect(listingId) {
+        viewModel.recordRecentlyViewed(listingId)
+    }
 
     LaunchedEffect(listingId, listing?.photoUrls) {
         viewModel.loadListingComments(listingId, listing?.photoUrls.orEmpty())
@@ -428,17 +435,28 @@ internal fun PostListingRoute(
 ) {
     LaunchedEffect(editId, duplicateId) {
         aiViewModel.clearListingAnalysis()
+        aiViewModel.clearVisualCondition()
+        aiViewModel.clearListingSafetyCheck()
     }
     DisposableEffect(Unit) {
-        onDispose { aiViewModel.clearListingAnalysis() }
+        onDispose {
+            aiViewModel.clearListingAnalysis()
+            aiViewModel.clearVisualCondition()
+            aiViewModel.clearListingSafetyCheck()
+        }
     }
 
+    val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
     val myListingsState by viewModel.myListingsState.collectAsStateWithLifecycle()
     val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val savedListingDraft by viewModel.savedListingDraft.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val aiListingAnalysisState by aiViewModel.listingAnalysisState.collectAsStateWithLifecycle()
+    val visualConditionState by aiViewModel.visualConditionState.collectAsStateWithLifecycle()
+    val listingSafetyState by aiViewModel.listingSafetyState.collectAsStateWithLifecycle()
 
+    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
     val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
     val duplicateFrom = if (existing == null && duplicateId != null) myList.firstOrNull { it.id == duplicateId } else null
@@ -469,7 +487,7 @@ internal fun PostListingRoute(
                 city = filterState.selectedCity ?: mySellerProfile?.city,
                 locality = filterState.selectedLocality ?: mySellerProfile?.locality,
                 fallbackLocationName = mySellerProfile?.neighborhood,
-                fallbackCountryCode = filterState.selectedCountryCode ?: "DE"
+                fallbackCountryCode = filterState.selectedCountryCode ?: MarketplaceRegions.defaultCountryCode()
             )
         }
     }
@@ -550,7 +568,105 @@ internal fun PostListingRoute(
                 docMimeType = doc?.mimeType
             )
         },
-        onClearAiAnalysis = aiViewModel::clearListingAnalysis
+        onClearAiAnalysis = aiViewModel::clearListingAnalysis,
+        initialDraft = savedListingDraft,
+        onSaveDraft = viewModel::saveListingDraft,
+        onClearDraft = viewModel::clearListingDraft,
+        listingSafetyState = listingSafetyState,
+        onCheckSafetyAndDuplicates = { title, desc, cat, price, currCode, editingId ->
+            aiViewModel.runDuplicateAndSafetyCheck(
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                currencyCode = currCode,
+                existingListings = allActive,
+                editingListingId = editingId
+            )
+        },
+        onClearSafetyCheck = aiViewModel::clearListingSafetyCheck,
+        visualConditionState = visualConditionState,
+        onInspectPhotoCondition = { bitmaps, photoKey, cond, t, d, note ->
+            aiViewModel.inspectPhotoCondition(
+                photoBitmaps = bitmaps,
+                photoKey = photoKey,
+                selectedCondition = cond,
+                title = t,
+                description = d,
+                sellerOverrideNote = note
+            )
+        },
+        onClearVisualCondition = aiViewModel::clearVisualCondition,
+        onCheckSafetyAndDuplicatesWithPhoto = { title, desc, cat, price, currCode, editingId, cond, bmp, note ->
+            aiViewModel.runDuplicateAndSafetyCheck(
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                currencyCode = currCode,
+                existingListings = allActive,
+                editingListingId = editingId,
+                selectedCondition = cond,
+                photoBitmap = bmp,
+                sellerOverrideNote = note
+            )
+        },
+        onSubmitNewWithMeta = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt ->
+            viewModel.createListing(
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                promotionTier = tier,
+                payOneTime = payOneTime,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                onSuccess = { onBack() }
+            )
+        },
+        onSubmitExistingWithMeta = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt ->
+            viewModel.updateListing(
+                listingId = id,
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                status = st,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                onSuccess = onBack
+            )
+        }
     )
 }
 
@@ -703,6 +819,10 @@ internal fun ChatRoute(
         return
     }
 
+    LaunchedEffect(conversation.id, conversation.lastMessageText, conversation.unreadCountFor(currentUserId)) {
+        viewModel.markConversationRead(conversation)
+    }
+
     val counterpartId = if (conversation.buyerId == currentUserId) conversation.sellerId else conversation.buyerId
     val counterpartName = if (conversation.buyerId == currentUserId) conversation.sellerName else conversation.buyerName
     val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
@@ -815,9 +935,9 @@ internal fun AiStudioRoute(
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
     val activeCountryCode = filterState.selectedCountryCode
         ?: mySellerProfile?.countryCode?.ifBlank { null }
-        ?: "DE"
+        ?: MarketplaceRegions.defaultCountryCode()
     val activeCountry = MarketplaceRegions.findCountry(activeCountryCode)
-    val activeCountryName = activeCountry?.name ?: "Germany"
+    val activeCountryName = activeCountry?.name ?: MarketplaceRegions.defaultCountry().name
     val activeCurrencyCode = activeCountry?.currencyCode
         ?: MarketplaceRegions.currencyCodeForCountry(activeCountryCode)
     val activeCurrencySymbol = MarketplaceRegions.currencySymbolFor(activeCurrencyCode, activeCountryCode)

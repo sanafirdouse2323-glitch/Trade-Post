@@ -200,9 +200,10 @@ data class ListingEntity(
     val title: String,
     val description: String,
     val category: String,
+    val condition: String = "",
     val price: Double,
     val priceType: String,
-    val currencyCode: String = "EUR",
+    val currencyCode: String = "USD",
     val locationName: String,
     val countryCode: String = "",
     val countryName: String = "",
@@ -227,6 +228,7 @@ data class ListingEntity(
     val sellerRating: Double = 0.0,
     val sellerReviewCount: Int = 0,
     val sellerLastSeenAtMillis: Long = 0L,
+    val expiresAtMillis: Long? = null,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -239,6 +241,7 @@ data class ListingEntity(
         title = title,
         description = description,
         category = category,
+        condition = condition,
         price = price,
         priceType = priceType,
         currencyCode = currencyCode,
@@ -266,6 +269,7 @@ data class ListingEntity(
         sellerRating = sellerRating,
         sellerReviewCount = sellerReviewCount,
         sellerLastSeenAt = if (sellerLastSeenAtMillis > 0L) sellerLastSeenAtMillis.toTimestamp() else null,
+        expiresAt = expiresAtMillis?.takeIf { it > 0L }?.toTimestamp(),
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
     )
@@ -381,6 +385,8 @@ data class ConversationEntity(
     val lastMessageText: String,
     val lastSenderId: String,
     val offerAmount: Double?,
+    val buyerUnreadCount: Int = 0,
+    val sellerUnreadCount: Int = 0,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -398,6 +404,8 @@ data class ConversationEntity(
         lastMessageText = lastMessageText,
         lastSenderId = lastSenderId,
         offerAmount = offerAmount,
+        buyerUnreadCount = buyerUnreadCount,
+        sellerUnreadCount = sellerUnreadCount,
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
     )
@@ -576,6 +584,9 @@ interface TradePostDao {
     @Query("SELECT * FROM listings WHERE status IN ('ACTIVE', 'RESERVED') ORDER BY createdAtMillis DESC LIMIT :limit")
     fun observeActiveListingsPaged(limit: Int): Flow<List<ListingEntity>>
 
+    @Query("SELECT * FROM listings WHERE status IN ('ACTIVE', 'RESERVED') ORDER BY createdAtMillis DESC LIMIT :limit OFFSET :offset")
+    suspend fun getActiveListingsPage(limit: Int, offset: Int): List<ListingEntity>
+
     @Query("SELECT * FROM listings WHERE sellerId = :sellerId ORDER BY createdAtMillis DESC")
     fun observeMyListings(sellerId: String): Flow<List<ListingEntity>>
 
@@ -681,6 +692,12 @@ interface TradePostDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertConversation(conversation: ConversationEntity)
 
+    @Query("UPDATE conversations SET buyerUnreadCount = 0 WHERE id = :conversationId")
+    suspend fun clearBuyerUnread(conversationId: String)
+
+    @Query("UPDATE conversations SET sellerUnreadCount = 0 WHERE id = :conversationId")
+    suspend fun clearSellerUnread(conversationId: String)
+
     @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId ORDER BY createdAtMillis ASC")
     fun observeMessages(conversationId: String): Flow<List<ChatMessageEntity>>
 
@@ -777,7 +794,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -923,12 +940,22 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "listings", "condition", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "expiresAtMillis", "INTEGER")
+                addColumnIfMissing(db, "conversations", "buyerUnreadCount", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "conversations", "sellerUnreadCount", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
             MIGRATION_3_4,
             MIGRATION_4_5,
-            MIGRATION_5_6
+            MIGRATION_5_6,
+            MIGRATION_6_7
         )
 
         fun getInstance(context: Context): TradePostDatabase {

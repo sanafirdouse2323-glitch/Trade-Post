@@ -181,12 +181,20 @@ fun MessagesInboxScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val totalUnread = remember(loadedConversations, currentUserId) {
+                        loadedConversations.sumOf { it.unreadCountFor(currentUserId) }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Messages", style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            text = "Direct buyer & seller listing chats",
+                            text = if (totalUnread > 0) {
+                                "$totalUnread unread · Direct buyer & seller listing chats"
+                            } else {
+                                "Direct buyer & seller listing chats"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (totalUnread > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (totalUnread > 0) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
                     FilledTonalButton(
@@ -487,6 +495,7 @@ private fun ConversationRowCard(
     onClick: () -> Unit
 ) {
     val isBuyer = conv.buyerId == currentUserId
+    val unreadCount = conv.unreadCountFor(currentUserId)
     val counterpartName = if (isBuyer) conv.sellerName else conv.buyerName
     val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
         listingCurrencyCode = linkedListing?.effectiveCurrencyCode,
@@ -571,6 +580,21 @@ private fun ConversationRowCard(
                         }
                     }
                     Spacer(modifier = Modifier.weight(1f))
+                    if (unreadCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("unread_badge_${conv.id}")
+                        ) {
+                            Text(
+                                text = unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = formatConversationTimestamp(conv.updatedAt),
                         style = MaterialTheme.typography.labelSmall,
@@ -620,7 +644,8 @@ private fun ConversationRowCard(
                 Text(
                     text = previewText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (unreadCount > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (unreadCount > 0) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

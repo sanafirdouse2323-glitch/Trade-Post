@@ -25,7 +25,10 @@ data class CountryRegion(
     val usesKilometers: Boolean,
     val isEuOrNordic: Boolean,
     val states: List<StateRegion>
-)
+) {
+    val defaultCity: String
+        get() = states.firstOrNull()?.cities?.firstOrNull()?.name.orEmpty()
+}
 
 object MarketplaceRegions {
 
@@ -845,14 +848,145 @@ object MarketplaceRegions {
                 StateRegion("Porto", listOf(CityRegion("Porto", listOf("Ribeira", "Cedofeita", "Foz do Douro", "Pinhão (Village)"), 41.1579, -8.6291))),
                 StateRegion("Algarve", listOf(CityRegion("Faro & Lagos", listOf("Faro", "Lagos", "Tavira", "Alte (Village)"), 37.0194, -7.9304)))
             )
+        ),
+        CountryRegion(
+            code = "US",
+            name = "United States",
+            flagEmoji = "🇺🇸",
+            currencyCode = "USD",
+            currencySymbol = "$",
+            usesKilometers = false,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion(
+                    name = "California",
+                    cities = listOf(
+                        CityRegion("San Francisco", listOf("Mission District", "SoMa", "Sunset", "Noe Valley", "Hayes Valley"), 37.7749, -122.4194),
+                        CityRegion("Los Angeles", listOf("Silver Lake", "Santa Monica", "Pasadena", "Venice", "Downtown LA"), 34.0522, -118.2437),
+                        CityRegion("San Diego", listOf("North Park", "La Jolla", "Gaslamp", "Pacific Beach"), 32.7157, -117.1611)
+                    )
+                ),
+                StateRegion(
+                    name = "New York",
+                    cities = listOf(
+                        CityRegion("New York City", listOf("Brooklyn", "Manhattan", "Queens", "Astoria", "Williamsburg"), 40.7128, -74.0060),
+                        CityRegion("Buffalo", listOf("Elmwood Village", "Allentown", "North Buffalo"), 42.8864, -78.8784)
+                    )
+                ),
+                StateRegion(
+                    name = "Texas",
+                    cities = listOf(
+                        CityRegion("Austin", listOf("South Congress", "East Austin", "Zilker", "Mueller"), 30.2672, -97.7431),
+                        CityRegion("Dallas", listOf("Uptown", "Bishop Arts", "Deep Ellum", "Lakewood"), 32.7767, -96.7970),
+                        CityRegion("Houston", listOf("Montrose", "The Heights", "Midtown", "Rice Village"), 29.7604, -95.3698)
+                    )
+                ),
+                StateRegion(
+                    name = "Washington",
+                    cities = listOf(
+                        CityRegion("Seattle", listOf("Capitol Hill", "Ballard", "Fremont", "Queen Anne"), 47.6062, -122.3321),
+                        CityRegion("Tacoma", listOf("Proctor", "Stadium District", "North End"), 47.2529, -122.4443)
+                    )
+                ),
+                StateRegion(
+                    name = "Illinois",
+                    cities = listOf(
+                        CityRegion("Chicago", listOf("Lincoln Park", "Wicker Park", "Logan Square", "Hyde Park"), 41.8781, -87.6298)
+                    )
+                )
+            )
+        ),
+        CountryRegion(
+            code = "CA",
+            name = "Canada",
+            flagEmoji = "🇨🇦",
+            currencyCode = "CAD",
+            currencySymbol = "CA$",
+            usesKilometers = true,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion("Ontario", listOf(CityRegion("Toronto", listOf("Downtown", "Queen West", "The Annex", "Leslieville"), 43.6532, -79.3832), CityRegion("Ottawa", listOf("ByWard Market", "Glebe", "Westboro"), 45.4215, -75.6972))),
+                StateRegion("British Columbia", listOf(CityRegion("Vancouver", listOf("Kitsilano", "Mount Pleasant", "Yaletown", "Commercial Drive"), 49.2827, -123.1207))),
+                StateRegion("Quebec", listOf(CityRegion("Montreal", listOf("Plateau-Mont-Royal", "Mile End", "Griffintown", "Old Montreal"), 45.5017, -73.5673)))
+            )
+        ),
+        CountryRegion(
+            code = "AU",
+            name = "Australia",
+            flagEmoji = "🇦🇺",
+            currencyCode = "AUD",
+            currencySymbol = "A$",
+            usesKilometers = true,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion("New South Wales", listOf(CityRegion("Sydney", listOf("Surry Hills", "Newtown", "Bondi", "Parramatta"), -33.8688, 151.2093))),
+                StateRegion("Victoria", listOf(CityRegion("Melbourne", listOf("Fitzroy", "Carlton", "South Yarra", "St Kilda"), -37.8136, 144.9631))),
+                StateRegion("Queensland", listOf(CityRegion("Brisbane", listOf("New Farm", "West End", "Paddington", "South Bank"), -27.4698, 153.0251)))
+            )
+        ),
+        CountryRegion(
+            code = "SG",
+            name = "Singapore",
+            flagEmoji = "🇸🇬",
+            currencyCode = "SGD",
+            currencySymbol = "S$",
+            usesKilometers = true,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion("Central Region", listOf(CityRegion("Singapore", listOf("Tiong Bahru", "Orchard", "Toa Payoh", "Bishan", "Bugis"), 1.3521, 103.8198))),
+                StateRegion("East Region", listOf(CityRegion("Tampines & Bedok", listOf("Tampines", "Bedok", "Pasir Ris", "Katong"), 1.3496, 103.9568))),
+                StateRegion("West Region", listOf(CityRegion("Jurong & Clementi", listOf("Jurong East", "Clementi", "Bukit Batok"), 1.3329, 103.7436)))
+            )
+        ),
+        CountryRegion(
+            code = "IN",
+            name = "India",
+            flagEmoji = "🇮🇳",
+            currencyCode = "INR",
+            currencySymbol = "₹",
+            usesKilometers = true,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion("Karnataka", listOf(CityRegion("Bengaluru", listOf("Indiranagar", "Koramangala", "Jayanagar", "Whitefield", "HSR Layout"), 12.9716, 77.5946))),
+                StateRegion("Maharashtra", listOf(CityRegion("Mumbai", listOf("Bandra", "Andheri", "Powai", "Colaba"), 19.0760, 72.8777), CityRegion("Pune", listOf("Koregaon Park", "Kothrud", "Baner"), 18.5204, 73.8567))),
+                StateRegion("Delhi NCR", listOf(CityRegion("New Delhi", listOf("Hauz Khas", "Connaught Place", "Saket", "Dwarka"), 28.6139, 77.2090))),
+                StateRegion("Telangana", listOf(CityRegion("Hyderabad", listOf("Jubilee Hills", "Banjara Hills", "Gachibowli", "Madhapur"), 17.3850, 78.4867)))
+            )
+        ),
+        CountryRegion(
+            code = "CH",
+            name = "Switzerland",
+            flagEmoji = "🇨🇭",
+            currencyCode = "CHF",
+            currencySymbol = "CHF",
+            usesKilometers = true,
+            isEuOrNordic = false,
+            states = listOf(
+                StateRegion("Zurich", listOf(CityRegion("Zurich", listOf("Kreis 4", "Kreis 5", "Enge", "Oerlikon"), 47.3769, 8.5417))),
+                StateRegion("Geneva", listOf(CityRegion("Geneva", listOf("Carouge", "Eaux-Vives", "Pâquis"), 46.2044, 6.1432))),
+                StateRegion("Bern", listOf(CityRegion("Bern", listOf("Altstadt", "Breitenrain", "Länggasse"), 46.9480, 7.4474)))
+            )
         )
     )
 
-    val featuredCountryCodes: List<String> = listOf("DE", "GB", "MY", "SE", "NO", "FI")
+    val featuredCountryCodes: List<String> = listOf("US", "DE", "GB", "MY", "SE", "NO", "FI", "SG", "IN", "CA", "AU")
+
+    fun defaultCountryCode(locale: Locale = Locale.getDefault()): String {
+        val localeCountry = locale.country.trim().uppercase(Locale.US)
+        if (localeCountry.isNotEmpty() && findCountry(localeCountry) != null) {
+            return localeCountry
+        }
+        return "US"
+    }
+
+    fun defaultCountry(locale: Locale = Locale.getDefault()): CountryRegion =
+        findCountry(defaultCountryCode(locale)) ?: countries.first()
 
     fun orderedCountries(): List<CountryRegion> {
-        val featured = featuredCountryCodes.mapNotNull { findCountry(it) }
-        val others = countries.filter { it.code !in featuredCountryCodes }
+        val localCode = defaultCountryCode()
+        val orderedCodes = listOf(localCode) + featuredCountryCodes.filter { it != localCode }
+        val featured = orderedCodes.mapNotNull { findCountry(it) }
+        val others = countries.filter { it.code !in orderedCodes }
         return featured + others
     }
 
@@ -897,7 +1031,7 @@ object MarketplaceRegions {
     }
 
     fun currencyCodeForCountry(countryCode: String?): String =
-        findCountry(countryCode)?.currencyCode ?: "EUR"
+        findCountry(countryCode)?.currencyCode ?: defaultCountry().currencyCode
 
     fun inferCurrencyCode(
         listingCurrencyCode: String? = null,
@@ -913,32 +1047,48 @@ object MarketplaceRegions {
             label.contains("€") -> "EUR"
             label.contains("£") -> "GBP"
             label.contains("RM", ignoreCase = true) -> "MYR"
+            label.contains("CA$", ignoreCase = true) -> "CAD"
+            label.contains("A$", ignoreCase = true) -> "AUD"
+            label.contains("S$", ignoreCase = true) -> "SGD"
+            label.contains("₹") -> "INR"
+            label.contains("CHF", ignoreCase = true) -> "CHF"
             label.contains("kr", ignoreCase = true) -> "SEK"
             label.contains("zł") -> "PLN"
             label.contains("$") -> "USD"
-            else -> "EUR"
+            else -> defaultCountry().currencyCode
         }
     }
 
     fun currencySymbolFor(currencyCode: String?, countryCode: String? = null): String {
         val resolvedCode = currencyCode?.takeIf { it.isNotBlank() }
             ?: findCountry(countryCode)?.currencyCode
-            ?: return "€"
+            ?: defaultCountry().currencyCode
         return when (resolvedCode.uppercase(Locale.US)) {
             "EUR" -> "€"
             "GBP" -> "£"
             "MYR" -> "RM"
-            "SEK" -> "kr"
-            "NOK" -> "kr"
-            "DKK" -> "kr"
+            "SEK", "NOK", "DKK" -> "kr"
             "PLN" -> "zł"
             "USD" -> "$"
+            "CAD" -> "CA$"
+            "AUD" -> "A$"
+            "SGD" -> "S$"
+            "INR" -> "₹"
+            "CHF" -> "CHF"
             else -> runCatching { Currency.getInstance(resolvedCode).symbol }.getOrDefault(resolvedCode)
         }
     }
 
     fun usesKilometers(countryCode: String?): Boolean =
-        findCountry(countryCode)?.usesKilometers ?: true
+        findCountry(countryCode)?.usesKilometers ?: (defaultCountryCode() != "US")
+
+    fun distanceUnitLabel(countryCode: String?): String =
+        if (usesKilometers(countryCode)) "km" else "mi"
+
+    fun areaUnitLabel(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
+        return if (code in setOf("US", "GB", "CA")) "sq ft" else "m²"
+    }
 
     fun formatCurrencyAmount(
         amount: Double,
@@ -958,11 +1108,14 @@ object MarketplaceRegions {
             "EUR" -> "€$numStr"
             "GBP" -> "£$numStr"
             "MYR" -> "RM $numStr"
-            "SEK" -> "$numStr kr"
-            "NOK" -> "$numStr kr"
-            "DKK" -> "$numStr kr"
+            "SEK", "NOK", "DKK" -> "$numStr kr"
             "PLN" -> "$numStr zł"
             "USD" -> "$$numStr"
+            "CAD" -> "CA$$numStr"
+            "AUD" -> "A$$numStr"
+            "SGD" -> "S$$numStr"
+            "INR" -> "₹$numStr"
+            "CHF" -> "CHF $numStr"
             else -> "$resolved $numStr"
         }
     }
@@ -1044,6 +1197,11 @@ object MarketplaceRegions {
             "NOK" -> 10.80
             "DKK" -> 6.85
             "PLN" -> 3.95
+            "CAD" -> 1.38
+            "AUD" -> 1.54
+            "SGD" -> 1.34
+            "INR" -> 84.50
+            "CHF" -> 0.88
             else -> 1.0
         }
 
@@ -1054,7 +1212,7 @@ object MarketplaceRegions {
             ?: "USD"
         val raw = usdAmount * usdExchangeRateFor(resolved)
         return when (resolved.uppercase(Locale.US)) {
-            "SEK", "NOK", "DKK", "PLN", "MYR" -> kotlin.math.round(raw)
+            "SEK", "NOK", "DKK", "PLN", "MYR", "INR" -> kotlin.math.round(raw)
             else -> kotlin.math.round(raw * 100.0) / 100.0
         }
     }
@@ -1078,13 +1236,13 @@ object MarketplaceRegions {
         fallbackLat: Double?,
         fallbackLon: Double?
     ): List<SafeMeetupZone> {
-        val country = findCountry(countryCode)
-        val city = findCity(countryCode, null, cityName)
-            ?: country?.states?.firstOrNull()?.cities?.firstOrNull()
-        val baseLat = fallbackLat ?: city?.latitude ?: 52.5200
-        val baseLon = fallbackLon ?: city?.longitude ?: 13.4050
+        val resolvedCountry = findCountry(countryCode) ?: defaultCountry()
+        val city = findCity(resolvedCountry.code, null, cityName)
+            ?: resolvedCountry.states.firstOrNull()?.cities?.firstOrNull()
+        val baseLat = fallbackLat ?: city?.latitude ?: 0.0
+        val baseLon = fallbackLon ?: city?.longitude ?: 0.0
         val areaLabel = city?.name?.ifBlank { null }
-            ?: fallbackNeighborhood.ifBlank { country?.name ?: "Local Square" }
+            ?: fallbackNeighborhood.ifBlank { resolvedCountry.name }
 
         return listOf(
             SafeMeetupZone(

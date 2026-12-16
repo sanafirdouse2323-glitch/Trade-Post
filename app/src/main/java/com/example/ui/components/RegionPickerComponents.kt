@@ -69,12 +69,19 @@ import com.example.model.CountryRegion
 import com.example.model.MarketplaceRegions
 
 data class RegionSelection(
-    val countryCode: String = "DE",
-    val countryName: String = "Germany",
-    val state: String = "Berlin",
-    val city: String = "Berlin",
-    val locality: String = "Mitte",
-    val locationName: String = "Mitte, Berlin"
+    val countryCode: String = MarketplaceRegions.defaultCountryCode(),
+    val countryName: String = MarketplaceRegions.defaultCountry().name,
+    val state: String = MarketplaceRegions.defaultCountry().states.firstOrNull()?.name.orEmpty(),
+    val city: String = MarketplaceRegions.defaultCountry().defaultCity,
+    val locality: String = MarketplaceRegions.defaultCountry().states.firstOrNull()
+        ?.cities?.firstOrNull()?.localities?.firstOrNull().orEmpty(),
+    val locationName: String = MarketplaceRegions.computeDefaultLocationName(
+        locality = MarketplaceRegions.defaultCountry().states.firstOrNull()
+            ?.cities?.firstOrNull()?.localities?.firstOrNull().orEmpty(),
+        city = MarketplaceRegions.defaultCountry().defaultCity,
+        state = MarketplaceRegions.defaultCountry().states.firstOrNull()?.name.orEmpty(),
+        fallback = MarketplaceRegions.defaultCountry().name
+    )
 ) {
     companion object {
         fun fromFields(
@@ -84,12 +91,12 @@ data class RegionSelection(
             city: String?,
             locality: String?,
             fallbackLocationName: String?,
-            fallbackCountryCode: String = "DE"
+            fallbackCountryCode: String = MarketplaceRegions.defaultCountryCode()
         ): RegionSelection {
             val resolvedCountry = MarketplaceRegions.findCountry(countryCode?.takeIf { it.isNotBlank() })
                 ?: MarketplaceRegions.findCountryByNameOrCode(countryName)
                 ?: MarketplaceRegions.findCountry(fallbackCountryCode)
-                ?: MarketplaceRegions.countries.first()
+                ?: MarketplaceRegions.defaultCountry()
             val cleanState = state?.trim().orEmpty()
             val cleanCity = city?.trim().orEmpty()
             val cleanLocality = locality?.trim().orEmpty()
@@ -269,7 +276,7 @@ fun RegionFilterBar(
 
     val summaryText = remember(activeCountry, selectedState, selectedCity, selectedLocality) {
         if (activeCountry == null) {
-            "All Countries · Germany, UK, Malaysia, Sweden, Norway, Finland & EU"
+            "All locations"
         } else {
             val parts = listOfNotNull(
                 "${activeCountry.flagEmoji} ${activeCountry.name}",
@@ -285,20 +292,20 @@ fun RegionFilterBar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Prominent Country / Region Picker Header Bar
+        // Single Compact Location Selector Bar
         Surface(
             onClick = { showRegionSheet = true },
             color = if (activeCountry != null) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
             },
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .border(
                     width = 1.dp,
-                    color = if (activeCountry != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
+                    color = if (activeCountry != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
                     shape = RoundedCornerShape(14.dp)
                 )
                 .testTag("region_picker_button")
@@ -308,46 +315,40 @@ fun RegionFilterBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = if (activeCountry != null) Icons.Filled.LocationOn else Icons.Filled.Public,
-                        contentDescription = "Select country, state, city or village",
+                        contentDescription = "Select location",
                         tint = if (activeCountry != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (activeCountry != null) "Region Filter Active" else "Country / State / City / Village",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = summaryText,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (activeCountry != null) {
                         IconButton(
                             onClick = onClearLocation,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("clear_region_button")
+                            modifier = Modifier.testTag("clear_region_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Reset country filter",
+                                contentDescription = "Reset location filter",
                                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -357,45 +358,11 @@ fun RegionFilterBar(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Choose region",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .size(20.dp)
                     )
                 }
-            }
-        }
-
-        // Country Quick-Select Chips
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(end = 8.dp)
-        ) {
-            item {
-                FilterChip(
-                    selected = activeCountry == null,
-                    onClick = { onClearLocation() },
-                    label = { Text("🌍 All") },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.testTag("country_chip_all")
-                )
-            }
-            items(orderedCountries, key = { it.code }) { country ->
-                val selected = activeCountry?.code == country.code
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        if (selected) onClearLocation() else onSelectCountry(country.code)
-                    },
-                    label = {
-                        Text("${country.flagEmoji} ${if (country.code == "GB") "UK" else country.name}")
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.secondary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.testTag("country_chip_${country.code.lowercase()}")
-                )
             }
         }
 
@@ -749,13 +716,66 @@ fun RegionPickerBottomSheet(
 
             HorizontalDivider()
 
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(end = 4.dp)
+            ) {
+                if (allowAllCountries) {
+                    item {
+                        FilterChip(
+                            selected = draftCountry == null,
+                            onClick = {
+                                draftCountryCode = null
+                                draftState = null
+                                draftCity = null
+                                draftLocality = null
+                            },
+                            label = { Text("🌍 All") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier.testTag("country_chip_all")
+                        )
+                    }
+                }
+                items(orderedCountries, key = { it.code }) { country ->
+                    val selected = draftCountry?.code == country.code
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            draftCountryCode = country.code
+                            if (!allowAllCountries) {
+                                val firstSt = country.states.firstOrNull()
+                                val firstCt = firstSt?.cities?.firstOrNull()
+                                draftState = firstSt?.name
+                                draftCity = firstCt?.name
+                                draftLocality = firstCt?.localities?.firstOrNull()
+                            } else {
+                                draftState = null
+                                draftCity = null
+                                draftLocality = null
+                            }
+                        },
+                        label = {
+                            Text("${country.flagEmoji} ${if (country.code == "GB") "UK" else country.name}")
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondary
+                        ),
+                        modifier = Modifier.testTag("country_chip_${country.code.lowercase()}")
+                    )
+                }
+            }
+
             val countryOptions = remember(allowAllCountries, orderedCountries) {
                 val base = if (allowAllCountries) {
                     listOf(
                         DropdownOption<String?>(
                             value = null,
                             label = "🌍 All Countries (Global)",
-                            subtitle = "Show classifieds from Germany, UK, Malaysia, Nordics & EU",
+                            subtitle = "Browse classifieds worldwide with local currency & units",
                             tagSuffix = "all"
                         )
                     )

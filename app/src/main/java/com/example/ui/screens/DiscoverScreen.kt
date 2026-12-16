@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,8 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,12 +55,16 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +73,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,19 +88,35 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.location.LocationHelper
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import com.example.model.HomeCategoryShortcut
+import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
+import com.example.model.haversineDistanceKm
+import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFilterBar
 import com.example.ui.components.ListingCard
+import com.example.ui.components.ListingCardSkeleton
 import com.example.ui.components.PromotedSpotlightCard
 import com.example.ui.components.RegionFilterBar
 import com.example.ui.state.DiscoverFilterState
+import com.example.ui.state.PostedWithin
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+enum class HomeFeedTab(val label: String) {
+    ALL("All"),
+    RECENT("Recent"),
+    NEARBY("Nearby"),
+    POPULAR("Popular")
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -132,10 +156,16 @@ fun DiscoverScreen(
     hasMoreListings: Boolean = false,
     onLoadMore: () -> Unit = {},
     onSaveSearch: (String) -> Unit = {},
-    onRemoveSavedSearch: (String) -> Unit = {}
+    onRemoveSavedSearch: (String) -> Unit = {},
+    onHomeShortcutClick: (HomeCategoryShortcut) -> Unit = { shortcut ->
+        onSelectCategoryPath(shortcut.level1, shortcut.level2, null, null)
+    },
+    onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
+    isLoadingMore: Boolean = false
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
+    var activeFeedTab by rememberSaveable { mutableStateOf(HomeFeedTab.ALL) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -178,7 +208,10 @@ fun DiscoverScreen(
 
     val hasGps = filterState.userLatitude != null && filterState.userLongitude != null
     val activeFilterCount = remember(filterState) {
-        (if (filterState.maxPrice != null) 1 else 0) +
+        (if (filterState.minPrice != null) 1 else 0) +
+            (if (filterState.maxPrice != null) 1 else 0) +
+            (if (!filterState.conditionFilter.isNullOrBlank()) 1 else 0) +
+            (if (filterState.postedWithin != PostedWithin.ANY) 1 else 0) +
             (if (filterState.onlyBusinessSellers) 1 else 0) +
             (if (filterState.onlySaved) 1 else 0) +
             (if (filterState.maxDistanceKm != null) 1 else 0) +
@@ -199,31 +232,39 @@ fun DiscoverScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Search & Brand Bar
+        // Clean 2-Control Top Bar + Search & Badged Filter Row
+        val locationPillLabel = remember(
+            hasGps,
+            filterState.gpsLocationLabel,
+            filterState.selectedCity
+        ) {
+            when {
+                hasGps -> filterState.gpsLocationLabel?.takeIf { it.isNotBlank() } ?: "GPS On"
+                !filterState.selectedCity.isNullOrBlank() -> filterState.selectedCity
+                else -> "Near me"
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "LocalTrust",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Verified local classifieds, safe meetups & AI",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "LocalTrust",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -231,24 +272,27 @@ fun DiscoverScreen(
                 ) {
                     Surface(
                         color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         onClick = { onOpenAiStudio(AiStudioTab.CHAT, filterState.query) },
-                        modifier = Modifier.testTag("header_ai_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 40.dp)
+                            .testTag("header_ai_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Open AI Studio",
+                                contentDescription = "Open AI Assistant",
                                 tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
                                 text = "AI",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer
                             )
                         }
@@ -256,34 +300,37 @@ fun DiscoverScreen(
 
                     Surface(
                         color = if (hasGps) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         onClick = {
                             if (hasGps) onClearGps() else if (!isLocatingGps) triggerGpsLookup()
                         },
-                        modifier = Modifier.testTag("gps_nearby_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .heightIn(min = 40.dp)
+                            .testTag("gps_nearby_button")
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             if (isLocatingGps) {
                                 CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.MyLocation,
-                                    contentDescription = "Use GPS nearby",
+                                    contentDescription = if (hasGps) "Clear GPS location" else "Find listings near me",
                                     tint = if (hasGps) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                             Text(
-                                text = if (hasGps) (filterState.gpsLocationLabel ?: "GPS On") else "GPS",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = locationPillLabel,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = if (hasGps) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 90.dp)
+                                modifier = Modifier.widthIn(max = 112.dp)
                             )
                             if (hasGps) {
                                 Icon(
@@ -295,35 +342,10 @@ fun DiscoverScreen(
                             }
                         }
                     }
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        onClick = onPostListingClick,
-                        modifier = Modifier.testTag("header_post_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Post listing",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Post Ad",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -336,7 +358,9 @@ fun DiscoverScreen(
                     placeholder = {
                         Text(
                             text = "Search bikes, plumbers, studios, tags...",
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     leadingIcon = {
@@ -367,20 +391,38 @@ fun DiscoverScreen(
                         .testTag("search_input")
                 )
 
-                Surface(
-                    color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(14.dp),
-                    onClick = { showFilterSheet = true },
-                    modifier = Modifier
-                        .size(54.dp)
-                        .testTag("open_filters_button")
+                BadgedBox(
+                    badge = {
+                        if (activeFilterCount > 0) {
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.tertiary,
+                                contentColor = MaterialTheme.colorScheme.onTertiary,
+                                modifier = Modifier.testTag("active_filters_badge")
+                            ) {
+                                Text(activeFilterCount.toString())
+                            }
+                        }
+                    }
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.FilterList,
-                            contentDescription = "Filter listings",
-                            tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                        )
+                    Surface(
+                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = { showFilterSheet = true },
+                        modifier = Modifier
+                            .size(52.dp)
+                            .testTag("open_filters_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.FilterList,
+                                contentDescription = if (activeFilterCount > 0) {
+                                    "Filter listings, $activeFilterCount active"
+                                } else {
+                                    "Filter listings"
+                                },
+                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -490,6 +532,7 @@ fun DiscoverScreen(
                     onSelectCategoryL4 = onSelectCategoryL4,
                     onSelectCategoryPath = onSelectCategoryPath,
                     onClearCategoryHierarchy = onClearCategoryHierarchy,
+                    onHomeShortcutClick = onHomeShortcutClick,
                     onToggleAttribute = onToggleAttribute,
                     horizontalPadding = 0.dp
                 )
@@ -497,15 +540,8 @@ fun DiscoverScreen(
 
             when (listingsState) {
                 is UiState.Loading -> {
-                    item(key = "discover_loading") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 48.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
+                    items(3, key = { "discover_skeleton_$it" }) {
+                        ListingCardSkeleton()
                     }
                 }
 
@@ -543,58 +579,132 @@ fun DiscoverScreen(
                             )
                         }
                     } else {
-                        val hasNarrowingFilter = filterState.maxPrice != null ||
+                        val hasNarrowingFilter = filterState.minPrice != null ||
+                            filterState.maxPrice != null ||
+                            !filterState.conditionFilter.isNullOrBlank() ||
+                            filterState.postedWithin != PostedWithin.ANY ||
                             filterState.onlyBusinessSellers ||
                             filterState.onlySaved ||
                             filterState.maxDistanceKm != null ||
                             filterState.attributeFilters.isNotEmpty()
-                        val showPromoted = filterState.query.isBlank() &&
+                        val promoted = listings.filter { it.promoted }
+                        val showFeaturedStrip = filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
                             !filterState.hasCategoryHierarchyFilter &&
-                            !hasNarrowingFilter
-                        val promoted = if (showPromoted) listings.filter { it.promoted } else emptyList()
+                            !hasNarrowingFilter &&
+                            promoted.isNotEmpty() &&
+                            activeFeedTab == HomeFeedTab.ALL
 
-                        if (promoted.isNotEmpty()) {
-                            item(key = "promoted_spotlight") {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Star,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Premium & Featured Listings",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(10.dp))
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        items(promoted, key = { "promo_${it.id}" }) { item ->
-                                            val promoDist = remember(
-                                                filterState.userLatitude,
-                                                filterState.userLongitude,
-                                                filterState.selectedCountryCode,
-                                                item.id,
-                                                item.latitude,
-                                                item.longitude
-                                            ) { distanceLabelFor(item) }
-                                            PromotedSpotlightCard(
-                                                listing = item,
-                                                sellerProfile = sellersById[item.sellerId],
-                                                distanceLabel = promoDist,
-                                                onClick = { onListingClick(item) }
+                        if (showFeaturedStrip) {
+                            item(key = "home_featured_strip") {
+                                DiscoveryRailSection(
+                                    title = "Featured",
+                                    icon = Icons.Filled.Star,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    items = promoted,
+                                    sellersById = sellersById,
+                                    distanceProvider = ::distanceLabelFor,
+                                    onListingClick = onListingClick
+                                )
+                            }
+                        }
+
+                        item(key = "home_feed_tabs") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SingleChoiceSegmentedButtonRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("home_feed_segmented_row")
+                                ) {
+                                    HomeFeedTab.entries.forEachIndexed { index, tab ->
+                                        SegmentedButton(
+                                            selected = activeFeedTab == tab,
+                                            onClick = { activeFeedTab = tab },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = HomeFeedTab.entries.size
+                                            ),
+                                            modifier = Modifier.testTag("feed_tab_${tab.name.lowercase()}")
+                                        ) {
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+
+                                if (activeFeedTab == HomeFeedTab.NEARBY && !hasGps) {
+                                    Surface(
+                                        onClick = { if (!isLocatingGps) triggerGpsLookup() },
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("nearby_tab_gps_prompt")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MyLocation,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Enable GPS for exact nearby distance",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isLocatingGps) "Locating..." else "Turn on",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
                                 }
                             }
+                        }
+
+                        val displayedListings = when (activeFeedTab) {
+                            HomeFeedTab.ALL -> listings
+                            HomeFeedTab.RECENT -> listings.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                            HomeFeedTab.NEARBY -> {
+                                val uLat = filterState.userLatitude
+                                val uLon = filterState.userLongitude
+                                if (uLat != null && uLon != null) {
+                                    val withCoords = listings.filter { it.latitude != null && it.longitude != null }
+                                        .sortedBy { haversineDistanceKm(uLat, uLon, it.latitude!!, it.longitude!!) }
+                                    val withoutCoords = listings.filter { it.latitude == null || it.longitude == null }
+                                    withCoords + withoutCoords
+                                } else if (!filterState.selectedCity.isNullOrBlank()) {
+                                    listings.sortedByDescending {
+                                        it.city.equals(filterState.selectedCity, ignoreCase = true) ||
+                                            it.locationName.contains(filterState.selectedCity, ignoreCase = true)
+                                    }
+                                } else {
+                                    listings
+                                }
+                            }
+                            HomeFeedTab.POPULAR -> listings.sortedWith(
+                                compareByDescending<Listing> { it.inquiriesCount }
+                                    .thenByDescending { it.promoted }
+                                    .thenByDescending { it.createdAt?.seconds ?: 0L }
+                            )
                         }
 
                         item(key = "discover_count_row") {
@@ -604,7 +714,7 @@ fun DiscoverScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "${listings.size} local ${if (listings.size == 1) "listing" else "listings"}",
+                                    text = "${displayedListings.size} local ${if (displayedListings.size == 1) "listing" else "listings"}",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -631,7 +741,7 @@ fun DiscoverScreen(
                         }
 
                         items(
-                            items = listings,
+                            items = displayedListings,
                             key = { it.id },
                             contentType = { "listing_card" }
                         ) { listing ->
@@ -659,13 +769,21 @@ fun DiscoverScreen(
                             item(key = "load_more_footer", contentType = "load_more") {
                                 OutlinedButton(
                                     onClick = onLoadMore,
+                                    enabled = !isLoadingMore,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(top = 4.dp)
                                         .testTag("load_more_listings_button")
                                 ) {
-                                    Text("Load More Listings", style = MaterialTheme.typography.labelLarge)
+                                    if (isLoadingMore) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = if (isLoadingMore) "Loading more..." else "Load More Listings",
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
                                 }
                             }
                         }
@@ -677,11 +795,17 @@ fun DiscoverScreen(
 
     if (showFilterSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var maxPriceInput by remember(showFilterSheet) {
-            mutableFloatStateOf(filterState.maxPrice?.toFloat() ?: 5000f)
+        var minPriceText by remember(showFilterSheet) {
+            mutableStateOf(filterState.minPrice?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
         }
-        var enableMaxPrice by remember(showFilterSheet) {
-            mutableStateOf(filterState.maxPrice != null)
+        var maxPriceText by remember(showFilterSheet) {
+            mutableStateOf(filterState.maxPrice?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
+        }
+        var selectedCondition by remember(showFilterSheet) {
+            mutableStateOf(filterState.conditionFilter)
+        }
+        var selectedPostedWithin by remember(showFilterSheet) {
+            mutableStateOf(filterState.postedWithin)
         }
         var enableDistanceRadius by remember(showFilterSheet) {
             mutableStateOf(filterState.maxDistanceKm != null)
@@ -818,24 +942,74 @@ fun DiscoverScreen(
                     Switch(checked = savedOnly, onCheckedChange = { savedOnly = it })
                 }
 
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Price Range ($currencySymbol)",
+                        style = MaterialTheme.typography.titleSmall
+                    )
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = if (enableMaxPrice) "Max price: $currencySymbol${maxPriceInput.roundToInt()}" else "Any price",
-                            style = MaterialTheme.typography.titleSmall
+                        OutlinedTextField(
+                            value = minPriceText,
+                            onValueChange = { minPriceText = sanitizeDecimalInput(it) },
+                            label = { Text("Min ($currencySymbol)") },
+                            placeholder = { Text("0") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("filter_min_price_input")
                         )
-                        Switch(checked = enableMaxPrice, onCheckedChange = { enableMaxPrice = it })
+                        OutlinedTextField(
+                            value = maxPriceText,
+                            onValueChange = { maxPriceText = sanitizeDecimalInput(it) },
+                            label = { Text("Max ($currencySymbol)") },
+                            placeholder = { Text("Any") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("filter_max_price_input")
+                        )
                     }
-                    if (enableMaxPrice) {
-                        Slider(
-                            value = maxPriceInput,
-                            onValueChange = { maxPriceInput = it },
-                            valueRange = 25f..5000f
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Item Condition",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedCondition == null,
+                            onClick = { selectedCondition = null },
+                            label = { Text("Any") }
                         )
+                        LISTING_CONDITION_OPTIONS.forEach { cond ->
+                            FilterChip(
+                                selected = selectedCondition == cond,
+                                onClick = { selectedCondition = if (selectedCondition == cond) null else cond },
+                                label = { Text(cond) }
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Date Posted",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PostedWithin.entries.forEach { window ->
+                            FilterChip(
+                                selected = selectedPostedWithin == window,
+                                onClick = { selectedPostedWithin = window },
+                                label = { Text(window.label) }
+                            )
+                        }
                     }
                 }
 
@@ -860,20 +1034,71 @@ fun DiscoverScreen(
                                 if (usesKm) maxDistanceUnitInput.toDouble()
                                 else maxDistanceUnitInput.toDouble() * 1.60934
                             } else null
+                            val parsedMin = minPriceText.toDoubleOrNull()?.takeIf { it >= 0.0 }
+                            val parsedMax = maxPriceText.toDoubleOrNull()?.takeIf { it > 0.0 }
                             onApplyFilterOptions(
-                                if (enableMaxPrice) maxPriceInput.toDouble() else null,
+                                parsedMax,
                                 bizOnly,
                                 savedOnly,
                                 sortOpt,
                                 distKm
                             )
+                            onApplyExtraFilterOptions(
+                                parsedMin,
+                                selectedCondition,
+                                selectedPostedWithin
+                            )
                             showFilterSheet = false
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("apply_filters_button")
                     ) {
                         Text("Apply Filters")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryRailSection(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    items: List<Listing>,
+    sellersById: Map<String, SellerProfile>,
+    distanceProvider: (Listing) -> String?,
+    onListingClick: (Listing) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(items, key = { "${title}_${it.id}" }) { item ->
+                val dist = remember(item.id, item.latitude, item.longitude) { distanceProvider(item) }
+                PromotedSpotlightCard(
+                    listing = item,
+                    sellerProfile = sellersById[item.sellerId],
+                    distanceLabel = dist,
+                    onClick = { onListingClick(item) }
+                )
             }
         }
     }
@@ -893,6 +1118,7 @@ private fun DiscoverFilterBars(
     onSelectCategoryL4: (String?) -> Unit,
     onSelectCategoryPath: (String?, String?, String?, String?) -> Unit,
     onClearCategoryHierarchy: () -> Unit,
+    onHomeShortcutClick: (HomeCategoryShortcut) -> Unit,
     onToggleAttribute: (String, String) -> Unit,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp
 ) {
@@ -913,7 +1139,7 @@ private fun DiscoverFilterBars(
             onClearLocation = onClearLocation
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         CategoryFilterBar(
             selectedL1 = filterState.selectedCategoryL1,
@@ -925,7 +1151,8 @@ private fun DiscoverFilterBars(
             onSelectL3 = onSelectCategoryL3,
             onSelectL4 = onSelectCategoryL4,
             onSelectPath = onSelectCategoryPath,
-            onClearCategory = onClearCategoryHierarchy
+            onClearCategory = onClearCategoryHierarchy,
+            onHomeShortcutClick = onHomeShortcutClick
         )
 
         AnimatedVisibility(visible = filterState.selectedCategory != null) {

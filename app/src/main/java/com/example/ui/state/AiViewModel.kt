@@ -7,9 +7,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
 import com.example.ai.GroundedAnswer
+import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.TradePostAiService
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.MarketplaceRegions
+import com.example.model.VisualConditionAssessment
 import com.example.util.ParsedSvgDocument
 import com.example.util.SvgStudioUtils
 import kotlinx.coroutines.CancellationException
@@ -76,6 +79,12 @@ class AiViewModel : ViewModel() {
     private val _listingAnalysisState = MutableStateFlow<AiTaskState<AiListingAnalysis>>(AiTaskState.Idle)
     val listingAnalysisState: StateFlow<AiTaskState<AiListingAnalysis>> = _listingAnalysisState.asStateFlow()
 
+    private val _visualConditionState = MutableStateFlow<AiTaskState<VisualConditionAssessment>>(AiTaskState.Idle)
+    val visualConditionState: StateFlow<AiTaskState<VisualConditionAssessment>> = _visualConditionState.asStateFlow()
+
+    private val _listingSafetyState = MutableStateFlow<AiTaskState<ListingSafetyCheckResult>>(AiTaskState.Idle)
+    val listingSafetyState: StateFlow<AiTaskState<ListingSafetyCheckResult>> = _listingSafetyState.asStateFlow()
+
     private val _docAnalysisState = MutableStateFlow<AiTaskState<String>>(AiTaskState.Idle)
     val docAnalysisState: StateFlow<AiTaskState<String>> = _docAnalysisState.asStateFlow()
 
@@ -91,8 +100,8 @@ class AiViewModel : ViewModel() {
                 SvgStudioUtils.defaultTemplateSvg(
                     title = "LocalTrust Featured Deal",
                     subtitle = "Safe Meetup Zone · Buyer Protection",
-                    priceLabel = "€180",
-                    locationLabel = "Mitte, Berlin"
+                    priceLabel = MarketplaceRegions.formatCurrencyAmount(120.0, MarketplaceRegions.defaultCountry().currencyCode),
+                    locationLabel = MarketplaceRegions.defaultCountry().name
                 )
             )
         )
@@ -289,9 +298,9 @@ class AiViewModel : ViewModel() {
         description: String,
         category: ListingCategory,
         priceText: String,
-        currencyCode: String = "EUR",
-        currencySymbol: String = "€",
-        countryName: String = "Germany",
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        countryName: String = MarketplaceRegions.defaultCountry().name,
         photoBitmap: Bitmap? = null,
         docBytes: ByteArray? = null,
         docMimeType: String? = null
@@ -312,6 +321,18 @@ class AiViewModel : ViewModel() {
                     docMimeType = docMimeType
                 )
                 _listingAnalysisState.value = AiTaskState.Success(analysis)
+                if (photoBitmap != null && analysis.detectedCondition.isNotBlank()) {
+                    _visualConditionState.value = AiTaskState.Success(
+                        VisualConditionAssessment(
+                            detectedCondition = analysis.detectedCondition,
+                            looksBrandNew = analysis.looksBrandNew ?: (analysis.detectedCondition == "New"),
+                            confidence = "HIGH",
+                            evidence = analysis.visualConditionEvidence.ifBlank {
+                                "Visual AI assessed photo condition as ${analysis.detectedCondition}."
+                            }
+                        )
+                    )
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Listing analysis timed out", e)
                 _listingAnalysisState.value = AiTaskState.Error("Listing analysis timed out. Please try again.")
@@ -326,6 +347,106 @@ class AiViewModel : ViewModel() {
 
     fun clearListingAnalysis() {
         _listingAnalysisState.value = AiTaskState.Idle
+    }
+
+    fun inspectPhotoCondition(
+        photoBitmaps: List<Bitmap>,
+        photoKey: String,
+        selectedCondition: String = "",
+        title: String = "",
+        description: String = "",
+        sellerOverrideNote: String = ""
+    ) {
+        if (photoBitmaps.isEmpty()) {
+            _visualConditionState.value = AiTaskState.Error("Add at least one photo first so Visual AI can inspect condition.")
+            return
+        }
+        viewModelScope.launch {
+            _visualConditionState.value = AiTaskState.Loading
+            try {
+                val assessment = aiService.inspectPhotoConditionAndWording(
+                    photoBitmaps = photoBitmaps,
+                    photoKey = photoKey,
+                    selectedCondition = selectedCondition,
+                    title = title,
+                    description = description,
+                    sellerOverrideNote = sellerOverrideNote
+                )
+                _visualConditionState.value = AiTaskState.Success(assessment)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Visual condition check timed out", e)
+                _visualConditionState.value = AiTaskState.Error("Visual condition check timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Visual condition check failed", e)
+                _visualConditionState.value = AiTaskState.Error(e.localizedMessage ?: "Visual condition check failed.")
+            }
+        }
+    }
+
+    fun clearVisualCondition() {
+        _visualConditionState.value = AiTaskState.Idle
+    }
+
+    fun runDuplicateAndSafetyCheck(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        existingListings: List<Listing>,
+        editingListingId: String? = null,
+        selectedCondition: String = "",
+        photoBitmap: Bitmap? = null,
+        sellerOverrideNote: String = ""
+    ) {
+        if (title.trim().length < 3) {
+            _listingSafetyState.value = AiTaskState.Error("Add a title first before checking for duplicates.")
+            return
+        }
+        viewModelScope.launch {
+            _listingSafetyState.value = AiTaskState.Loading
+            try {
+                val result = aiService.checkDuplicateAndSafetyRisk(
+                    title = title,
+                    description = description,
+                    category = category,
+                    price = price,
+                    currencyCode = currencyCode,
+                    existingListings = existingListings,
+                    editingListingId = editingListingId,
+                    selectedCondition = selectedCondition,
+                    photoBitmap = photoBitmap,
+                    sellerOverrideNote = sellerOverrideNote
+                )
+                _listingSafetyState.value = AiTaskState.Success(result)
+                if (photoBitmap != null && result.visualDetectedCondition.isNotBlank()) {
+                    _visualConditionState.value = AiTaskState.Success(
+                        VisualConditionAssessment(
+                            detectedCondition = result.visualDetectedCondition,
+                            looksBrandNew = result.visualDetectedCondition == "New" && !result.visualConditionMismatch,
+                            confidence = "HIGH",
+                            evidence = result.visualEvidence.ifBlank {
+                                "Visual AI assessed cover photo as ${result.visualDetectedCondition}."
+                            }
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Listing safety check timed out", e)
+                _listingSafetyState.value = AiTaskState.Error("Safety check timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Listing safety check failed", e)
+                _listingSafetyState.value = AiTaskState.Error(e.localizedMessage ?: "Safety check failed.")
+            }
+        }
+    }
+
+    fun clearListingSafetyCheck() {
+        _listingSafetyState.value = AiTaskState.Idle
     }
 
     fun analyzeDocumentOrPhoto(

@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
@@ -43,7 +44,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,10 +61,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiListingAnalysis
+import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
+import com.example.data.local.ListingDraft
 import com.example.location.LocationHelper
 import com.example.model.CategorySelection
+import com.example.model.ConditionMismatchReport
+import com.example.model.ConditionWordingAudit
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
@@ -70,13 +77,17 @@ import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PriceType
 import com.example.model.PromotionTier
+import com.example.model.VisualConditionAssessment
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFormSelector
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.state.AiTaskState
+import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -137,7 +148,81 @@ fun PostListingScreen(
         doc: LoadedDocumentBytes?
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onClearAiAnalysis: () -> Unit = {},
-    duplicateFrom: Listing? = null
+    duplicateFrom: Listing? = null,
+    initialDraft: ListingDraft? = null,
+    onSaveDraft: (ListingDraft) -> Unit = {},
+    onClearDraft: () -> Unit = {},
+    listingSafetyState: AiTaskState<ListingSafetyCheckResult> = AiTaskState.Idle,
+    onCheckSafetyAndDuplicates: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        editingId: String?
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onClearSafetyCheck: () -> Unit = {},
+    onSubmitNewWithMeta: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
+    ) -> Unit)? = null,
+    onSubmitExistingWithMeta: ((
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?
+    ) -> Unit)? = null,
+    visualConditionState: AiTaskState<VisualConditionAssessment> = AiTaskState.Idle,
+    onInspectPhotoCondition: (
+        bitmaps: List<Bitmap>,
+        photoKey: String,
+        condition: String,
+        title: String,
+        description: String,
+        overrideNote: String
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onClearVisualCondition: () -> Unit = {},
+    onCheckSafetyAndDuplicatesWithPhoto: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        editingId: String?,
+        condition: String,
+        bitmap: Bitmap?,
+        overrideNote: String
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -145,6 +230,9 @@ fun PostListingScreen(
     val isEditing = existingListing != null
     val seedListing = existingListing ?: duplicateFrom
     val editKey = Triple(existingListing?.id, duplicateFrom?.id, existingListing != null)
+    var currentStep by remember(editKey) { mutableIntStateOf(if (seedListing != null) 2 else 0) }
+    var draftDismissed by remember(editKey) { mutableStateOf(false) }
+
     var title by remember(editKey) { mutableStateOf(seedListing?.title ?: "") }
     var description by remember(editKey) { mutableStateOf(seedListing?.description ?: "") }
     var category by remember(editKey) {
@@ -155,6 +243,9 @@ fun PostListingScreen(
             seedListing?.categorySelection?.takeUnless { it.isEmpty }
                 ?: CategorySelection.defaultFor(seedListing?.categoryEnum ?: ListingCategory.PRODUCTS)
         )
+    }
+    var condition by remember(editKey) {
+        mutableStateOf(seedListing?.effectiveCondition.orEmpty())
     }
     var priceType by remember(editKey) {
         mutableStateOf(seedListing?.priceTypeEnum ?: PriceType.FIXED)
@@ -202,7 +293,8 @@ fun PostListingScreen(
     }
     val activeCountryName = remember(regionSelection.countryCode, regionSelection.countryName) {
         regionSelection.countryName.ifBlank {
-            MarketplaceRegions.findCountry(regionSelection.countryCode)?.name ?: "Germany"
+            MarketplaceRegions.findCountry(regionSelection.countryCode)?.name
+                ?: MarketplaceRegions.defaultCountry().name
         }
     }
 
@@ -235,6 +327,7 @@ fun PostListingScreen(
     var selectedTier by remember { mutableStateOf(PromotionTier.NONE) }
     var payOneTimeExtra by remember { mutableStateOf(false) }
     var showOneTimeCheckoutDialog by remember { mutableStateOf(false) }
+    var expiryDays by remember(editKey) { mutableIntStateOf(30) }
     var status by remember(editKey) { mutableStateOf(existingListing?.statusEnum ?: ListingStatus.ACTIVE) }
     val attributesMap = remember(editKey) {
         mutableStateMapOf<String, String>().apply {
@@ -242,6 +335,67 @@ fun PostListingScreen(
         }
     }
     var showValidationErrors by remember { mutableStateOf(false) }
+    var confirmConditionOverride by remember(editKey) { mutableStateOf(false) }
+    var conditionOverrideNote by remember(editKey) { mutableStateOf("") }
+    var lastAutoInspectedPhotoKey by remember(editKey) { mutableStateOf<String?>(null) }
+
+    fun triggerVisualConditionCheck(forceReInspect: Boolean = false) {
+        val coverRef = photoUrls.firstOrNull() ?: return
+        val key = "${photoUrls.size}:${coverRef.hashCode()}"
+        if (!forceReInspect && lastAutoInspectedPhotoKey == key) return
+        scope.launch {
+            val bitmaps = photoUrls.take(3).mapNotNull { ref ->
+                MediaPickerUtils.decodeBitmapFromDataUri(ref)
+            }
+            if (bitmaps.isNotEmpty()) {
+                lastAutoInspectedPhotoKey = key
+                onInspectPhotoCondition(
+                    bitmaps,
+                    key,
+                    condition,
+                    title,
+                    description,
+                    conditionOverrideNote
+                )
+            } else if (forceReInspect) {
+                photoPickerError = "Unable to decode uploaded photo for visual inspection."
+            }
+        }
+    }
+
+    fun movePhoto(fromIndex: Int, toIndex: Int) {
+        if (fromIndex in photoUrls.indices && toIndex in photoUrls.indices && fromIndex != toIndex) {
+            val item = photoUrls.removeAt(fromIndex)
+            photoUrls.add(toIndex, item)
+        }
+    }
+
+    fun applyDraft(draft: ListingDraft) {
+        title = draft.title
+        description = draft.description
+        condition = draft.condition
+        priceText = draft.priceText
+        priceType = PriceType.entries.firstOrNull { it.name == draft.priceType } ?: PriceType.FIXED
+        tagsText = draft.tagsCsv
+        safeZoneName = draft.safeZoneName
+        buyerProtectionEnabled = draft.buyerProtectionEnabled
+        photoUrls.clear()
+        photoUrls.addAll(draft.photoUrls)
+        attributesMap.clear()
+        attributesMap.putAll(draft.attributes)
+        val restoredSel = CategorySelection(
+            level1 = draft.level1Category,
+            level2 = draft.level2Category,
+            level3 = draft.level3Category,
+            level4 = draft.level4Category
+        )
+        if (!restoredSel.isEmpty) {
+            categorySelection = restoredSel
+            category = restoredSel.resolvedListingCategory
+        }
+        currentStep = draft.currentStep.coerceIn(0, POST_LISTING_WIZARD_STEPS.lastIndex)
+        draftDismissed = true
+    }
 
     fun fetchGps() {
         if (isLocatingGps) return
@@ -361,25 +515,250 @@ fun PostListingScreen(
     val effectivePayOneTime = selectedTier != PromotionTier.NONE &&
         (payOneTimeExtra || availablePromoCredits < selectedTier.creditCost)
 
+    // Auto-save draft locally when creating a new listing
+    LaunchedEffect(
+        isEditing,
+        duplicateFrom?.id,
+        title,
+        description,
+        condition,
+        priceText,
+        priceType,
+        categorySelection,
+        tagsText,
+        safeZoneName,
+        buyerProtectionEnabled,
+        currentStep,
+        photoUrls.size
+    ) {
+        if (!isEditing && duplicateFrom == null) {
+            val draft = ListingDraft(
+                title = title,
+                description = description,
+                level1Category = categorySelection.level1,
+                level2Category = categorySelection.level2,
+                level3Category = categorySelection.level3,
+                level4Category = categorySelection.level4,
+                condition = condition,
+                priceText = priceText,
+                priceType = priceType.name,
+                attributes = attributesMap.toMap(),
+                tagsCsv = tagsText,
+                photoUrls = photoUrls.toList(),
+                safeZoneName = safeZoneName,
+                buyerProtectionEnabled = buyerProtectionEnabled,
+                currentStep = currentStep
+            )
+            if (draft.hasContent) {
+                delay(600L)
+                onSaveDraft(draft)
+            }
+        }
+    }
+
+    val effectiveVisualAssessment = remember(visualConditionState, aiAnalysisState, listingSafetyState) {
+        val fromVisual = (visualConditionState as? AiTaskState.Success)?.data
+        val fromSafety = (listingSafetyState as? AiTaskState.Success)?.data
+        val fromCopilot = (aiAnalysisState as? AiTaskState.Success)?.data
+        when {
+            fromVisual != null -> fromVisual
+            fromSafety != null && fromSafety.visualDetectedCondition.isNotBlank() -> VisualConditionAssessment(
+                detectedCondition = fromSafety.visualDetectedCondition,
+                looksBrandNew = fromSafety.visualDetectedCondition == "New" && !fromSafety.visualConditionMismatch,
+                confidence = "HIGH",
+                evidence = fromSafety.visualEvidence
+            )
+            fromCopilot != null && fromCopilot.detectedCondition.isNotBlank() -> VisualConditionAssessment(
+                detectedCondition = fromCopilot.detectedCondition,
+                looksBrandNew = fromCopilot.looksBrandNew ?: (fromCopilot.detectedCondition == "New"),
+                confidence = "HIGH",
+                evidence = fromCopilot.visualConditionEvidence
+            )
+            else -> null
+        }
+    }
+
+    val conditionMismatch = remember(condition, title, description, effectiveVisualAssessment, listingSafetyState) {
+        val deterministic = ConditionWordingAudit.evaluate(
+            selectedCondition = condition,
+            title = title,
+            description = description,
+            visualAssessment = effectiveVisualAssessment
+        )
+        if (deterministic.hasMismatch) {
+            deterministic
+        } else {
+            val safety = (listingSafetyState as? AiTaskState.Success)?.data
+            val safetyCond = safety?.visualDetectedCondition.orEmpty()
+            val safetyMismatchStillRelevant = safety != null &&
+                safety.visualConditionMismatch &&
+                safetyCond.isNotBlank() &&
+                !condition.equals(safetyCond, ignoreCase = true)
+            if (safetyMismatchStillRelevant) {
+                ConditionMismatchReport(
+                    hasMismatch = true,
+                    claimedLabel = if (condition.isNotBlank()) "Condition set to \"$condition\"" else "Listing wording",
+                    visualDetectedCondition = safetyCond,
+                    visualEvidence = safety.visualEvidence.ifBlank {
+                        "Photo inspection suggests \"$safetyCond\" condition."
+                    },
+                    isHighRisk = false
+                )
+            } else {
+                ConditionMismatchReport(hasMismatch = false)
+            }
+        }
+    }
+
+    val hasUnconfirmedVisualMismatch = conditionMismatch.hasMismatch && !confirmConditionOverride
+
+    // Auto-inspect uploaded cover photo condition when seller adds a new photo
+    LaunchedEffect(photoUrls.firstOrNull(), isEditing) {
+        val firstRef = photoUrls.firstOrNull()
+        if (!isEditing && !firstRef.isNullOrBlank() && firstRef.startsWith("data:image")) {
+            triggerVisualConditionCheck(forceReInspect = false)
+        }
+    }
+
+    // Auto-fill empty condition from visual AI once detected on physical items
+    LaunchedEffect(visualConditionState, category, categorySelection.level2) {
+        val assessment = (visualConditionState as? AiTaskState.Success)?.data
+        val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
+        val supportsCondition = category != ListingCategory.SERVICES &&
+            category != ListingCategory.COMMUNITY &&
+            !isJobs
+        if (supportsCondition && assessment != null && condition.isBlank() && assessment.detectedCondition.isNotBlank()) {
+            condition = assessment.detectedCondition
+            attributesMap["condition"] = assessment.detectedCondition
+        }
+    }
+
+    // Auto-run safety check when entering Preview step if title is valid and check is idle
+    LaunchedEffect(currentStep) {
+        if (currentStep == 4 && !titleInvalid && listingSafetyState is AiTaskState.Idle) {
+            val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+            val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
+            if (runWithPhoto != null) {
+                runWithPhoto(
+                    title, description, category, parsedPrice, activeCurrencyCode,
+                    existingListing?.id, condition, firstBmp, conditionOverrideNote
+                )
+            } else {
+                onCheckSafetyAndDuplicates(
+                    title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
+                )
+            }
+        }
+    }
+
     fun submitListing(forceOneTime: Boolean) {
+        val finalAttrs = attributesMap.toMutableMap()
+        if (condition.isNotBlank()) {
+            finalAttrs["condition"] = condition
+        }
+        if (effectiveVisualAssessment != null && finalAttrs.size < 6) {
+            val shouldRecordAudit = conditionMismatch.hasMismatch ||
+                (condition.equals("New", ignoreCase = true) && effectiveVisualAssessment.looksBrandNew)
+            if (shouldRecordAudit) {
+                finalAttrs[ConditionWordingAudit.ATTR_VISUAL_AI_CHECK] =
+                    ConditionWordingAudit.formatPersistedAuditNote(
+                        visualCondition = effectiveVisualAssessment.detectedCondition,
+                        selectedCondition = condition,
+                        sellerOverrideNote = if (confirmConditionOverride) conditionOverrideNote else ""
+                    )
+            }
+        }
         val combinedAttributes = MarketplaceCategories.applyToAttributes(
-            attributes = attributesMap.toMap(),
+            attributes = finalAttrs,
             selection = categorySelection
         )
         val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
-        if (existingListing != null) {
-            onUpdateExisting(
-                existingListing.id, title, description, category, parsedPrice, priceType,
-                locationName, combinedAttributes, parsedTags, status, capturedLat, capturedLon,
-                regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
-            )
+        val resolvedExpiry = if (existingListing != null) {
+            existingListing.expiresAt ?: Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
         } else {
-            onPublishNew(
-                title, description, category, parsedPrice, priceType, locationName,
-                combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
-                regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
-            )
+            Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
         }
+        if (existingListing != null) {
+            val submitFull = onSubmitExistingWithMeta
+            if (submitFull != null) {
+                submitFull(
+                    existingListing.id, title, description, category, parsedPrice, priceType,
+                    locationName, combinedAttributes, parsedTags, status, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry
+                )
+            } else {
+                onUpdateExisting(
+                    existingListing.id, title, description, category, parsedPrice, priceType,
+                    locationName, combinedAttributes, parsedTags, status, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
+                )
+            }
+        } else {
+            onClearDraft()
+            val submitNewFull = onSubmitNewWithMeta
+            if (submitNewFull != null) {
+                submitNewFull(
+                    title, description, category, parsedPrice, priceType, locationName,
+                    combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry
+                )
+            } else {
+                onPublishNew(
+                    title, description, category, parsedPrice, priceType, locationName,
+                    combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled
+                )
+            }
+        }
+    }
+
+    val previewListing = remember(
+        title, description, category, categorySelection, condition, parsedPrice, priceType,
+        activeCurrencyCode, regionSelection, locationName, photoUrls.toList(), safeZoneName, buyerProtectionEnabled
+    ) {
+        val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
+        val previewAttrs = MarketplaceCategories.applyToAttributes(
+            attributes = if (condition.isNotBlank()) mapOf("condition" to condition) else emptyMap(),
+            selection = categorySelection
+        )
+        Listing(
+            id = existingListing?.id ?: "preview",
+            sellerName = existingListing?.sellerName ?: "You",
+            title = title.ifBlank { "Your Classified Title" },
+            description = description.ifBlank { "Item details and pickup notes will appear here." },
+            category = category.name,
+            condition = condition,
+            price = parsedPrice,
+            priceType = priceType.name,
+            currencyCode = activeCurrencyCode,
+            locationName = locationName.ifBlank { regionSelection.locationName },
+            countryCode = regionSelection.countryCode,
+            countryName = activeCountryName,
+            state = regionSelection.state,
+            city = regionSelection.city,
+            locality = regionSelection.locality,
+            attributes = previewAttrs,
+            photoUrls = photoUrls.toList(),
+            safeZoneName = resolvedSafeZone,
+            buyerProtectionEnabled = buyerProtectionEnabled,
+            status = status.name,
+            promotionTier = selectedTier.name,
+            createdAt = existingListing?.createdAt ?: Timestamp.now()
+        )
+    }
+
+    val stepCompleted = remember(
+        photoUrls.size, categorySelection, titleInvalid, descInvalid, priceInvalid, locInvalid, canSubmit
+    ) {
+        listOf(
+            photoUrls.isNotEmpty(),
+            !categorySelection.isEmpty,
+            !titleInvalid && !descInvalid && !priceInvalid,
+            !locInvalid,
+            canSubmit
+        )
     }
 
     Scaffold(
@@ -411,6 +790,12 @@ fun PostListingScreen(
                     onClick = {
                         if (!canSubmit) {
                             showValidationErrors = true
+                            currentStep = if (titleInvalid || descInvalid || priceInvalid) 2 else 3
+                        } else if (hasUnconfirmedVisualMismatch) {
+                            showValidationErrors = true
+                            if (currentStep != 2 && currentStep != 4) {
+                                currentStep = 2
+                            }
                         } else if (existingListing == null && effectivePayOneTime) {
                             showOneTimeCheckoutDialog = true
                         } else {
@@ -451,310 +836,442 @@ fun PostListingScreen(
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            PostListingPhotosCard(
-                photoUrls = photoUrls,
-                isEncodingPhotos = isEncodingPhotos,
-                photoPickerError = photoPickerError,
-                isAiLoading = aiAnalysisState is AiTaskState.Loading,
-                onAddPhotosClick = {
-                    multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onRemovePhotoAt = { idx -> photoUrls.removeAt(idx) },
-                onAutoFillFromFirstPhoto = {
-                    scope.launch {
-                        val firstRef = photoUrls.firstOrNull() ?: return@launch
-                        val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
-                        if (bmp != null) {
+            PostListingStepBar(
+                currentStep = currentStep,
+                stepCompleted = stepCompleted,
+                onSelectStep = { currentStep = it }
+            )
+
+            if (!isEditing && duplicateFrom == null && !draftDismissed && initialDraft != null && initialDraft.hasContent && title.isBlank() && description.isBlank() && photoUrls.isEmpty()) {
+                ListingDraftBanner(
+                    draft = initialDraft,
+                    onResumeDraft = { applyDraft(initialDraft) },
+                    onDiscardDraft = {
+                        draftDismissed = true
+                        onClearDraft()
+                    }
+                )
+            }
+
+            when (currentStep) {
+                0 -> {
+                    PostListingPhotosCard(
+                        photoUrls = photoUrls,
+                        isEncodingPhotos = isEncodingPhotos,
+                        photoPickerError = photoPickerError,
+                        isAiLoading = aiAnalysisState is AiTaskState.Loading,
+                        onAddPhotosClick = {
+                            multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onRemovePhotoAt = { idx ->
+                            photoUrls.removeAt(idx)
+                            if (photoUrls.isEmpty()) {
+                                lastAutoInspectedPhotoKey = null
+                                onClearVisualCondition()
+                            }
+                        },
+                        onMovePhotoLeft = { idx -> movePhoto(idx, idx - 1) },
+                        onMovePhotoRight = { idx -> movePhoto(idx, idx + 1) },
+                        onSetCoverPhoto = { idx -> movePhoto(idx, 0) },
+                        onAutoFillFromFirstPhoto = {
+                            scope.launch {
+                                val firstRef = photoUrls.firstOrNull() ?: return@launch
+                                val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
+                                if (bmp != null) {
+                                    aiPickerError = null
+                                    onAiAnalyzeListing(
+                                        title, description, category, priceText,
+                                        activeCurrencyCode, activeCurrencySymbol, activeCountryName, bmp, null
+                                    )
+                                } else {
+                                    aiPickerError = "Unable to decode selected cover photo for AI analysis."
+                                }
+                            }
+                        },
+                        visualConditionState = visualConditionState,
+                        currentCondition = condition,
+                        onInspectPhotoConditionClick = { triggerVisualConditionCheck(forceReInspect = true) },
+                        onApplyDetectedCondition = { detected ->
+                            condition = detected
+                            attributesMap["condition"] = detected
+                            confirmConditionOverride = false
+                        }
+                    )
+
+                    PostListingAiCopilotCard(
+                        activeCurrencyCode = activeCurrencyCode,
+                        countryCode = regionSelection.countryCode,
+                        aiPickerError = aiPickerError,
+                        aiAnalysisState = aiAnalysisState,
+                        onScoreDraftClick = {
                             aiPickerError = null
                             onAiAnalyzeListing(
                                 title, description, category, priceText,
-                                activeCurrencyCode, activeCurrencySymbol, activeCountryName, bmp, null
+                                activeCurrencyCode, activeCurrencySymbol, activeCountryName, null, null
                             )
-                        } else {
-                            aiPickerError = "Unable to decode selected cover photo for AI analysis."
-                        }
-                    }
-                }
-            )
-
-            PostListingAiCopilotCard(
-                activeCurrencyCode = activeCurrencyCode,
-                countryCode = regionSelection.countryCode,
-                aiPickerError = aiPickerError,
-                aiAnalysisState = aiAnalysisState,
-                onScoreDraftClick = {
-                    aiPickerError = null
-                    onAiAnalyzeListing(
-                        title, description, category, priceText,
-                        activeCurrencyCode, activeCurrencySymbol, activeCountryName, null, null
-                    )
-                },
-                onAnalyzePhotoClick = {
-                    aiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onAnalyzePdfClick = {
-                    aiDocLauncher.launch(arrayOf("application/pdf", "text/plain"))
-                },
-                onApplyResult = { result ->
-                    if (result.suggestedTitle.isNotBlank()) title = result.suggestedTitle.take(100)
-                    if (result.suggestedDescription.isNotBlank()) description = result.suggestedDescription.take(1000)
-                    if (category != result.suggestedCategory) {
-                        category = result.suggestedCategory
-                        categorySelection = CategorySelection.defaultFor(result.suggestedCategory)
-                        attributesMap.clear()
-                    }
-                    if (result.suggestedPrice > 0.0) {
-                        priceText = formatEditablePrice(result.suggestedPrice)
-                    }
-                    if (result.suggestedTags.isNotEmpty()) {
-                        tagsText = result.suggestedTags.joinToString(", ")
-                    }
-                },
-                onClearAiAnalysis = onClearAiAnalysis
-            )
-
-            // 1. Location & Currency
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("1. Location & Region", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Choose country, state, city/town, and village or locality before entering ad details.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    RegionFormSelector(
-                        selection = regionSelection,
-                        onSelectionChange = { next ->
-                            regionSelection = next
-                            if (next.locationName.isNotBlank()) {
-                                locationName = next.locationName
-                            }
-                        }
-                    )
-                    OutlinedTextField(
-                        value = locationName,
-                        onValueChange = { if (it.length <= 80) locationName = it },
-                        label = { Text("Village / Locality / Neighborhood Label") },
-                        placeholder = { Text("Type custom village or street if not listed above") },
-                        isError = showValidationErrors && locInvalid,
-                        supportingText = if (showValidationErrors && locInvalid) {
-                            { Text("Required") }
-                        } else null,
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("post_location_input")
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                if (LocationHelper.hasLocationPermission(context)) fetchGps()
-                                else permissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
-                            },
-                            enabled = !isLocatingGps,
-                            modifier = Modifier.testTag("post_use_gps_button")
-                        ) {
-                            if (isLocatingGps) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isLocatingGps) "Getting GPS..." else "Auto-Fill with GPS")
-                        }
-                        if (capturedLat != null && capturedLon != null) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(50),
-                                onClick = {
-                                    capturedLat = null
-                                    capturedLon = null
-                                    gpsStatusMessage = null
-                                }
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "GPS pinned",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Icon(
-                                        Icons.Filled.Close,
-                                        contentDescription = "Clear GPS coordinates",
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    gpsStatusMessage?.let { msg ->
-                        Text(
-                            text = msg,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // 2. Category
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("2. Choose Category", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Select main category, subcategory, and specific item type so buyers can filter accurately.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    CategoryFormSelector(
-                        selection = categorySelection,
-                        onSelectionChange = { nextSelection ->
-                            categorySelection = nextSelection
-                            val nextLegacy = nextSelection.resolvedListingCategory
-                            if (category != nextLegacy) {
-                                category = nextLegacy
+                        },
+                        onAnalyzePhotoClick = {
+                            aiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onAnalyzePdfClick = {
+                            aiDocLauncher.launch(arrayOf("application/pdf", "text/plain"))
+                        },
+                        onApplyResult = { result ->
+                            if (result.suggestedTitle.isNotBlank()) title = result.suggestedTitle.take(100)
+                            if (result.suggestedDescription.isNotBlank()) description = result.suggestedDescription.take(1000)
+                            if (category != result.suggestedCategory) {
+                                category = result.suggestedCategory
+                                categorySelection = CategorySelection.defaultFor(result.suggestedCategory)
                                 attributesMap.clear()
                             }
-                        }
+                            if (result.suggestedPrice > 0.0) {
+                                priceText = formatEditablePrice(result.suggestedPrice)
+                            }
+                            if (result.suggestedTags.isNotEmpty()) {
+                                tagsText = result.suggestedTags.joinToString(", ")
+                            }
+                            if (result.detectedCondition.isNotBlank()) {
+                                val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
+                                if (category != ListingCategory.SERVICES && category != ListingCategory.COMMUNITY && !isJobs) {
+                                    condition = result.detectedCondition
+                                    attributesMap["condition"] = result.detectedCondition
+                                    confirmConditionOverride = false
+                                }
+                            }
+                        },
+                        onClearAiAnalysis = onClearAiAnalysis
                     )
                 }
-            }
 
-            // 3. Core Details & Local Currency Price
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("3. Listing Details & Price", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { if (it.length <= 100) title = it },
-                        label = { Text("Headline (min 3 chars)") },
-                        placeholder = { Text("e.g. Vintage Walnut Desk or Weekend Handyman") },
-                        isError = showValidationErrors && titleInvalid,
-                        supportingText = if (showValidationErrors && titleInvalid) {
-                            { Text("Enter at least 3 characters") }
-                        } else null,
-                        singleLine = true,
+                1 -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("post_title_input")
-                    )
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { if (it.length <= 1000) description = it },
-                        label = { Text("Description (min 5 chars)") },
-                        placeholder = { Text("Describe condition, scope, pickup or schedule details...") },
-                        isError = showValidationErrors && descInvalid,
-                        supportingText = if (showValidationErrors && descInvalid) {
-                            { Text("Enter at least 5 characters") }
-                        } else null,
-                        minLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("post_description_input")
-                    )
-                    Text("Price Format", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PriceType.entries.forEach { pt ->
-                            FilterChip(
-                                selected = priceType == pt,
-                                onClick = { priceType = pt },
-                                label = { Text(pt.label) }
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text("2. Choose Category", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Select main category, subcategory, and specific item type so buyers can filter accurately.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            CategoryFormSelector(
+                                selection = categorySelection,
+                                onSelectionChange = { nextSelection ->
+                                    categorySelection = nextSelection
+                                    val nextLegacy = nextSelection.resolvedListingCategory
+                                    if (category != nextLegacy) {
+                                        category = nextLegacy
+                                        attributesMap.clear()
+                                    }
+                                }
                             )
                         }
                     }
-                    if (priceType != PriceType.FREE) {
-                        OutlinedTextField(
-                            value = priceText,
-                            onValueChange = { priceText = sanitizeDecimalInput(it) },
-                            label = { Text("Price ($activeCurrencySymbol · $activeCurrencyCode)") },
-                            placeholder = { Text("e.g. 45") },
-                            isError = showValidationErrors && priceInvalid,
-                            supportingText = if (showValidationErrors && priceInvalid) {
-                                { Text("Enter price > ${activeCurrencySymbol}0") }
-                            } else null,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("post_price_input")
-                        )
+                }
+
+                2 -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("3. Listing Details & Price", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = title,
+                                onValueChange = { if (it.length <= 100) title = it },
+                                label = { Text("Headline (min 3 chars)") },
+                                placeholder = { Text("e.g. Vintage Walnut Desk or Weekend Handyman") },
+                                isError = showValidationErrors && titleInvalid,
+                                supportingText = if (showValidationErrors && titleInvalid) {
+                                    { Text("Enter at least 3 characters") }
+                                } else null,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("post_title_input")
+                            )
+                            OutlinedTextField(
+                                value = description,
+                                onValueChange = { if (it.length <= 1000) description = it },
+                                label = { Text("Description (min 5 chars)") },
+                                placeholder = { Text("Describe condition, scope, pickup or schedule details...") },
+                                isError = showValidationErrors && descInvalid,
+                                supportingText = if (showValidationErrors && descInvalid) {
+                                    { Text("Enter at least 5 characters") }
+                                } else null,
+                                minLines = 3,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("post_description_input")
+                            )
+                            Text("Price Format", style = MaterialTheme.typography.labelLarge)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PriceType.entries.forEach { pt ->
+                                    FilterChip(
+                                        selected = priceType == pt,
+                                        onClick = { priceType = pt },
+                                        label = { Text(pt.label) }
+                                    )
+                                }
+                            }
+                            if (priceType != PriceType.FREE) {
+                                OutlinedTextField(
+                                    value = priceText,
+                                    onValueChange = { priceText = sanitizeDecimalInput(it) },
+                                    label = { Text("Price ($activeCurrencySymbol · $activeCurrencyCode)") },
+                                    placeholder = { Text("e.g. 45") },
+                                    isError = showValidationErrors && priceInvalid,
+                                    supportingText = if (showValidationErrors && priceInvalid) {
+                                        { Text("Enter price > ${activeCurrencySymbol}0") }
+                                    } else null,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("post_price_input")
+                                )
+                            }
+                        }
                     }
+
+                    PostListingAttributesAndSeoSection(
+                        category = category,
+                        attributesMap = attributesMap,
+                        title = title,
+                        tagsText = tagsText,
+                        onTagsTextChange = { tagsText = it },
+                        parsedTags = parsedTags,
+                        isEditing = isEditing,
+                        countryCode = regionSelection.countryCode,
+                        categorySelection = categorySelection,
+                        condition = condition,
+                        onConditionChange = { condition = it },
+                        visualAssessment = effectiveVisualAssessment,
+                        conditionMismatch = conditionMismatch,
+                        confirmConditionOverride = confirmConditionOverride,
+                        conditionOverrideNote = conditionOverrideNote,
+                        onToggleConditionOverride = { confirmConditionOverride = it },
+                        onConditionOverrideNoteChange = { conditionOverrideNote = it },
+                        onApplyVisualCondition = { detected ->
+                            condition = detected
+                            attributesMap["condition"] = detected
+                            confirmConditionOverride = false
+                        },
+                        showValidationHighlight = showValidationErrors
+                    )
+                }
+
+                3 -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("4. Location & Safe Meetup", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Choose country, state, city/town, and village or locality for local discovery.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            RegionFormSelector(
+                                selection = regionSelection,
+                                onSelectionChange = { next ->
+                                    regionSelection = next
+                                    if (next.locationName.isNotBlank()) {
+                                        locationName = next.locationName
+                                    }
+                                }
+                            )
+                            OutlinedTextField(
+                                value = locationName,
+                                onValueChange = { if (it.length <= 80) locationName = it },
+                                label = { Text("Village / Locality / Neighborhood Label") },
+                                placeholder = { Text("Type custom village or street if not listed above") },
+                                isError = showValidationErrors && locInvalid,
+                                supportingText = if (showValidationErrors && locInvalid) {
+                                    { Text("Required") }
+                                } else null,
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("post_location_input")
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (LocationHelper.hasLocationPermission(context)) fetchGps()
+                                        else permissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                                    },
+                                    enabled = !isLocatingGps,
+                                    modifier = Modifier.testTag("post_use_gps_button")
+                                ) {
+                                    if (isLocatingGps) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isLocatingGps) "Getting GPS..." else "Auto-Fill with GPS")
+                                }
+                                if (capturedLat != null && capturedLon != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(50),
+                                        onClick = {
+                                            capturedLat = null
+                                            capturedLon = null
+                                            gpsStatusMessage = null
+                                        }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "GPS pinned",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = "Clear GPS coordinates",
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            gpsStatusMessage?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    PostListingSafeMeetupCard(
+                        recommendedSafeZones = recommendedSafeZones,
+                        safeZoneName = safeZoneName,
+                        onSafeZoneNameChange = { safeZoneName = it },
+                        buyerProtectionEnabled = buyerProtectionEnabled,
+                        onBuyerProtectionChange = { buyerProtectionEnabled = it }
+                    )
+                }
+
+                4 -> {
+                    PostListingPreviewAndSafetyCard(
+                        previewListing = previewListing,
+                        expiryDays = expiryDays,
+                        onSelectExpiryDays = { expiryDays = it },
+                        safetyState = listingSafetyState,
+                        onRunSafetyCheck = {
+                            scope.launch {
+                                val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+                                val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
+                                if (runWithPhoto != null) {
+                                    runWithPhoto(
+                                        title, description, category, parsedPrice, activeCurrencyCode,
+                                        existingListing?.id, condition, firstBmp, conditionOverrideNote
+                                    )
+                                } else {
+                                    onCheckSafetyAndDuplicates(
+                                        title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
+                                    )
+                                }
+                            }
+                        },
+                        onClearSafetyCheck = onClearSafetyCheck,
+                        conditionMismatch = conditionMismatch,
+                        confirmConditionOverride = confirmConditionOverride,
+                        conditionOverrideNote = conditionOverrideNote,
+                        onApplyVisualCondition = { detected ->
+                            condition = detected
+                            attributesMap["condition"] = detected
+                            confirmConditionOverride = false
+                        },
+                        onToggleConditionOverride = { confirmConditionOverride = it },
+                        onConditionOverrideNoteChange = { conditionOverrideNote = it },
+                        showValidationHighlight = showValidationErrors
+                    )
+
+                    PostListingPlacementAndStatusSection(
+                        isEditing = isEditing,
+                        activePlan = activePlan,
+                        availablePromoCredits = availablePromoCredits,
+                        activeCurrencyCode = activeCurrencyCode,
+                        regionSelection = regionSelection,
+                        selectedTier = selectedTier,
+                        effectivePayOneTime = effectivePayOneTime,
+                        onSelectTier = { tier, payOneTime ->
+                            selectedTier = tier
+                            payOneTimeExtra = payOneTime
+                        },
+                        onSelectPayOneTime = { payOneTimeExtra = it },
+                        status = status,
+                        onSelectStatus = { status = it }
+                    )
                 }
             }
 
-            PostListingSafeMeetupCard(
-                recommendedSafeZones = recommendedSafeZones,
-                safeZoneName = safeZoneName,
-                onSafeZoneNameChange = { safeZoneName = it },
-                buyerProtectionEnabled = buyerProtectionEnabled,
-                onBuyerProtectionChange = { buyerProtectionEnabled = it }
-            )
-
-            PostListingAttributesAndSeoSection(
-                category = category,
-                attributesMap = attributesMap,
-                title = title,
-                tagsText = tagsText,
-                onTagsTextChange = { tagsText = it },
-                parsedTags = parsedTags,
-                isEditing = isEditing
-            )
-
-            PostListingPlacementAndStatusSection(
-                isEditing = isEditing,
-                activePlan = activePlan,
-                availablePromoCredits = availablePromoCredits,
-                activeCurrencyCode = activeCurrencyCode,
-                regionSelection = regionSelection,
-                selectedTier = selectedTier,
-                effectivePayOneTime = effectivePayOneTime,
-                onSelectTier = { tier, payOneTime ->
-                    selectedTier = tier
-                    payOneTimeExtra = payOneTime
-                },
-                onSelectPayOneTime = { payOneTimeExtra = it },
-                status = status,
-                onSelectStatus = { status = it }
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (currentStep > 0) {
+                    OutlinedButton(
+                        onClick = { currentStep = (currentStep - 1).coerceAtLeast(0) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wizard_prev_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Previous")
+                    }
+                }
+                if (currentStep < POST_LISTING_WIZARD_STEPS.lastIndex) {
+                    Button(
+                        onClick = { currentStep = (currentStep + 1).coerceAtMost(POST_LISTING_WIZARD_STEPS.lastIndex) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wizard_next_button")
+                    ) {
+                        Text("Next: ${POST_LISTING_WIZARD_STEPS[currentStep + 1]}")
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
         }

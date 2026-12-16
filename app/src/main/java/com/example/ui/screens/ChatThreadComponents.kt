@@ -396,7 +396,9 @@ internal fun ChatMessageBubbleItem(
     onSpeakTranslated: (String) -> Unit,
     onTranslateBubble: () -> Unit,
     onAcceptOffer: (String, Double) -> Unit,
-    onCounterOffer: (Double) -> Unit
+    onCounterOffer: (Double) -> Unit,
+    counterpartUnreadCount: Int = 0,
+    isLatestMine: Boolean = false
 ) {
     val offerVal = msg.offerPrice
     Column(
@@ -513,7 +515,12 @@ internal fun ChatMessageBubbleItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val timeLabel = formatBubbleTimestamp(msg.createdAt)
-                    val statusSuffix = if (isMine && msg.createdAt != null && isCloudSignedIn) " · Firestore" else ""
+                    val statusSuffix = when {
+                        !isMine || msg.createdAt == null -> ""
+                        isLatestMine && counterpartUnreadCount == 0 -> " · Read"
+                        isCloudSignedIn -> " · Delivered"
+                        else -> " · Sent"
+                    }
                     Text(
                         text = "$timeLabel$statusSuffix",
                         style = MaterialTheme.typography.labelSmall,

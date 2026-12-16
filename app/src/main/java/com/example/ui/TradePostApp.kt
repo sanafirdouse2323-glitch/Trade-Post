@@ -19,7 +19,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -132,6 +133,7 @@ fun TradePostApp(
     val currentRoute = backStackEntry?.destination?.route
 
     val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
+    val totalUnreadMessagesCount by viewModel.totalUnreadMessagesCount.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
@@ -145,6 +147,16 @@ fun TradePostApp(
             snackbarHostState.showSnackbar(msg)
             viewModel.clearStatusBanner()
         }
+    }
+    var previousUnreadCount by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(0) }
+    LaunchedEffect(totalUnreadMessagesCount, currentRoute) {
+        if (totalUnreadMessagesCount > previousUnreadCount &&
+            currentRoute != TradePostDestinations.MESSAGES &&
+            currentRoute != TradePostDestinations.CHAT
+        ) {
+            snackbarHostState.showSnackbar("You have $totalUnreadMessagesCount unread message(s)")
+        }
+        previousUnreadCount = totalUnreadMessagesCount
     }
 
     fun triggerGoogleSignIn() {
@@ -187,7 +199,6 @@ fun TradePostApp(
     }
     val topRoutes = remember(destinations) { destinations.map { it.route }.toSet() }
     val showTopChrome = currentRoute in topRoutes
-    val conversationsCount = (conversationsState as? UiState.Success)?.data?.size ?: 0
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
@@ -197,14 +208,14 @@ fun TradePostApp(
             contentWindowInsets = WindowInsets.navigationBars,
             floatingActionButton = {
                 if (currentRoute == TradePostDestinations.DISCOVER) {
-                    FloatingActionButton(
+                    ExtendedFloatingActionButton(
                         onClick = { navigateSingleTop(TradePostDestinations.postListing()) },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        text = { Text("Post Ad") },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("fab_post_listing")
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Post classified listing")
-                    }
+                    )
                 }
             },
             bottomBar = {
@@ -222,7 +233,7 @@ fun TradePostApp(
                                     DestinationIcon(
                                         dest = dest,
                                         selected = selected,
-                                        badgeCount = if (dest.route == TradePostDestinations.MESSAGES) conversationsCount else 0
+                                        badgeCount = if (dest.route == TradePostDestinations.MESSAGES) totalUnreadMessagesCount else 0
                                     )
                                 },
                                 label = { Text(dest.label) },
@@ -249,7 +260,7 @@ fun TradePostApp(
                                     DestinationIcon(
                                         dest = dest,
                                         selected = selected,
-                                        badgeCount = if (dest.route == TradePostDestinations.MESSAGES) conversationsCount else 0
+                                        badgeCount = if (dest.route == TradePostDestinations.MESSAGES) totalUnreadMessagesCount else 0
                                     )
                                 },
                                 label = { Text(dest.label) }

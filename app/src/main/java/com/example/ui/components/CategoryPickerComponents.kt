@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.CategoryLevel1
 import com.example.model.CategorySelection
+import com.example.model.HomeCategoryShortcut
 import com.example.model.MarketplaceCategories
 
 private fun String.toCatTagSlug(): String =
@@ -217,7 +218,10 @@ fun CategoryFilterBar(
     onSelectL4: (String?) -> Unit,
     onSelectPath: (String?, String?, String?, String?) -> Unit,
     onClearCategory: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onHomeShortcutClick: (HomeCategoryShortcut) -> Unit = { shortcut ->
+        onSelectPath(shortcut.level1, shortcut.level2, null, null)
+    }
 ) {
     var showCategorySheet by remember { mutableStateOf(false) }
 
@@ -235,99 +239,18 @@ fun CategoryFilterBar(
     }
 
     val summaryText = remember(activeL1, selectedL2, selectedL3, selectedL4) {
-        if (activeL1 == null) {
-            "All Categories · Autos, Property, Electronics, Home, Jobs & More"
-        } else {
-            MarketplaceCategories.formatBreadcrumb(activeL1.name, selectedL2, selectedL3, selectedL4)
-        }
+        if (activeL1 == null) "" else MarketplaceCategories.formatBreadcrumb(activeL1.name, selectedL2, selectedL3, selectedL4)
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Searchable Category Path Trigger Bar
-        Surface(
-            onClick = { showCategorySheet = true },
-            color = if (activeL1 != null) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-            },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = if (activeL1 != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                    shape = RoundedCornerShape(14.dp)
-                )
-                .testTag("category_picker_button")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = activeL1?.let { categoryLevel1Icon(it.id) } ?: Icons.Filled.Category,
-                        contentDescription = "Browse category tree",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (activeL1 != null) "Category Path Active" else "Browse Category Tree (Up to 4 Levels)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (activeL1 != null) {
-                        IconButton(
-                            onClick = onClearCategory,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("clear_category_hierarchy_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Reset category filter",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = "Open category selector",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
-        // Level 1 Top Category Quick-Select Chips
+        // Single Unified 8-Category Icon Strip + All + More (Full Tree)
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(end = 8.dp)
+            contentPadding = PaddingValues(end = 8.dp),
+            modifier = Modifier.testTag("category_chips_row")
         ) {
             item {
                 FilterChip(
@@ -341,28 +264,107 @@ fun CategoryFilterBar(
                     modifier = Modifier.testTag("category_l1_chip_all")
                 )
             }
-            items(MarketplaceCategories.categories, key = { it.id }) { cat ->
-                val selected = activeL1?.id == cat.id
+            items(MarketplaceCategories.homeCategoryShortcuts, key = { it.id }) { shortcut ->
+                val selected = selectedL1.equals(shortcut.level1, ignoreCase = true) &&
+                    (shortcut.level2 == null || selectedL2.equals(shortcut.level2, ignoreCase = true))
                 FilterChip(
                     selected = selected,
                     onClick = {
-                        if (selected) onClearCategory() else onSelectL1(cat.name)
+                        if (selected) onClearCategory() else onHomeShortcutClick(shortcut)
                     },
                     leadingIcon = {
                         Icon(
-                            imageVector = categoryLevel1Icon(cat.id),
+                            imageVector = homeShortcutIcon(shortcut.id),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text(cat.shortName) },
+                    label = { Text(shortcut.label) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.primary,
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                         selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
                     ),
-                    modifier = Modifier.testTag("category_l1_chip_${cat.id}")
+                    modifier = Modifier.testTag("home_cat_${shortcut.id}")
                 )
+            }
+            item {
+                FilterChip(
+                    selected = false,
+                    onClick = { showCategorySheet = true },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Apps,
+                            contentDescription = "All categories",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("More") },
+                    modifier = Modifier.testTag("category_picker_button")
+                )
+            }
+        }
+
+        // Active Category Path Pill (only shown after user selects a category)
+        AnimatedVisibility(
+            visible = activeL1 != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Surface(
+                onClick = { showCategorySheet = true },
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = activeL1?.let { categoryLevel1Icon(it.id) } ?: Icons.Filled.Category,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onClearCategory,
+                        modifier = Modifier.testTag("clear_category_hierarchy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Reset category filter",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
 

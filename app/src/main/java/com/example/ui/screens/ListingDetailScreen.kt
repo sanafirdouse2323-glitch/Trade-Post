@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
@@ -64,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,6 +84,7 @@ import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
+import com.example.model.formatAccountAge
 import com.example.model.formatEditablePrice
 import com.example.model.formatMemberSince
 import com.example.model.sanitizeDecimalInput
@@ -146,6 +150,7 @@ fun ListingDetailScreen(
     var showReportDialog by remember { mutableStateOf(false) }
     var showBlockDialog by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
@@ -153,6 +158,7 @@ fun ListingDetailScreen(
     val effectiveNegative = sellerProfile?.negativeCount ?: 0
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
     val memberSinceLabel = formatMemberSince(sellerProfile?.createdAt ?: listing.createdAt)
+    val accountAgeLabel = formatAccountAge(sellerProfile?.createdAt ?: listing.createdAt)
     val scamWarnings = remember(listing.title, listing.description) {
         ScamSafetyDetector.detectWarnings("${listing.title}\n${listing.description}")
     }
@@ -179,6 +185,26 @@ fun ListingDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            val shareUrl = "https://localtrust.app/l/${listing.seoSlug.ifBlank { listing.id }}"
+                            val shareText = "${listing.title} · ${listing.formattedPrice} (${listing.formattedLocation})\n$shareUrl"
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, listing.title)
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(intent, "Share Listing"))
+                            }
+                        },
+                        modifier = Modifier.testTag("share_listing_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Share listing"
+                        )
+                    }
                     if (!isOwnListing) {
                         IconButton(
                             onClick = onToggleSave,
@@ -352,6 +378,33 @@ fun ListingDetailScreen(
                         if (distanceLabel != null) {
                             DistancePill(distanceLabel = distanceLabel)
                         }
+                        if (listing.effectiveCondition.isNotBlank()) {
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(50)) {
+                                Text(
+                                    text = listing.effectiveCondition,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (listing.visualAiCheckNote.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_visual_ai_note_pill")
+                            ) {
+                                Text(
+                                    text = listing.visualAiCheckNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                         if (listing.statusEnum != ListingStatus.ACTIVE) {
                             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(50)) {
                                 Text(
@@ -384,7 +437,7 @@ fun ListingDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = listing.formattedPrice,
                                 style = MaterialTheme.typography.headlineSmall,
@@ -397,7 +450,7 @@ fun ListingDetailScreen(
                             ) {
                                 Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
                                 Text(
-                                    text = listing.formattedLocation,
+                                    text = "${listing.formattedLocation} · Posted ${listing.formattedPostedDate}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -550,7 +603,7 @@ fun ListingDetailScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "$memberSinceLabel · ${sellerProfile?.responseRate ?: "Active member"}",
+                                text = "$memberSinceLabel ($accountAgeLabel) · ${sellerProfile?.responseRate ?: "Active member"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

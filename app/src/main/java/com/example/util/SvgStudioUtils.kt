@@ -61,8 +61,8 @@ object SvgStudioUtils {
     ): String {
         val safeTitle = escapeXml(title.ifBlank { "LocalTrust Listing" }.take(38))
         val safeSub = escapeXml(subtitle.ifBlank { "Verified Safe Meetup · Buyer Protection" }.take(54))
-        val safePrice = escapeXml(priceLabel.ifBlank { "€180" }.take(18))
-        val safeLoc = escapeXml(locationLabel.ifBlank { "Mitte, Berlin" }.take(34))
+        val safePrice = escapeXml(priceLabel.ifBlank { "$120" }.take(18))
+        val safeLoc = escapeXml(locationLabel.ifBlank { "Local Area" }.take(34))
         return """
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
               <g id="background">
@@ -151,7 +151,7 @@ object SvgStudioUtils {
 
             walk(root, "root")
             if (layers.isEmpty()) {
-                parseSvg(defaultTemplateSvg("LocalTrust", "Local Deals", "€99", "Berlin"))
+                parseSvg(defaultTemplateSvg("LocalTrust", "Local Deals", "$99", "Local Area"))
             } else {
                 ParsedSvgDocument(vbWidth, vbHeight, layers)
             }

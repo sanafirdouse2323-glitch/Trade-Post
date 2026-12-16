@@ -52,6 +52,7 @@ import com.example.model.GuestSyncSummary
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ProfileReview
 import com.example.model.PromotionTier
@@ -122,7 +123,9 @@ fun SellerStudioScreen(
     onDropListingPrice: (Listing) -> Unit = {},
     onDuplicateListing: (Listing) -> Unit = {},
     onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)? = null,
-    onDeleteAccountClick: () -> Unit = {}
+    onDeleteAccountClick: () -> Unit = {},
+    recentlyViewedListings: List<Listing> = emptyList(),
+    onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -144,7 +147,7 @@ fun SellerStudioScreen(
     }
 
     val profile = sellerProfile ?: SellerProfile(userId = currentUserId, displayName = "Local Seller")
-    val activeCountry = profile.countryCode.ifBlank { "DE" }
+    val activeCountry = profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
     val activeCurrency = profile.effectiveCurrencyCode
     val activeBiz = businessPage?.takeIf {
         profile.accountTypeEnum == AccountType.BUSINESS && it.active
@@ -331,7 +334,9 @@ fun SellerStudioScreen(
 
             1 -> SellerStudioSavedTab(
                 savedListingsState = savedListingsState,
-                onSavedListingClick = onSavedListingClick
+                onSavedListingClick = onSavedListingClick,
+                recentlyViewedListings = recentlyViewedListings,
+                onRecentListingClick = onListingClick
             )
 
             2 -> SellerStudioReviewsTab(
@@ -372,7 +377,8 @@ fun SellerStudioScreen(
                 onSignInWithGoogleClick = onSignInWithGoogleClick,
                 onSignOutClick = onSignOutClick,
                 onOpenPrivacyNotice = { showPrivacyNoticeDialog = true },
-                onOpenDeleteAccountConfirm = { showDeleteAccountConfirm = true }
+                onOpenDeleteAccountConfirm = { showDeleteAccountConfirm = true },
+                onModerateReportedListing = onModerateReportedListing
             )
         }
     }

@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,12 +65,16 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.AiListingAnalysis
 import com.example.ai.MediaPickerUtils
+import com.example.model.CategorySelection
+import com.example.model.ConditionMismatchReport
+import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
 import com.example.model.SafeMeetupZone
+import com.example.model.VisualConditionAssessment
 import com.example.model.toSeoSlug
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.SeoPreviewCard
@@ -80,7 +88,14 @@ internal fun PostListingPhotosCard(
     isAiLoading: Boolean,
     onAddPhotosClick: () -> Unit,
     onRemovePhotoAt: (Int) -> Unit,
-    onAutoFillFromFirstPhoto: () -> Unit
+    onAutoFillFromFirstPhoto: () -> Unit,
+    onMovePhotoLeft: (Int) -> Unit = {},
+    onMovePhotoRight: (Int) -> Unit = {},
+    onSetCoverPhoto: (Int) -> Unit = {},
+    visualConditionState: AiTaskState<VisualConditionAssessment> = AiTaskState.Idle,
+    currentCondition: String = "",
+    onInspectPhotoConditionClick: () -> Unit = {},
+    onApplyDetectedCondition: (String) -> Unit = {}
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -99,9 +114,9 @@ internal fun PostListingPhotosCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
+                    Text("1. Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Add up to 5 real photos — compressed cleanly with GPS EXIF stripped.",
+                        text = "Add up to 5 real photos, reorder them, or set a cover image (GPS EXIF stripped).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -128,35 +143,190 @@ internal fun PostListingPhotosCard(
             if (photoUrls.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(photoUrls) { index, photoRef ->
-                        Box(modifier = Modifier.size(92.dp)) {
-                            AsyncImage(
-                                model = MediaPickerUtils.decodeDisplayModel(photoRef),
-                                contentDescription = "Listing photo ${index + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                            )
-                            Surface(
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(24.dp)
-                                    .clickable { onRemovePhotoAt(index) }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove photo",
-                                        modifier = Modifier.size(14.dp)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(modifier = Modifier.size(116.dp)) {
+                                AsyncImage(
+                                    model = MediaPickerUtils.decodeDisplayModel(photoRef),
+                                    contentDescription = "Listing photo ${index + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            width = if (index == 0) 2.dp else 1.dp,
+                                            color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                )
+                                Surface(
+                                    color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(4.dp)
+                                        .then(
+                                            if (index > 0) {
+                                                Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onSetCoverPhoto(index) }
+                                            } else Modifier
+                                        )
+                                ) {
+                                    Text(
+                                        text = if (index == 0) "Cover" else "Make Cover",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (index == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(2.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(26.dp)
+                                        .clickable { onRemovePhotoAt(index) }
+                                        .testTag("remove_photo_$index")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove photo ${index + 1}",
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (photoUrls.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = index > 0) { onMovePhotoLeft(index) }
+                                            .testTag("move_photo_left_$index")
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Move photo ${index + 1} left",
+                                            tint = if (index > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.padding(6.dp).size(14.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable(enabled = index < photoUrls.lastIndex) { onMovePhotoRight(index) }
+                                            .testTag("move_photo_right_$index")
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowForward,
+                                            contentDescription = "Move photo ${index + 1} right",
+                                            tint = if (index < photoUrls.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                            modifier = Modifier.padding(6.dp).size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
+                }
+
+                when (visualConditionState) {
+                    is AiTaskState.Loading -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Gemini Visual AI checking whether item looks New or Used...",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                    is AiTaskState.Success -> {
+                        val assessment = visualConditionState.data
+                        val isApplied = currentCondition.equals(assessment.detectedCondition, ignoreCase = true)
+                        Surface(
+                            color = if (assessment.looksBrandNew) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+                                .testTag("visual_condition_result_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (assessment.looksBrandNew) {
+                                            "Visual AI: Brand New (${assessment.detectedCondition})"
+                                        } else {
+                                            "Visual AI: ${assessment.detectedCondition} (Not Brand New)"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${assessment.confidence} conf.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (assessment.evidence.isNotBlank()) {
+                                    Text(
+                                        text = assessment.evidence,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (!isApplied && assessment.detectedCondition.isNotBlank()) {
+                                    TextButton(
+                                        onClick = { onApplyDetectedCondition(assessment.detectedCondition) },
+                                        modifier = Modifier.testTag("use_visual_condition_chip")
+                                    ) {
+                                        Text("Set Condition to ${assessment.detectedCondition}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is AiTaskState.Error -> {
+                        Text(
+                            text = visualConditionState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    else -> Unit
                 }
 
                 Button(
@@ -169,6 +339,20 @@ internal fun PostListingPhotosCard(
                     Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Auto-Fill Listing from 1st Photo")
+                }
+                OutlinedButton(
+                    onClick = onInspectPhotoConditionClick,
+                    enabled = visualConditionState !is AiTaskState.Loading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("inspect_photo_condition_button")
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        if (visualConditionState is AiTaskState.Success) "Re-Check Photo Condition"
+                        else "Determine Condition (New / Used) from Photos"
+                    )
                 }
             }
         }
@@ -294,6 +478,14 @@ internal fun PostListingAiCopilotCard(
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                             }
+                            if (result.detectedCondition.isNotBlank()) {
+                                Text(
+                                    text = "Visual Condition: ${result.detectedCondition}" +
+                                        if (result.visualConditionEvidence.isNotBlank()) " · ${result.visualConditionEvidence}" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                             result.tips.forEach { tip ->
                                 Text("• $tip", style = MaterialTheme.typography.bodySmall)
                             }
@@ -391,6 +583,122 @@ internal fun PostListingSafeMeetupCard(
     }
 }
 
+@Composable
+internal fun VisualConditionMismatchBanner(
+    mismatch: ConditionMismatchReport,
+    confirmOverride: Boolean,
+    overrideNote: String,
+    onApplyVisualCondition: (String) -> Unit,
+    onToggleConfirmOverride: (Boolean) -> Unit,
+    onOverrideNoteChange: (String) -> Unit,
+    showValidationHighlight: Boolean = false
+) {
+    Surface(
+        color = if (mismatch.isHighRisk || showValidationHighlight) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+        },
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = if (showValidationHighlight && !confirmOverride) 1.5.dp else 1.dp,
+                color = if (mismatch.isHighRisk || (showValidationHighlight && !confirmOverride)) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+            .testTag("visual_condition_mismatch_banner")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = if (mismatch.isHighRisk || showValidationHighlight) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Visual AI Condition Mismatch",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (mismatch.claimedLabel.isNotBlank()) {
+                Text(
+                    text = "Your listing states: ${mismatch.claimedLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                text = "Photo inspection suggests \"${mismatch.visualDetectedCondition}\": ${mismatch.visualEvidence}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (mismatch.visualDetectedCondition.isNotBlank()) {
+                Button(
+                    onClick = { onApplyVisualCondition(mismatch.visualDetectedCondition) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("apply_visual_condition_button")
+                ) {
+                    Text("Switch Condition to \"${mismatch.visualDetectedCondition}\"")
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "Keep my wording anyway",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Confirm item & photos accurately support your wording (buyers see a visual AI check note).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = confirmOverride,
+                    onCheckedChange = onToggleConfirmOverride,
+                    modifier = Modifier.testTag("confirm_condition_override_switch")
+                )
+            }
+            AnimatedVisibility(visible = confirmOverride) {
+                OutlinedTextField(
+                    value = overrideNote,
+                    onValueChange = { if (it.length <= 80) onOverrideNoteChange(it) },
+                    label = { Text("Clarification for buyers (optional)") },
+                    placeholder = { Text("e.g. Factory seal visible in 2nd photo / dust on outer sleeve") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("condition_override_note_input")
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PostListingAttributesAndSeoSection(
@@ -400,11 +708,38 @@ internal fun PostListingAttributesAndSeoSection(
     tagsText: String,
     onTagsTextChange: (String) -> Unit,
     parsedTags: List<String>,
-    isEditing: Boolean
+    isEditing: Boolean,
+    countryCode: String = "",
+    categorySelection: CategorySelection = CategorySelection(),
+    condition: String = "",
+    onConditionChange: (String) -> Unit = {},
+    visualAssessment: VisualConditionAssessment? = null,
+    conditionMismatch: ConditionMismatchReport = ConditionMismatchReport(hasMismatch = false),
+    confirmConditionOverride: Boolean = false,
+    conditionOverrideNote: String = "",
+    onToggleConditionOverride: (Boolean) -> Unit = {},
+    onConditionOverrideNoteChange: (String) -> Unit = {},
+    onApplyVisualCondition: (String) -> Unit = { cond ->
+        onConditionChange(cond)
+        attributesMap["condition"] = cond
+    },
+    showValidationHighlight: Boolean = false
 ) {
     var showTagsAndSeo by remember(isEditing) { mutableStateOf(tagsText.isNotBlank() || isEditing) }
     LaunchedEffect(tagsText) {
         if (tagsText.isNotBlank()) showTagsAndSeo = true
+    }
+
+    val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
+    val showConditionPicker = category != ListingCategory.SERVICES &&
+        category != ListingCategory.COMMUNITY &&
+        !isJobs
+    val regionalFields = remember(category, countryCode, categorySelection.level1, categorySelection.level2) {
+        category.regionalCustomFields(
+            countryCode = countryCode,
+            level1Category = categorySelection.level1,
+            level2Category = categorySelection.level2
+        ).filterNot { showConditionPicker && it.key == "condition" }
     }
 
     // Category-Specific Custom Fields
@@ -420,16 +755,71 @@ internal fun PostListingAttributesAndSeoSection(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "4. ${category.shortLabel} Details",
+                text = if (isJobs) "Jobs Details" else "${categorySelection.level1.ifBlank { category.shortLabel }} Specifications",
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = "Attributes help neighbors filter your listing accurately.",
+                text = "Attributes and condition help neighbors filter your listing accurately.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            category.customFields.forEach { field ->
+            if (showConditionPicker) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Condition", style = MaterialTheme.typography.labelLarge)
+                        if (visualAssessment != null && visualAssessment.detectedCondition.isNotBlank()) {
+                            Text(
+                                text = "Photo AI: ${visualAssessment.detectedCondition}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LISTING_CONDITION_OPTIONS.forEach { opt ->
+                            val selected = condition.equals(opt, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = if (selected) "" else opt
+                                    onConditionChange(next)
+                                    if (next.isBlank()) attributesMap.remove("condition")
+                                    else attributesMap["condition"] = next
+                                },
+                                label = { Text(opt) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
+                                modifier = Modifier.testTag("post_condition_${opt.lowercase().replace(' ', '_')}")
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (conditionMismatch.hasMismatch) {
+                VisualConditionMismatchBanner(
+                    mismatch = conditionMismatch,
+                    confirmOverride = confirmConditionOverride,
+                    overrideNote = conditionOverrideNote,
+                    onApplyVisualCondition = onApplyVisualCondition,
+                    onToggleConfirmOverride = onToggleConditionOverride,
+                    onOverrideNoteChange = onConditionOverrideNoteChange,
+                    showValidationHighlight = showValidationHighlight
+                )
+            }
+
+            regionalFields.forEach { field ->
                 if (field.options.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(field.label, style = MaterialTheme.typography.labelLarge)

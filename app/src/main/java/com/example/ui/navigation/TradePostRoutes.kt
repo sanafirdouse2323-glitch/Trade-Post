@@ -56,6 +56,7 @@ internal fun DiscoverRoute(
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
     val savedSearches by viewModel.savedSearches.collectAsStateWithLifecycle()
     val hasMoreListings by viewModel.hasMoreListings.collectAsStateWithLifecycle()
+    val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
@@ -96,7 +97,22 @@ internal fun DiscoverRoute(
         hasMoreListings = hasMoreListings,
         onLoadMore = viewModel::loadMoreListings,
         onSaveSearch = viewModel::saveCurrentSearch,
-        onRemoveSavedSearch = viewModel::removeSavedSearch
+        onRemoveSavedSearch = viewModel::removeSavedSearch,
+        onHomeShortcutClick = viewModel::applyHomeShortcut,
+        onApplyExtraFilterOptions = { minPrice, condition, postedWithin ->
+            val current = viewModel.filterState.value
+            viewModel.updateFilterOptions(
+                maxPrice = current.maxPrice,
+                onlyBusinessSellers = current.onlyBusinessSellers,
+                onlySaved = current.onlySaved,
+                sortOption = current.sortOption,
+                maxDistanceKm = current.maxDistanceKm,
+                minPrice = minPrice,
+                conditionFilter = condition,
+                postedWithin = postedWithin
+            )
+        },
+        isLoadingMore = isLoadingMore
     )
 }
 

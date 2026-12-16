@@ -47,14 +47,15 @@ enum class ListingCategory(
         customFields = listOf(
             CustomFieldDef("fuelType", "Drive / Power", listOf("Gas", "Hybrid", "Electric", "Manual Bike")),
             CustomFieldDef("year", "Model Year", placeholder = "e.g. 2021"),
-            CustomFieldDef("mileage", "Mileage / Usage", placeholder = "e.g. 28,400 mi")
+            CustomFieldDef("mileage", "Mileage / Usage", placeholder = "e.g. 42,000 km")
         )
     ),
     HOUSING(
         label = "Housing & Spaces",
         shortLabel = "Housing",
         customFields = listOf(
-            CustomFieldDef("bedrooms", "Size / Layout", listOf("Studio", "1 Bed", "2 Bed", "3+ Bed", "Shared")),
+            CustomFieldDef("bedrooms", "Bedrooms / Layout", listOf("Studio", "1 Bed", "2 Bed", "3+ Bed", "Shared")),
+            CustomFieldDef("area", "Floor Area", placeholder = "e.g. 75 m²"),
             CustomFieldDef("leaseTerm", "Lease Term", listOf("Monthly", "6 Months", "1 Year", "Short-term")),
             CustomFieldDef("furnished", "Furnished", listOf("Yes", "No", "Partial"))
         )
@@ -65,10 +66,44 @@ enum class ListingCategory(
         customFields = listOf(
             CustomFieldDef("eventType", "Post Type", listOf("Meetup", "Free Swap", "Volunteer", "Notice")),
             CustomFieldDef("rsvpMode", "Access", listOf("Open to All", "RSVP Needed")),
-            CustomFieldDef("schedule", "Date / Schedule", placeholder = "e.g. Sat 10am · Town Green")
+            CustomFieldDef("schedule", "Date / Schedule", placeholder = "e.g. Sat 10am · Town Square")
         )
-    )
+    );
+
+    fun regionalCustomFields(
+        countryCode: String? = null,
+        level1Category: String = "",
+        level2Category: String = ""
+    ): List<CustomFieldDef> {
+        val isJobs = level2Category.equals("Jobs", ignoreCase = true)
+        if (isJobs) {
+            return listOf(
+                CustomFieldDef("jobType", "Job Type", listOf("Full-Time", "Part-Time", "Contract", "Shift")),
+                CustomFieldDef("workMode", "Work Mode", listOf("On-Site", "Hybrid", "Remote")),
+                CustomFieldDef("experience", "Experience", placeholder = "e.g. 2+ years")
+            )
+        }
+        val distUnit = MarketplaceRegions.distanceUnitLabel(countryCode)
+        val areaUnit = MarketplaceRegions.areaUnitLabel(countryCode)
+        return customFields.map { field ->
+            when {
+                this == VEHICLES && field.key == "mileage" ->
+                    field.copy(
+                        label = "Kilometres / Mileage ($distUnit)",
+                        placeholder = if (distUnit == "mi") "e.g. 28,400 mi" else "e.g. 42,000 km"
+                    )
+                this == HOUSING && field.key == "area" ->
+                    field.copy(
+                        label = "Floor Area ($areaUnit)",
+                        placeholder = if (areaUnit == "sq ft") "e.g. 850 sq ft" else "e.g. 75 m²"
+                    )
+                else -> field
+            }
+        }
+    }
 }
+
+val LISTING_CONDITION_OPTIONS: List<String> = listOf("New", "Like New", "Good", "Fair", "For Parts")
 
 enum class PriceType(val label: String) {
     FIXED("Fixed Price"),
@@ -79,9 +114,11 @@ enum class PriceType(val label: String) {
 
 enum class ListingStatus(val label: String) {
     ACTIVE("Active"),
+    PENDING("Pending Review"),
     RESERVED("Reserved · Pending Pickup"),
     PAUSED("Paused"),
-    SOLD("Sold")
+    SOLD("Sold"),
+    EXPIRED("Expired")
 }
 
 enum class PromotionTier(
@@ -301,6 +338,134 @@ object ScamSafetyDetector {
     }
 }
 
+data class VisualConditionAssessment(
+    val detectedCondition: String,
+    val looksBrandNew: Boolean,
+    val confidence: String = "MEDIUM",
+    val evidence: String = "",
+    val inspectedPhotoKey: String = ""
+)
+
+data class ConditionMismatchReport(
+    val hasMismatch: Boolean,
+    val claimedLabel: String = "",
+    val visualDetectedCondition: String = "",
+    val visualEvidence: String = "",
+    val wordingFlags: List<String> = emptyList(),
+    val isHighRisk: Boolean = false
+)
+
+object ConditionWordingAudit {
+    const val ATTR_VISUAL_AI_CHECK = "visualAiCheck"
+
+    private val conditionRank = mapOf(
+        "New" to 4,
+        "Like New" to 3,
+        "Good" to 2,
+        "Fair" to 1,
+        "For Parts" to 0
+    )
+
+    private val brandNewClaimRegex = Regex(
+        """\b(brand[\s\-]?new|bnib|nib|factory[\s\-]?sealed|still[\s\-]?sealed|unopened|never[\s\-]?used|never[\s\-]?worn|unused|mint[\s\-]?condition|new[\s\-]?with[\s\-]?tags|nwt|sealed[\s\-]?box|10\s*/\s*10\s*new)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val negatedNewContextRegex = Regex(
+        """\b(not\s+(?:brand\s+)?new|used|second[\s\-]?hand|pre[\s\-]?owned|like[\s\-]?new|near[\s\-]?new|as\s+good\s+as\s+new|bought\s+new)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun normalizeConditionLabel(raw: String?): String {
+        val cleaned = raw.orEmpty().trim()
+        return LISTING_CONDITION_OPTIONS.firstOrNull { it.equals(cleaned, ignoreCase = true) } ?: ""
+    }
+
+    fun extractBrandNewWordingClaims(title: String, description: String): List<String> {
+        val combined = "$title\n$description".trim()
+        if (combined.isBlank()) return emptyList()
+        val results = mutableListOf<String>()
+        for (match in brandNewClaimRegex.findAll(combined)) {
+            val start = (match.range.first - 18).coerceAtLeast(0)
+            val end = (match.range.last + 18).coerceAtMost(combined.length)
+            val window = combined.substring(start, end)
+            if (!negatedNewContextRegex.containsMatchIn(window)) {
+                val phrase = match.value.trim()
+                if (results.none { it.equals(phrase, ignoreCase = true) }) {
+                    results += phrase
+                }
+            }
+        }
+        return results
+    }
+
+    fun evaluate(
+        selectedCondition: String,
+        title: String,
+        description: String,
+        visualAssessment: VisualConditionAssessment?
+    ): ConditionMismatchReport {
+        if (visualAssessment == null) return ConditionMismatchReport(hasMismatch = false)
+        val visualCondition = normalizeConditionLabel(visualAssessment.detectedCondition)
+        if (visualCondition.isBlank()) return ConditionMismatchReport(hasMismatch = false)
+
+        val claimedCondition = normalizeConditionLabel(selectedCondition)
+        val wordingClaims = extractBrandNewWordingClaims(title, description)
+        val visualRank = conditionRank[visualCondition] ?: 2
+        val claimedRank = conditionRank[claimedCondition]
+
+        val selectedNewMismatch = claimedCondition == "New" &&
+            (!visualAssessment.looksBrandNew || visualCondition != "New")
+        val overstatedConditionMismatch = claimedRank != null &&
+            (claimedRank - visualRank >= 2)
+        val wordingMismatch = wordingClaims.isNotEmpty() &&
+            (!visualAssessment.looksBrandNew || visualCondition != "New")
+
+        if (!selectedNewMismatch && !overstatedConditionMismatch && !wordingMismatch) {
+            return ConditionMismatchReport(hasMismatch = false)
+        }
+
+        val claimsList = buildList {
+            if (selectedNewMismatch || overstatedConditionMismatch) {
+                add("Condition set to \"$claimedCondition\"")
+            }
+            if (wordingMismatch) {
+                add("Wording says ${wordingClaims.joinToString(", ") { "\"$it\"" }}")
+            }
+        }
+        val rankGap = ((claimedRank ?: if (wordingMismatch) 4 else visualRank) - visualRank).coerceAtLeast(1)
+
+        return ConditionMismatchReport(
+            hasMismatch = true,
+            claimedLabel = claimsList.joinToString(" & "),
+            visualDetectedCondition = visualCondition,
+            visualEvidence = visualAssessment.evidence.ifBlank {
+                "Photo shows signs consistent with \"$visualCondition\" condition rather than brand new."
+            },
+            wordingFlags = wordingClaims,
+            isHighRisk = rankGap >= 2
+        )
+    }
+
+    fun formatPersistedAuditNote(
+        visualCondition: String,
+        selectedCondition: String,
+        sellerOverrideNote: String = ""
+    ): String {
+        val base = buildString {
+            append("Visual AI: $visualCondition")
+            if (selectedCondition.isNotBlank() && !selectedCondition.equals(visualCondition, ignoreCase = true)) {
+                append(" · Seller stated $selectedCondition")
+            }
+            val cleanNote = sellerOverrideNote.trim().replace("\n", " ")
+            if (cleanNote.isNotBlank()) {
+                append(" ($cleanNote)")
+            }
+        }
+        return base.take(100)
+    }
+}
+
 object CategoryInspectionChecklist {
     fun checklistFor(category: ListingCategory, level1Category: String = ""): List<String> {
         return when {
@@ -423,6 +588,44 @@ fun formatMemberSince(timestamp: Timestamp?): String {
     return "Joined $month $year"
 }
 
+fun formatAccountAge(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
+    val millis = timestamp?.let { it.seconds * 1000L } ?: return "New account"
+    val diffDays = ((nowMillis - millis).coerceAtLeast(0L) / 86_400_000L).toInt()
+    val ageLabel = when {
+        diffDays < 1 -> "Joined today"
+        diffDays < 30 -> "$diffDays day${if (diffDays == 1) "" else "s"} on LocalTrust"
+        diffDays < 365 -> {
+            val months = (diffDays / 30).coerceAtLeast(1)
+            "$months mo${if (months == 1) "" else "s"} on LocalTrust"
+        }
+        else -> {
+            val years = diffDays / 365
+            "$years yr${if (years == 1) "" else "s"} on LocalTrust"
+        }
+    }
+    return "$ageLabel · ${formatMemberSince(timestamp)}"
+}
+
+fun formatPostedDate(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
+    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Listed recently"
+    val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = diffMs / 3_600_000L
+    val days = diffMs / 86_400_000L
+    return when {
+        mins < 2L -> "Just now"
+        mins < 60L -> "${mins}m ago"
+        hours < 24L -> "${hours}h ago"
+        days < 7L -> "${days}d ago"
+        else -> {
+            val cal = java.util.Calendar.getInstance().apply { timeInMillis = tsMillis }
+            val month = cal.getDisplayName(java.util.Calendar.MONTH, java.util.Calendar.SHORT, Locale.US) ?: ""
+            val day = cal.get(java.util.Calendar.DAY_OF_MONTH)
+            if (month.isNotBlank()) "$month $day" else "${days}d ago"
+        }
+    }
+}
+
 fun haversineDistanceKm(
     lat1: Double,
     lon1: Double,
@@ -467,7 +670,7 @@ data class SellerProfile(
     val userId: String = "",
     val displayName: String = "",
     val bio: String = "",
-    val neighborhood: String = "Mitte, Berlin",
+    val neighborhood: String = "Local Area",
     val countryCode: String = "",
     val countryName: String = "",
     val state: String = "",
@@ -492,7 +695,8 @@ data class SellerProfile(
     val accountTypeEnum: AccountType get() = safeEnum(accountType, AccountType.PERSONAL)
     val planEnum: MonetizationPlan get() = safeEnum(monetizationPlan, MonetizationPlan.FREE)
     val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
-    val effectiveCurrencyCode: String get() = MarketplaceRegions.currencyCodeForCountry(countryCode.ifBlank { "DE" })
+    val effectiveCurrencyCode: String
+        get() = MarketplaceRegions.currencyCodeForCountry(countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() })
     val formattedLocation: String
         get() = MarketplaceRegions.formatLocationLine(
             countryCode = countryCode,
@@ -513,7 +717,7 @@ data class BusinessPage(
     val tagline: String = "",
     val description: String = "",
     val categoryFocus: String = ListingCategory.SERVICES.name,
-    val neighborhood: String = "Mitte, Berlin",
+    val neighborhood: String = "Local Area",
     val countryCode: String = "",
     val countryName: String = "",
     val state: String = "",
@@ -571,9 +775,10 @@ data class Listing(
     val title: String = "",
     val description: String = "",
     val category: String = ListingCategory.PRODUCTS.name,
+    val condition: String = "",
     val price: Double = 0.0,
     val priceType: String = PriceType.FIXED.name,
-    val currencyCode: String = "USD",
+    val currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
     val locationName: String = "",
     val countryCode: String = "",
     val countryName: String = "",
@@ -598,6 +803,7 @@ data class Listing(
     val sellerRating: Double = 0.0,
     val sellerReviewCount: Int = 0,
     val sellerLastSeenAt: Timestamp? = null,
+    val expiresAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -607,18 +813,33 @@ data class Listing(
         get() = categorySelection.formatBreadcrumb().ifBlank { categoryEnum.label }
     val displayAttributes: Map<String, String>
         get() = MarketplaceCategories.stripCategoryAttributes(attributes)
+            .filterKeys { it != ConditionWordingAudit.ATTR_VISUAL_AI_CHECK }
+    val visualAiCheckNote: String
+        get() = attributes[ConditionWordingAudit.ATTR_VISUAL_AI_CHECK].orEmpty()
+    val effectiveCondition: String
+        get() = condition.ifBlank { attributes["condition"].orEmpty() }
     val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
     val promotionTierEnum: PromotionTier get() = safeEnum(promotionTier, PromotionTier.NONE)
     val premiumPaymentModeEnum: PremiumPaymentMode get() = safeEnum(premiumPaymentMode, PremiumPaymentMode.NONE)
     val statusEnum: ListingStatus get() = safeEnum(status, ListingStatus.ACTIVE)
+    fun effectiveStatusEnum(nowMillis: Long = System.currentTimeMillis()): ListingStatus {
+        val base = statusEnum
+        val expMs = expiresAt?.let { it.seconds * 1000L }
+        return if (base == ListingStatus.ACTIVE && expMs != null && expMs < nowMillis) {
+            ListingStatus.EXPIRED
+        } else {
+            base
+        }
+    }
     val sellerAccountTypeEnum: AccountType get() = safeEnum(sellerAccountType, AccountType.PERSONAL)
     val effectiveCurrencyCode: String
         get() = if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
             MarketplaceRegions.currencyCodeForCountry(countryCode)
         } else {
-            currencyCode.ifBlank { "USD" }
+            currencyCode.ifBlank { MarketplaceRegions.defaultCountry().currencyCode }
         }
     val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
+    val formattedPostedDate: String get() = formatPostedDate(createdAt)
     val formattedLocation: String
         get() = MarketplaceRegions.formatLocationLine(
             countryCode = countryCode,
@@ -723,10 +944,18 @@ data class Conversation(
     val lastMessageText: String = "",
     val lastSenderId: String = "",
     val offerAmount: Double? = null,
+    val buyerUnreadCount: Int = 0,
+    val sellerUnreadCount: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val categoryEnum: ListingCategory get() = safeEnum(listingCategory, ListingCategory.PRODUCTS)
+
+    fun unreadCountFor(uid: String): Int = when (uid) {
+        buyerId -> buyerUnreadCount
+        sellerId -> sellerUnreadCount
+        else -> 0
+    }
 }
 
 @Keep
@@ -794,7 +1023,7 @@ data class CheckoutReceipt(
     val itemLabel: String = "",
     val listingId: String? = null,
     val amount: Double = 0.0,
-    val currencyCode: String = "EUR",
+    val currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
     val formattedTotal: String = "",
     val paymentMethodLabel: String = "",
     val status: String = "PENDING_PAYMENT_VERIFICATION",
@@ -813,7 +1042,7 @@ data class EscrowOrder(
     val sellerName: String = "",
     val participantUids: List<String> = emptyList(),
     val amount: Double = 0.0,
-    val currencyCode: String = "EUR",
+    val currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
     val formattedAmount: String = "",
     val safeZoneName: String = "",
     val status: String = EscrowStatus.ESCROW_HELD.name,

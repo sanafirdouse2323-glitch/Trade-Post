@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,20 +29,27 @@ import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Chair
+import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Handyman
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,21 +66,157 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
+import com.example.model.HomeCategoryShortcut
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.PremiumPaymentMode
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
 import com.example.model.formatLastSeen
 import com.google.firebase.Timestamp
 import java.util.Locale
+
+fun homeShortcutIcon(shortcutId: String): ImageVector = when (shortcutId) {
+    "electronics" -> Icons.Filled.Devices
+    "vehicles" -> Icons.Filled.DirectionsCar
+    "property" -> Icons.Filled.Apartment
+    "furniture" -> Icons.Filled.Chair
+    "fashion" -> Icons.Filled.Checkroom
+    "home" -> Icons.Filled.Home
+    "jobs" -> Icons.Filled.Work
+    "services" -> Icons.Filled.Build
+    else -> Icons.Filled.Inventory2
+}
+
+@Composable
+fun HomeCategoryShortcutsBar(
+    selectedL1: String?,
+    selectedL2: String?,
+    onShortcutClick: (HomeCategoryShortcut) -> Unit,
+    onClearCategory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 2.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        items(MarketplaceCategories.homeCategoryShortcuts, key = { it.id }) { shortcut ->
+            val isSelected = selectedL1.equals(shortcut.level1, ignoreCase = true) &&
+                (shortcut.level2 == null || selectedL2.equals(shortcut.level2, ignoreCase = true))
+            val bgColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+            val fgColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+            val borderCol = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            Surface(
+                onClick = {
+                    if (isSelected) onClearCategory() else onShortcutClick(shortcut)
+                },
+                color = bgColor,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .border(1.dp, borderCol, RoundedCornerShape(14.dp))
+                    .testTag("home_cat_${shortcut.id}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    Icon(
+                        imageVector = homeShortcutIcon(shortcut.id),
+                        contentDescription = shortcut.label,
+                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = shortcut.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = fgColor,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ListingCardSkeleton(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "listing_skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "skeleton_alpha"
+    )
+    val shimmerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(shimmerColor)
+            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.62f)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(shimmerColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .width(68.dp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(shimmerColor)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.9f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(shimmerColor)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.5f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(shimmerColor)
+            )
+        }
+    }
+}
 
 fun categoryIcon(category: ListingCategory): ImageVector = when (category) {
     ListingCategory.PRODUCTS -> Icons.Filled.Inventory2
@@ -447,109 +599,138 @@ fun ListingCard(
     sellerProfile: SellerProfile? = null,
     distanceLabel: String? = null
 ) {
-    val catTint = categoryTint(listing.categoryEnum)
     val borderColor = when (listing.promotionTierEnum) {
         PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
         PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-        PromotionTier.NONE -> MaterialTheme.colorScheme.outline
+        PromotionTier.NONE -> MaterialTheme.colorScheme.outlineVariant
     }
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
-    val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
+    val hasPhoto = listing.photoUrls.isNotEmpty()
+
+    val lineTwoParts = remember(
+        listing.id,
+        listing.condition,
+        listing.attributes,
+        listing.category
+    ) {
+        buildList {
+            if (listing.effectiveCondition.isNotBlank()) {
+                add(listing.effectiveCondition)
+            }
+            listing.displayAttributes.entries.take(2).forEach { (k, v) ->
+                val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
+                add("$label: $v")
+            }
+        }
+    }
+
+    val lineThreeLocation = remember(
+        listing.id,
+        listing.shortLocation,
+        distanceLabel,
+        listing.createdAt
+    ) {
+        buildString {
+            append(listing.shortLocation)
+            if (!distanceLabel.isNullOrBlank()) {
+                append(" · ")
+                append(distanceLabel)
+            }
+            append(" · ")
+            append(listing.formattedPostedDate)
+        }
+    }
 
     Surface(
         onClick = onClick,
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         tonalElevation = if (listing.promoted) 2.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .border(
                 width = if (listing.promotionTierEnum == PromotionTier.FEATURED_TOP) 1.5.dp else 1.dp,
                 color = borderColor,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(18.dp)
             )
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    val primaryBadgeText = remember(listing.id, listing.categorySelection) {
-                        listing.categorySelection.level1.takeIf { it.isNotBlank() }
-                    }
-                    CategoryBadge(
-                        category = listing.categoryEnum,
-                        compact = true,
-                        labelOverride = primaryBadgeText
-                    )
-
-                    if (listing.promoted) {
-                        PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
-                    }
-
-                    if (listing.statusEnum != ListingStatus.ACTIVE) {
-                        val isReserved = listing.statusEnum == ListingStatus.RESERVED
-                        Surface(
-                            color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(
-                                text = listing.statusEnum.label.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (isReserved) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (!isOwnListing) {
-                    IconButton(
-                        onClick = onToggleSave,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                            contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
-                            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            if (listing.photoUrls.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+        Column {
+            if (hasPhoto) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .height(188.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     AsyncImage(
                         model = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first()),
                         contentDescription = "${listing.title} photo",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().height(148.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(188.dp)
                     )
+                    if (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                        ) {
+                            if (listing.promoted) {
+                                PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
+                            }
+                            if (listing.statusEnum != ListingStatus.ACTIVE) {
+                                val isReserved = listing.statusEnum == ListingStatus.RESERVED
+                                Surface(
+                                    color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = listing.statusEnum.label.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (!isOwnListing) {
+                        IconButton(
+                            onClick = onToggleSave,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x991C1917))
+                            ) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
+                                    tint = if (isSaved) MaterialTheme.colorScheme.primaryContainer else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                     if (listing.photoUrls.size > 1) {
                         Surface(
                             color = Color(0xB31C1917),
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(8.dp)
+                                .padding(10.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -563,9 +744,10 @@ fun ListingCard(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "${listing.photoUrls.size} photos",
+                                    text = "${listing.photoUrls.size}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -573,168 +755,145 @@ fun ListingCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                Text(
-                    text = listing.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp)
-                )
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(10.dp)
+                if (!hasPhoto && (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (listing.promoted) {
+                            PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
+                        }
+                        if (listing.statusEnum != ListingStatus.ACTIVE) {
+                            val isReserved = listing.statusEnum == ListingStatus.RESERVED
+                            Surface(
+                                color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
+                                else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = listing.statusEnum.label.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Line 1: Price + Title (+ Bookmark when no photo)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = listing.formattedPrice,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                     Text(
-                        text = listing.formattedPrice,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        text = listing.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = listing.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            if (!listing.categorySelection.isEmpty) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = listing.categoryBreadcrumb,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = catTint,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val attributeChips = remember(listing.id, listing.attributes, listing.category) {
-                listing.displayAttributes.entries.take(3).map { (k, v) ->
-                    val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
-                    label to v
-                }
-            }
-            if (attributeChips.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    attributeChips.forEach { (label, v) ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "$label: $v",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    if (!hasPhoto && !isOwnListing) {
+                        IconButton(onClick = onToggleSave) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Seller Credibility, Rating & Badges Row
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(catTint.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = listing.sellerName.firstOrNull()?.uppercase() ?: "S",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = catTint,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                // Line 2: Condition + 1-2 key specs
+                if (lineTwoParts.isNotEmpty()) {
                     Text(
-                        text = listing.sellerName,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = lineTwoParts.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
-                    BusinessBadge()
-                }
-                if (listing.buyerProtectionEnabled) {
-                    BuyerProtectionBadge(compact = true)
-                }
-                VerificationBadge(verified = effectiveVerified, compact = true)
-                RatingBadge(
-                    ratingAverage = effectiveRating,
-                    reviewCount = effectiveReviewCount,
-                    compact = true
-                )
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                LastSeenLabel(timestamp = effectiveLastSeen)
-
+                // Line 3: Location/distance + Posted date + positive seller trust & rating
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (distanceLabel != null) {
-                        DistancePill(distanceLabel = distanceLabel)
-                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.LocationOn,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = listing.shortLocation,
+                            text = lineThreeLocation,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (effectiveVerified) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = "Verified seller",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        if (effectiveReviewCount > 0) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = "Seller rating",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1f", effectiveRating),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Text(
+                                text = listing.sellerName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -799,7 +958,14 @@ fun PromotedSpotlightCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    VerificationBadge(verified = effectiveVerified, compact = true)
+                    if (effectiveVerified) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "Verified seller",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                     RatingBadge(
                         ratingAverage = effectiveRating,
                         reviewCount = effectiveReviews,

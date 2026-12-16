@@ -196,7 +196,7 @@ fun ChatThreadScreen(
 
     LaunchedEffect(messageList.size, messageList.lastOrNull()?.id) {
         if (messageList.isNotEmpty()) {
-            listState.animateScrollToItem(messageList.lastIndex)
+            listState.animateScrollToItem(1 + messageList.lastIndex)
         }
     }
 
@@ -528,12 +528,31 @@ fun ChatThreadScreen(
                     Text(messagesState.message, color = MaterialTheme.colorScheme.error)
                 }
                 is UiState.Success -> {
+                    val counterpartUnread = conversation.unreadCountFor(counterpartId)
+                    val latestMineId = remember(messagesState.data, currentUserId) {
+                        messagesState.data.lastOrNull { it.senderId == currentUserId }?.id
+                    }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        item {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Safe Meetup Tip: Keep chat & payments inside LocalTrust. Never pay deposits, gift cards, or wire transfers off-app.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
                         if (messagesState.data.isEmpty()) {
                             item {
                                 Surface(
@@ -583,7 +602,9 @@ fun ChatThreadScreen(
                                     showOfferInput = true
                                     offerText = formatEditablePrice(amount)
                                     messageText = "Thanks for the offer! Could we do "
-                                }
+                                },
+                                counterpartUnreadCount = counterpartUnread,
+                                isLatestMine = isMine && msg.id == latestMineId
                             )
                         }
                     }

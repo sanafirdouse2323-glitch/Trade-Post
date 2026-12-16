@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
+import com.example.data.local.ListingDraft
 import com.example.data.local.UserPreferencesStore
 import com.example.model.AccountType
 import com.example.model.BlockedUser
@@ -15,6 +16,7 @@ import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.GuestSyncSummary
+import com.example.model.HomeCategoryShortcut
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
@@ -67,9 +69,17 @@ sealed interface UiState<out T> {
 
 enum class SortOption(val label: String) {
     FEATURED_FIRST("Featured & Newest"),
+    NEWEST("Newest First"),
     NEAREST_GPS("Nearest (GPS)"),
     PRICE_LOW("Price: Low to High"),
     PRICE_HIGH("Price: High to Low")
+}
+
+enum class PostedWithin(val label: String, val maxAgeMillis: Long?) {
+    ANY("Any Time", null),
+    LAST_24H("Last 24h", 86_400_000L),
+    LAST_7D("Last 7d", 7L * 86_400_000L),
+    LAST_30D("Last 30d", 30L * 86_400_000L)
 }
 
 data class DiscoverFilterState(
@@ -80,7 +90,10 @@ data class DiscoverFilterState(
     val selectedCategoryL3: String? = null,
     val selectedCategoryL4: String? = null,
     val attributeFilters: Map<String, String> = emptyMap(),
+    val minPrice: Double? = null,
     val maxPrice: Double? = null,
+    val conditionFilter: String? = null,
+    val postedWithin: PostedWithin = PostedWithin.ANY,
     val onlyBusinessSellers: Boolean = false,
     val onlySaved: Boolean = false,
     val sortOption: SortOption = SortOption.FEATURED_FIRST,
@@ -146,20 +159,69 @@ class MarketplaceViewModel(
                 initialValue = UiState.Loading
             )
 
-    private val _feedPageLimit = MutableStateFlow(INITIAL_PAGE_LIMIT)
+    private val _cursorExtraListings = MutableStateFlow<List<Listing>>(emptyList())
+    private val _nextCursor = MutableStateFlow<String?>(null)
+    private val _cursorHasMore = MutableStateFlow<Boolean?>(null)
+    private val _isLoadingMore = MutableStateFlow(false)
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
+
+    private val liveFirstPageState: StateFlow<UiState<List<Listing>>> =
+        repository.observeActiveListingsPaged(INITIAL_PAGE_LIMIT + 1)
+            .asUiState("Failed to load marketplace listings")
 
     val activeListingsState: StateFlow<UiState<List<Listing>>> =
-        _feedPageLimit.flatMapLatest { limit ->
-            repository.observeActiveListingsPaged(limit)
-        }.asUiState("Failed to load marketplace listings")
+        combine(liveFirstPageState, _cursorExtraListings) { liveUi, extra ->
+            when (liveUi) {
+                is UiState.Loading -> UiState.Loading
+                is UiState.Error -> liveUi
+                is UiState.Success -> {
+                    val firstPage = liveUi.data.take(INITIAL_PAGE_LIMIT)
+                    if (extra.isEmpty()) {
+                        UiState.Success(firstPage)
+                    } else {
+                        val firstIds = firstPage.mapTo(HashSet(firstPage.size)) { it.id }
+                        UiState.Success(firstPage + extra.filter { it.id !in firstIds })
+                    }
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
     val hasMoreListings: StateFlow<Boolean> =
-        combine(activeListingsState, _feedPageLimit) { ui, limit ->
-            ui is UiState.Success && ui.data.size >= limit && limit < MAX_PAGE_LIMIT
+        combine(liveFirstPageState, _cursorHasMore) { liveUi, cursorMore ->
+            when (liveUi) {
+                is UiState.Success -> cursorMore ?: (liveUi.data.size > INITIAL_PAGE_LIMIT)
+                else -> false
+            }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     fun loadMoreListings() {
-        _feedPageLimit.update { current -> (current + PAGE_INCREMENT).coerceAtMost(MAX_PAGE_LIMIT) }
+        if (_isLoadingMore.value || _cursorHasMore.value == false) return
+        val firstPage = (liveFirstPageState.value as? UiState.Success)?.data?.take(INITIAL_PAGE_LIMIT).orEmpty()
+        val cursor = _nextCursor.value ?: firstPage.lastOrNull()?.id
+        viewModelScope.launch {
+            _isLoadingMore.value = true
+            try {
+                val res = repository.fetchActiveListingsPage(PAGE_INCREMENT, cursor)
+                res.onSuccess { page ->
+                    if (page.items.isNotEmpty()) {
+                        _cursorExtraListings.update { existing ->
+                            val seen = existing.mapTo(HashSet(existing.size)) { it.id }
+                            existing + page.items.filter { seen.add(it.id) }
+                        }
+                    }
+                    _nextCursor.value = page.nextCursor
+                    _cursorHasMore.value = page.hasMore
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to load more listings"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to load more listings"
+            } finally {
+                _isLoadingMore.value = false
+            }
+        }
     }
 
     val myListingsState: StateFlow<UiState<List<Listing>>> =
@@ -317,6 +379,15 @@ class MarketplaceViewModel(
             .map { list -> list.sortedByDescending { it.updatedAt ?: Timestamp(0, 0) } }
             .asUiState("Failed to load conversations")
 
+    val totalUnreadMessagesCount: StateFlow<Int> =
+        conversationsState.map { state ->
+            if (state is UiState.Success) {
+                state.data.sumOf { it.unreadCountFor(currentUserId).coerceAtLeast(0) }
+            } else {
+                0
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
+
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationState: StateFlow<UiState<Conversation?>> =
         _activeConversationId.flatMapLatest { convId ->
@@ -368,9 +439,31 @@ class MarketplaceViewModel(
         (preferencesStore?.preferencesFlow?.map { it.savedSearches } ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val recentlyViewedIds: StateFlow<List<String>> =
+        (preferencesStore?.preferencesFlow?.map { it.recentlyViewedIds } ?: flowOf(emptyList()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val savedListingDraft: StateFlow<ListingDraft?> =
+        (preferencesStore?.preferencesFlow?.map { it.listingDraft } ?: flowOf(null))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
     val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
         if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    val recentlyViewedListings: StateFlow<List<Listing>> =
+        combine(recentlyViewedIds, activeListingsState, blockedUserIds) { ids, listingsUi, blocked ->
+            if (listingsUi !is UiState.Success || ids.isEmpty()) {
+                emptyList()
+            } else {
+                val byId = listingsUi.data.associateBy { it.id }
+                ids.mapNotNull { id ->
+                    byId[id]?.takeIf {
+                        it.sellerId !in blocked && it.effectiveStatusEnum() != ListingStatus.EXPIRED
+                    }
+                }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val filteredListingsState: StateFlow<UiState<List<Listing>>> =
         combine(
@@ -407,8 +500,13 @@ class MarketplaceViewModel(
                     val selCatL3 = filter.selectedCategoryL3?.trim()?.takeIf { it.isNotEmpty() }
                     val selCatL4 = filter.selectedCategoryL4?.trim()?.takeIf { it.isNotEmpty() }
 
+                    val nowMillis = System.currentTimeMillis()
+                    val cleanCondition = filter.conditionFilter?.trim()?.takeIf { it.isNotEmpty() }
+                    val maxAgeMs = filter.postedWithin.maxAgeMillis
+
                     val filtered = listingsUi.data.filter { item ->
                         if (item.sellerId in blockedIds) return@filter false
+                        if (item.effectiveStatusEnum(nowMillis) == ListingStatus.EXPIRED) return@filter false
                         val matchesLegacyCategory = filter.selectedCategory == null ||
                             item.categoryEnum == filter.selectedCategory
                         val itemCatSelection = item.categorySelection
@@ -468,13 +566,27 @@ class MarketplaceViewModel(
                             item.locality.lowercase().contains(q) ||
                             item.sellerName.lowercase().contains(q) ||
                             item.safeZoneName.lowercase().contains(q) ||
+                            item.effectiveCondition.lowercase().contains(q) ||
                             item.tags.any { it.lowercase().contains(q) } ||
                             item.attributes.values.any { it.lowercase().contains(q) }
                         val matchesAttrs = filter.attributeFilters.all { (key, expected) ->
                             if (expected.isBlank()) true
                             else item.attributes[key]?.equals(expected, ignoreCase = true) == true
                         }
+                        val matchesCondition = cleanCondition == null ||
+                            item.effectiveCondition.equals(cleanCondition, ignoreCase = true)
+                        val matchesMinPrice = filter.minPrice == null || item.price >= filter.minPrice
                         val matchesMaxPrice = filter.maxPrice == null || item.price <= filter.maxPrice
+                        val matchesPostedWithin = if (maxAgeMs == null) {
+                            true
+                        } else {
+                            val ts = item.createdAt ?: item.updatedAt
+                            if (ts == null) true
+                            else {
+                                val createdMs = ts.seconds * 1000L + ts.nanoseconds / 1_000_000L
+                                (nowMillis - createdMs) <= maxAgeMs
+                            }
+                        }
                         val matchesBiz = !filter.onlyBusinessSellers ||
                             item.sellerAccountTypeEnum == AccountType.BUSINESS
                         val matchesSaved = !filter.onlySaved || item.id in savedIds
@@ -484,7 +596,8 @@ class MarketplaceViewModel(
                         } else true
 
                         matchesCategory && matchesCountry && matchesState && matchesCity &&
-                            matchesLocality && matchesQuery && matchesAttrs && matchesMaxPrice &&
+                            matchesLocality && matchesQuery && matchesAttrs && matchesCondition &&
+                            matchesMinPrice && matchesMaxPrice && matchesPostedWithin &&
                             matchesBiz && matchesSaved && matchesDist
                     }
 
@@ -498,6 +611,9 @@ class MarketplaceViewModel(
                                 }
                             }.thenByDescending { it.createdAt?.seconds ?: 0L }
                         )
+                        SortOption.NEWEST -> filtered.sortedByDescending {
+                            it.createdAt?.let { ts -> ts.seconds * 1000L + ts.nanoseconds / 1_000_000L } ?: 0L
+                        }
                         SortOption.NEAREST_GPS -> filtered.sortedWith(
                             compareBy<Listing> { distanceFor(it) ?: Double.MAX_VALUE }
                                 .thenByDescending { it.promoted }
@@ -598,6 +714,39 @@ class MarketplaceViewModel(
         val store = preferencesStore ?: return
         viewModelScope.launch {
             runCatching { store.removeSavedSearch(query) }
+        }
+    }
+
+    fun recordRecentlyViewed(listingId: String) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.recordRecentlyViewed(listingId) }
+        }
+    }
+
+    fun saveListingDraft(draft: ListingDraft) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.saveListingDraft(draft) }
+        }
+    }
+
+    fun clearListingDraft() {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.clearListingDraft() }
+        }
+    }
+
+    fun applyHomeShortcut(shortcut: HomeCategoryShortcut) {
+        selectCategoryPath(shortcut.level1, shortcut.level2, null, null)
+    }
+
+    fun markConversationRead(conversation: Conversation) {
+        if (conversation.unreadCountFor(currentUserId) <= 0) return
+        viewModelScope.launch {
+            runCatching { repository.markConversationRead(conversation) }
+                .onFailure { Log.w(TAG, "Failed to mark conversation read", it) }
         }
     }
 
@@ -801,11 +950,17 @@ class MarketplaceViewModel(
         onlyBusinessSellers: Boolean,
         onlySaved: Boolean,
         sortOption: SortOption,
-        maxDistanceKm: Double? = _filterState.value.maxDistanceKm
+        maxDistanceKm: Double? = _filterState.value.maxDistanceKm,
+        minPrice: Double? = _filterState.value.minPrice,
+        conditionFilter: String? = _filterState.value.conditionFilter,
+        postedWithin: PostedWithin = _filterState.value.postedWithin
     ) {
         _filterState.update {
             it.copy(
+                minPrice = minPrice,
                 maxPrice = maxPrice,
+                conditionFilter = conditionFilter?.trim()?.takeIf { c -> c.isNotEmpty() },
+                postedWithin = postedWithin,
                 onlyBusinessSellers = onlyBusinessSellers,
                 onlySaved = onlySaved,
                 sortOption = sortOption,
@@ -999,6 +1154,8 @@ class MarketplaceViewModel(
         photoUrls: List<String> = emptyList(),
         safeZoneName: String = "",
         buyerProtectionEnabled: Boolean = true,
+        condition: String = "",
+        expiresAt: Timestamp? = null,
         onSuccess: (String) -> Unit
     ) {
         if (_isBusy.value) return
@@ -1032,11 +1189,16 @@ class MarketplaceViewModel(
                     currencyCode = currencyCode,
                     photoUrls = photoUrls,
                     safeZoneName = safeZoneName,
-                    buyerProtectionEnabled = buyerProtectionEnabled
+                    buyerProtectionEnabled = buyerProtectionEnabled,
+                    condition = condition,
+                    expiresAt = expiresAt
                 )
                 result.onSuccess { newId ->
-                    val resolvedCountry = countryCode.ifBlank { profile.countryCode.ifBlank { "DE" } }
+                    val resolvedCountry = countryCode.ifBlank {
+                        profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
+                    }
                     val resolvedCurrency = currencyCode.ifBlank { MarketplaceRegions.currencyCodeForCountry(resolvedCountry) }
+                    runCatching { preferencesStore?.clearListingDraft() }
                     _statusBanner.value = when {
                         promotionTier != PromotionTier.NONE && payOneTime ->
                             "Listing published! Paid ${promotionTier.badgeText} (${promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) logged as Pending Payment Verification."
@@ -1080,6 +1242,8 @@ class MarketplaceViewModel(
         photoUrls: List<String> = emptyList(),
         safeZoneName: String = "",
         buyerProtectionEnabled: Boolean = true,
+        condition: String = "",
+        expiresAt: Timestamp? = null,
         onSuccess: () -> Unit
     ) {
         if (_isBusy.value) return
@@ -1107,7 +1271,9 @@ class MarketplaceViewModel(
                     currencyCode = currencyCode,
                     photoUrls = photoUrls,
                     safeZoneName = safeZoneName,
-                    buyerProtectionEnabled = buyerProtectionEnabled
+                    buyerProtectionEnabled = buyerProtectionEnabled,
+                    condition = condition,
+                    expiresAt = expiresAt
                 )
                 res.onSuccess {
                     _statusBanner.value = "Listing updated"
@@ -1181,7 +1347,9 @@ class MarketplaceViewModel(
             displayName = currentUserDisplayName.ifBlank { "Local Neighbor" },
             promoCredits = 0L
         )
-        val resolvedCountry = countryCode.ifBlank { profile.countryCode.ifBlank { "DE" } }
+        val resolvedCountry = countryCode.ifBlank {
+            profile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
+        }
         val resolvedCurrency = currencyCode.ifBlank { profile.effectiveCurrencyCode }
         viewModelScope.launch {
             _isBusy.value = true
@@ -1290,7 +1458,8 @@ class MarketplaceViewModel(
     fun submitVerificationRequest(
         method: VerificationMethodOption,
         submittedNote: String,
-        countryCode: String = mySellerProfile.value?.countryCode ?: "DE",
+        countryCode: String = mySellerProfile.value?.countryCode?.ifBlank { null }
+            ?: MarketplaceRegions.defaultCountryCode(),
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -1379,8 +1548,10 @@ class MarketplaceViewModel(
 
     fun selectMonetizationPlan(
         plan: MonetizationPlan,
-        currencyCode: String = mySellerProfile.value?.effectiveCurrencyCode ?: "EUR",
-        countryCode: String = mySellerProfile.value?.countryCode?.ifBlank { "DE" } ?: "DE",
+        currencyCode: String = mySellerProfile.value?.effectiveCurrencyCode
+            ?: MarketplaceRegions.defaultCountry().currencyCode,
+        countryCode: String = mySellerProfile.value?.countryCode?.ifBlank { null }
+            ?: MarketplaceRegions.defaultCountryCode(),
         paymentMethodLabel: String = "Google Pay · LocalTrust Checkout",
         onSuccess: () -> Unit = {}
     ) {
@@ -1478,6 +1649,39 @@ class MarketplaceViewModel(
                 throw e
             } catch (e: Exception) {
                 _statusBanner.value = e.localizedMessage ?: "Failed to update safety report"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun moderateReportedListing(
+        listingId: String,
+        nextStatus: ListingStatus,
+        reportId: String? = null,
+        resolutionNote: String = ""
+    ) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.moderateListingStatus(listingId, nextStatus)
+                res.onSuccess {
+                    if (!reportId.isNullOrBlank()) {
+                        repository.reviewSafetyReport(
+                            reportId = reportId,
+                            nextStatus = "RESOLVED",
+                            resolutionNote = resolutionNote.ifBlank { "Listing set to ${nextStatus.label} by moderator." }
+                        )
+                    }
+                    _statusBanner.value = "Listing moderated: ${nextStatus.label}"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to moderate listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to moderate listing"
             } finally {
                 _isBusy.value = false
             }

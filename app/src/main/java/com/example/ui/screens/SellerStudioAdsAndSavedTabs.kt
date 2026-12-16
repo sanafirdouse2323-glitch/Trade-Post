@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +57,14 @@ import com.example.model.SellerProfile
 import com.example.ui.components.ListingCard
 import com.example.ui.state.UiState
 
+private enum class MyAdsStatusFilter(val label: String) {
+    ALL("All"),
+    ACTIVE("Active"),
+    PENDING("Pending / Paused"),
+    SOLD("Sold"),
+    EXPIRED("Expired")
+}
+
 @Composable
 internal fun SellerStudioMyAdsTab(
     myListingsState: UiState<List<Listing>>,
@@ -71,6 +81,32 @@ internal fun SellerStudioMyAdsTab(
     onDeleteClick: (Listing) -> Unit
 ) {
     val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
+    var statusFilter by remember { mutableStateOf(MyAdsStatusFilter.ALL) }
+    val filteredItems = remember(myItems, statusFilter) {
+        myItems.filter { item ->
+            val st = item.effectiveStatusEnum()
+            when (statusFilter) {
+                MyAdsStatusFilter.ALL -> true
+                MyAdsStatusFilter.ACTIVE -> st == ListingStatus.ACTIVE
+                MyAdsStatusFilter.PENDING -> st == ListingStatus.PENDING || st == ListingStatus.RESERVED || st == ListingStatus.PAUSED
+                MyAdsStatusFilter.SOLD -> st == ListingStatus.SOLD
+                MyAdsStatusFilter.EXPIRED -> st == ListingStatus.EXPIRED
+            }
+        }
+    }
+    val filterCounts = remember(myItems) {
+        mapOf(
+            MyAdsStatusFilter.ALL to myItems.size,
+            MyAdsStatusFilter.ACTIVE to myItems.count { it.effectiveStatusEnum() == ListingStatus.ACTIVE },
+            MyAdsStatusFilter.PENDING to myItems.count {
+                val st = it.effectiveStatusEnum()
+                st == ListingStatus.PENDING || st == ListingStatus.RESERVED || st == ListingStatus.PAUSED
+            },
+            MyAdsStatusFilter.SOLD to myItems.count { it.effectiveStatusEnum() == ListingStatus.SOLD },
+            MyAdsStatusFilter.EXPIRED to myItems.count { it.effectiveStatusEnum() == ListingStatus.EXPIRED }
+        )
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -98,6 +134,22 @@ internal fun SellerStudioMyAdsTab(
             }
         }
 
+        if (myItems.isNotEmpty()) {
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(MyAdsStatusFilter.entries) { filter ->
+                        val count = filterCounts[filter] ?: 0
+                        FilterChip(
+                            selected = statusFilter == filter,
+                            onClick = { statusFilter = filter },
+                            label = { Text("${filter.label} ($count)") },
+                            modifier = Modifier.testTag("my_ads_filter_${filter.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+        }
+
         if (myItems.isEmpty()) {
             item {
                 Surface(
@@ -115,8 +167,31 @@ internal fun SellerStudioMyAdsTab(
                     )
                 }
             }
+        } else if (filteredItems.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "No listings in ${statusFilter.label}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        OutlinedButton(onClick = { statusFilter = MyAdsStatusFilter.ALL }) {
+                            Text("Show All (${myItems.size})")
+                        }
+                    }
+                }
+            }
         } else {
-            items(myItems, key = { it.id }) { item ->
+            items(filteredItems, key = { it.id }) { item ->
                 SellerAdManagementItem(
                     item = item,
                     profile = profile,
@@ -319,7 +394,9 @@ private fun SellerAdManagementItem(
 @Composable
 internal fun SellerStudioSavedTab(
     savedListingsState: UiState<List<SavedListing>>,
-    onSavedListingClick: (String) -> Unit
+    onSavedListingClick: (String) -> Unit,
+    recentlyViewedListings: List<Listing> = emptyList(),
+    onRecentListingClick: (Listing) -> Unit = {}
 ) {
     val savedItems = (savedListingsState as? UiState.Success)?.data.orEmpty()
     LazyColumn(
@@ -327,6 +404,9 @@ internal fun SellerStudioSavedTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            Text("Saved Favourites (${savedItems.size})", style = MaterialTheme.typography.titleMedium)
+        }
         if (savedItems.isEmpty()) {
             item {
                 Surface(
@@ -369,6 +449,48 @@ internal fun SellerStudioSavedTab(
                         }
                         Text(
                             text = saved.formattedPrice,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        if (recentlyViewedListings.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Recently Viewed (${recentlyViewedListings.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+            items(recentlyViewedListings, key = { "recent_${it.id}" }) { recent ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    onClick = { onRecentListingClick(recent) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                        .testTag("recent_listing_${recent.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(recent.title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${recent.sellerName} · ${recent.shortLocation} · ${recent.formattedPostedDate}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = recent.formattedPrice,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
