@@ -1038,6 +1038,7 @@ class ExampleUnitTest {
         myAdsCollector.cancel()
         reviewsCollector.cancel()
     }
+
     @Test
     fun viewModel_doesNotCreateSampleListingsForCloudAccounts() = runTest(testDispatcher) {
         val repo = FakeMarketplaceDataSource()
@@ -1058,7 +1059,7 @@ class ExampleUnitTest {
         )
     }
 }
- 
+
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
     var throwOnCreateListing = false
     var failStartInquiry = false
