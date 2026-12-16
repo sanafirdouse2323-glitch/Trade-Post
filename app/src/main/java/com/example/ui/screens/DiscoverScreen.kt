@@ -164,7 +164,8 @@ fun DiscoverScreen(
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
     isLoadingMore: Boolean = false,
     allActiveListings: List<Listing> = emptyList(),
-    recentlyViewedListings: List<Listing> = emptyList()
+    recentlyViewedListings: List<Listing> = emptyList(),
+    showStarterCatalogAction: Boolean = false
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -567,7 +568,8 @@ fun DiscoverScreen(
                                 onWidenRegion = onClearLocation,
                                 onClearFilters = onClearFilters,
                                 onPostListingClick = onPostListingClick,
-                                onSeedStarterClick = onSeedStarterClick
+                                onSeedStarterClick = onSeedStarterClick,
+                                showStarterCatalogAction = showStarterCatalogAction
                             )
                         }
                     } else {
@@ -1257,7 +1259,8 @@ private fun EmptyDiscoverState(
     onWidenRegion: () -> Unit,
     onClearFilters: () -> Unit,
     onPostListingClick: () -> Unit,
-    onSeedStarterClick: () -> Unit
+    onSeedStarterClick: () -> Unit,
+    showStarterCatalogAction: Boolean
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1312,8 +1315,10 @@ private fun EmptyDiscoverState(
                 Text(
                     text = if (hasActiveFilters) {
                         "Try widening your selected region or clearing category, radius, or search filters to see more listings."
+                    } else if (showStarterCatalogAction) {
+                        "Post your first product, service, rental, or community notice. You can also load sample ads in local demo mode to preview browsing and filters."
                     } else {
-                        "Post your first product, service, rental, or community notice—or add a starter pack of 5 mixed-category listings to explore search & custom filters immediately."
+                        "No listings are available in this area yet. Be the first to post a genuine product, service, rental, or community notice."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1349,16 +1354,18 @@ private fun EmptyDiscoverState(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Post First Listing")
                     }
-                    OutlinedButton(
-                        onClick = onSeedStarterClick,
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("seed_starter_listings_button")
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isBusy) "Adding Listings..." else "Add 5 Starter Marketplace Listings")
+                    if (showStarterCatalogAction) {
+                        OutlinedButton(
+                            onClick = onSeedStarterClick,
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("seed_starter_listings_button")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (isBusy) "Loading Sample Listings..." else "Load Sample Listings")
+                        }
                     }
                 }
             }
