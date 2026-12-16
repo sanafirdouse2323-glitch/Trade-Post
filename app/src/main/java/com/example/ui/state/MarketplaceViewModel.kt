@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
 import com.example.data.local.ListingDraft
+import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.UserPreferencesStore
 import com.example.model.AccountType
 import com.example.model.BlockedUser
@@ -2095,6 +2096,10 @@ class MarketplaceViewModel(
     }
 
     fun seedStarterCatalog() {
+        if (currentUserId != LocalMarketplaceRepository.LOCAL_GUEST_UID) {
+            _statusBanner.value = "Sample listings are only available in local demo mode. Publish a real listing instead."
+            return
+        }
         if (_isBusy.value) return
         val profile = mySellerProfile.value ?: SellerProfile(
             userId = currentUserId,
