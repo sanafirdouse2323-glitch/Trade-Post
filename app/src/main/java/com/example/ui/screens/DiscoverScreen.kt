@@ -163,7 +163,7 @@ fun DiscoverScreen(
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
     isLoadingMore: Boolean = false,
     allActiveListings: List<Listing> = emptyList(),
-    showStarterCatalogAction: Boolean = true
+    showStarterCatalogAction: Boolean = false
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
