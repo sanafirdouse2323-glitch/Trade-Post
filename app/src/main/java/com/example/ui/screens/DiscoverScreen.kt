@@ -1145,9 +1145,7 @@ private fun RecentlyViewedRailSection(
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(items, key = { "recently_viewed_${it.id}" }) { listing ->
-                val dist = remember(listing.id, listing.latitude, listing.longitude) {
-                    distanceProvider(listing)
-                }
+                val dist = distanceProvider(listing)
                 ListingCard(
                     listing = listing,
                     isSaved = listing.id in savedIds,
