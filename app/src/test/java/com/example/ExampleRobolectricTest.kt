@@ -1227,6 +1227,59 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `discover shows recently viewed listing and reopens its details`() {
+        var clickedListingId = ""
+        val feedListing = Listing(
+            id = "feed_listing",
+            sellerId = "seller_feed",
+            sellerName = "Local Seller",
+            title = "Current feed item",
+            price = 50.0,
+            status = ListingStatus.ACTIVE.name,
+            locationName = "Mitte, Berlin"
+        )
+        val recentlyViewed = Listing(
+            id = "recent_listing",
+            sellerId = "seller_recent",
+            sellerName = "Local Seller",
+            title = "Previously viewed chair",
+            price = 125.0,
+            status = ListingStatus.ACTIVE.name,
+            locationName = "Kreuzberg, Berlin"
+        )
+
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(listOf(feedListing)),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = { clickedListingId = it.id },
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    recentlyViewedListings = listOf(recentlyViewed)
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recently_viewed_section").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("recently_viewed_listing_recent_listing")
+            .performScrollTo()
+            .performClick()
+
+        assertEquals("recent_listing", clickedListingId)
+    }
+
+    @Test
     fun `discover saved searches and load more pagination trigger callbacks`() {
         var savedTriggered = ""
         var removedTriggered = ""
