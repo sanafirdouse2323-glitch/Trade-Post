@@ -110,6 +110,7 @@ import kotlinx.coroutines.launch
 fun ListingPhotoGalleryCard(
     listing: Listing,
     galleryPhotos: List<String> = emptyList(),
+    canRequestPhotosInChat: Boolean = true,
     onRequestPhotosInChat: () -> Unit
 ) {
     val photos = galleryPhotos.ifEmpty { listing.photoUrls }
@@ -150,10 +151,15 @@ fun ListingPhotoGalleryCard(
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        OutlinedButton(onClick = onRequestPhotosInChat) {
-                            Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Request live photos in chat", style = MaterialTheme.typography.labelMedium)
+                        if (canRequestPhotosInChat) {
+                            OutlinedButton(
+                                onClick = onRequestPhotosInChat,
+                                modifier = Modifier.testTag("request_live_photos_button")
+                            ) {
+                                Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Request live photos in chat", style = MaterialTheme.typography.labelMedium)
+                            }
                         }
                     }
                 }
