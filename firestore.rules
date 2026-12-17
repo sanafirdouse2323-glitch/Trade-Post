@@ -94,6 +94,7 @@ service cloud.firestore {
              (!('longitude' in data) || isValidLon(data.longitude)) &&
              (!('showLastSeen' in data) || data.showLastSeen is bool) &&
              (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
+             (!('lastGuaranteeRefundListingId' in data) || (data.lastGuaranteeRefundListingId is string && data.lastGuaranteeRefundListingId.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -169,6 +170,14 @@ service cloud.firestore {
              (!('sellerRating' in data) || (data.sellerRating is number && data.sellerRating >= 0 && data.sellerRating <= 5)) &&
              (!('sellerReviewCount' in data) || (data.sellerReviewCount is int && data.sellerReviewCount >= 0 && data.sellerReviewCount <= 100000)) &&
              (!('expiresAt' in data) || data.expiresAt is timestamp) &&
+             (!('carryability' in data) || data.carryability in ['NONE', 'BACKPACK', 'CAR_TRUNK', 'SUV_OR_VAN']) &&
+             (!('estimatedDimensions' in data) || (data.estimatedDimensions is string && data.estimatedDimensions.size() <= 60)) &&
+             (!('garageSaleTag' in data) || (data.garageSaleTag is string && data.garageSaleTag.size() <= 60)) &&
+             (!('garageSaleWindow' in data) || (data.garageSaleWindow is string && data.garageSaleWindow.size() <= 60)) &&
+             (!('availableCount' in data) || (data.availableCount is int && data.availableCount >= 0 && data.availableCount <= 9999)) &&
+             (!('boostGuaranteeCredits' in data) || data.boostGuaranteeCredits in [0, 1, 2]) &&
+             (!('boostGuaranteeExpiresAt' in data) || data.boostGuaranteeExpiresAt is timestamp) &&
+             (!('boostGuaranteeRefunded' in data) || data.boostGuaranteeRefunded is bool) &&
              (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('sellerLastSeenAt' in data) || (data.sellerLastSeenAt is timestamp && data.sellerLastSeenAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -194,6 +203,14 @@ service cloud.firestore {
              data.promotionTier in ['NONE', 'SPOTLIGHT', 'FEATURED_TOP'] &&
              data.promoted is bool &&
              data.status in ['ACTIVE', 'RESERVED', 'PAUSED', 'PENDING', 'SOLD', 'EXPIRED'] &&
+             (!('carryability' in data) || data.carryability in ['NONE', 'BACKPACK', 'CAR_TRUNK', 'SUV_OR_VAN']) &&
+             (!('estimatedDimensions' in data) || (data.estimatedDimensions is string && data.estimatedDimensions.size() <= 60)) &&
+             (!('garageSaleTag' in data) || (data.garageSaleTag is string && data.garageSaleTag.size() <= 60)) &&
+             (!('garageSaleWindow' in data) || (data.garageSaleWindow is string && data.garageSaleWindow.size() <= 60)) &&
+             (!('availableCount' in data) || (data.availableCount is int && data.availableCount >= 0 && data.availableCount <= 9999)) &&
+             (!('boostGuaranteeCredits' in data) || data.boostGuaranteeCredits in [0, 1, 2]) &&
+             (!('boostGuaranteeExpiresAt' in data) || data.boostGuaranteeExpiresAt is timestamp) &&
+             (!('boostGuaranteeRefunded' in data) || data.boostGuaranteeRefunded is bool) &&
              (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -382,6 +399,17 @@ service cloud.firestore {
                          (request.auth.uid == userId &&
                           incoming().promoCredits <= existing().promoCredits &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'accountType', 'promoCredits', 'responseRate', 'latitude', 'longitude', 'showLastSeen', 'lastSeenAt', 'updatedAt'])) ||
+                         (request.auth.uid == userId &&
+                          incoming().promoCredits == existing().promoCredits + 1 &&
+                          ('lastGuaranteeRefundListingId' in incoming()) &&
+                          isValidId(incoming().lastGuaranteeRefundListingId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['promoCredits', 'lastGuaranteeRefundListingId', 'updatedAt']) &&
+                          exists(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)) &&
+                          get(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)).data.sellerId == userId &&
+                          get(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)).data.get('boostGuaranteeRefunded', false) == false &&
+                          get(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)).data.get('verifiedInquiryCount', 0) == 0 &&
+                          get(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)).data.get('boostGuaranteeCredits', 0) in [1, 2] &&
+                          getAfter(/databases/$(database)/documents/listings/$(incoming().lastGuaranteeRefundListingId)).data.boostGuaranteeRefunded == true) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'verificationMethod', 'monetizationPlan', 'promoCredits', 'updatedAt']))
                        );
@@ -476,10 +504,16 @@ service cloud.firestore {
                        (!('sellerVerified' in incoming()) || incoming().sellerVerified == false) &&
                        (!('sellerRating' in incoming()) || incoming().sellerRating == 0) &&
                        (!('sellerReviewCount' in incoming()) || incoming().sellerReviewCount == 0) &&
+                       (!('boostGuaranteeRefunded' in incoming()) || incoming().boostGuaranteeRefunded == false) &&
+                       (!('boostGuaranteeCredits' in incoming()) ||
+                        incoming().boostGuaranteeCredits == 0 ||
+                        (incoming().premiumPaymentMode == 'PLAN_CREDIT' &&
+                         ((incoming().promotionTier == 'SPOTLIGHT' && incoming().boostGuaranteeCredits == 1) ||
+                          (incoming().promotionTier == 'FEATURED_TOP' && incoming().boostGuaranteeCredits == 2)))) &&
                        isValidListingSellerBusinessBinding(incoming(), request.auth.uid) &&
                        isValidClientListingPromotion(incoming(), request.auth.uid) &&
                        incoming().keys().hasAll(['sellerId', 'sellerName', 'sellerAccountType', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'status', 'inquiriesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
       allow update: if isSignedIn() &&
@@ -490,7 +524,7 @@ service cloud.firestore {
                        request.resource.data.status != 'RESERVED' &&
                        request.resource.data.sellerId == resource.data.sellerId &&
                        request.resource.data.createdAt == resource.data.createdAt &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['sellerAccountType', 'businessId']) ||
                         isValidListingSellerBusinessBinding(request.resource.data, request.auth.uid)) &&
                        (!('photoUrls' in request.resource.data) || isValidPhotoList(request.resource.data.photoUrls, 140000)) &&
@@ -501,13 +535,43 @@ service cloud.firestore {
                           request.resource.data.promoted == false &&
                           request.resource.data.promotionTier == 'NONE' &&
                           request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
-                          request.resource.data.get('oneTimePaidAmount', 0) == 0) ||
+                          request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
+                          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
                          (request.resource.data.status != 'SOLD' &&
                           isListingUnexpired(request.resource.data) &&
-                          (promotionFieldsUnchanged(request.resource.data, resource.data) ||
+                          ((promotionFieldsUnchanged(request.resource.data, resource.data) &&
+                            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
                            (isListingUnexpired(resource.data) &&
-                            isValidClientListingPromotion(request.resource.data, request.auth.uid))))
+                            isValidClientListingPromotion(request.resource.data, request.auth.uid) &&
+                            (!('boostGuaranteeRefunded' in request.resource.data) || request.resource.data.boostGuaranteeRefunded == false) &&
+                            (!('boostGuaranteeCredits' in request.resource.data) ||
+                             (request.resource.data.promotionTier == 'SPOTLIGHT' && request.resource.data.boostGuaranteeCredits == 1) ||
+                             (request.resource.data.promotionTier == 'FEATURED_TOP' && request.resource.data.boostGuaranteeCredits == 2)))))
                        );
+
+      // Seller claims +1 Inquiry Guarantee Credit refund after the 7-day boost window
+      // ends with 0 verified inquiries, paired atomically with /sellers/{uid}.
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       resource.data.sellerId == request.auth.uid &&
+                       resource.data.status != 'SOLD' &&
+                       resource.data.get('boostGuaranteeCredits', 0) in [1, 2] &&
+                       resource.data.get('boostGuaranteeRefunded', false) == false &&
+                       resource.data.get('verifiedInquiryCount', 0) == 0 &&
+                       (('boostGuaranteeExpiresAt' in resource.data && resource.data.boostGuaranteeExpiresAt <= request.time) ||
+                        ('expiresAt' in resource.data && resource.data.expiresAt <= request.time)) &&
+                       request.resource.data.boostGuaranteeRefunded == true &&
+                       request.resource.data.promoted == false &&
+                       request.resource.data.promotionTier == 'NONE' &&
+                       request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+                       request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
+                       request.resource.data.updatedAt is timestamp &&
+                       request.resource.data.updatedAt <= request.time &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['boostGuaranteeRefunded', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/sellers/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits ==
+                         get(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits + 1 &&
+                       getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.lastGuaranteeRefundListingId == listingId;
 
       // Seller may manually mark an ACTIVE listing reserved, or release that
       // manual reservation. No listing content, price, photo, or promotion
@@ -534,17 +598,26 @@ service cloud.firestore {
                        getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.buyerId == request.auth.uid &&
                        (
                          (resource.data.status == 'ACTIVE' &&
+                          resource.data.get('availableCount', 1) <= 1 &&
                           resource.data.get('buyerProtectionEnabled', true) == true &&
                           request.resource.data.status == 'RESERVED' &&
                           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                           getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED']) ||
                          (resource.data.status in ['ACTIVE', 'RESERVED'] &&
+                          resource.data.get('availableCount', 1) <= 1 &&
                           request.resource.data.status == 'SOLD' &&
+                          (!('availableCount' in request.resource.data) || request.resource.data.availableCount == 0) &&
                           request.resource.data.promoted == false &&
                           request.resource.data.promotionTier == 'NONE' &&
                           request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
                           request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'availableCount', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
+                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'RELEASED') ||
+                         (resource.data.status in ['ACTIVE', 'RESERVED'] &&
+                          resource.data.get('availableCount', 1) > 1 &&
+                          request.resource.data.status == 'ACTIVE' &&
+                          request.resource.data.availableCount == resource.data.get('availableCount', 1) - 1 &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableCount', 'status', 'updatedAt']) &&
                           getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'RELEASED') ||
                          (resource.data.status == 'RESERVED' &&
                           request.resource.data.status == 'ACTIVE' &&
@@ -624,7 +697,7 @@ service cloud.firestore {
                                  isValidId(mediaId) &&
                                  existsAfter(/databases/$(database)/documents/listings/$(listingId)) &&
                                  getAfter(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid &&
-                                 getAfter(/databases/$(database)/documents/listings/$(listingId)).data.status not in ['RESERVED', 'SOLD'] &&
+                                 !(getAfter(/databases/$(database)/documents/listings/$(listingId)).data.status in ['RESERVED', 'SOLD']) &&
                                  isListingUnexpired(getAfter(/databases/$(database)/documents/listings/$(listingId)).data) &&
                                  incoming().listingId == listingId &&
                                  isValidPhotoList(incoming().photoUrls, 140000) &&

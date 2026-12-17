@@ -2758,3 +2758,223 @@ test("Owner can delete a sold listing and its gallery in one atomic batch", asyn
   assert.equal(remaining.listingExists, false);
   assert.equal(remaining.galleryExists, false);
 });
+
+// --- 15. Carryability, Garage Sale Bundles, Multi-Qty Inventory & Inquiry Guarantee Credits ---
+
+test("Listings: validates carryability, garageSale fields, multi-qty order release, and zero-trust Inquiry Guarantee credit refunds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(8000);
+  const futureExpiry = new Date(Date.now() + 30 * 86400 * 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Shop",
+      neighborhood: "Mitte",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 2,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid carryability enum fails
+  await assertFails(
+    aliceDb.collection("listings").doc("listing_bad_carry").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice Shop",
+      sellerAccountType: "PERSONAL",
+      title: "Bad Carry Item",
+      description: "Invalid carryability value.",
+      category: "PRODUCTS",
+      price: 40,
+      priceType: "FIXED",
+      locationName: "Mitte",
+      attributes: {},
+      tags: [],
+      seoSlug: "bad-carry",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      carryability: "HELICOPTER",
+      inquiriesCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Multi-qty listing with carryability & garage sale fields succeeds
+  const multiRef = aliceDb.collection("listings").doc("listing_multi_qty");
+  await assertSucceeds(
+    multiRef.set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice Shop",
+      sellerAccountType: "PERSONAL",
+      title: "Vintage Folding Chair",
+      description: "Refurbished beechwood folding chair, 3 units available.",
+      category: "PRODUCTS",
+      price: 45,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte, Berlin",
+      attributes: { material: "Beechwood", color: "Natural" },
+      tags: ["chair", "garage-sale"],
+      buyerProtectionEnabled: true,
+      seoSlug: "vintage-folding-chair",
+      promotionTier: "SPOTLIGHT",
+      promoted: true,
+      premiumPaymentMode: "PLAN_CREDIT",
+      oneTimePaidAmount: 0,
+      boostGuaranteeCredits: 1,
+      boostGuaranteeExpiresAt: new Date(Date.now() + 7 * 86400 * 1000),
+      boostGuaranteeRefunded: false,
+      carryability: "CAR_TRUNK",
+      estimatedDimensions: "50 x 45 x 82 cm",
+      garageSaleTag: "Mitte Moving Sale",
+      garageSaleWindow: "Sat-Sun 9am-4pm",
+      availableCount: 3,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      verifiedInquiryCount: 0,
+      expiresAt: futureExpiry,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Buyer completes Safe-Meetup order on multi-qty listing: keeps listing ACTIVE and decrements availableCount 3 -> 2
+  const orderRef = bobDb.collection("orders").doc(`listing_multi_qty_${BOB_UID}`);
+  await assertSucceeds(
+    orderRef.set({
+      listingId: "listing_multi_qty",
+      listingTitle: "Vintage Folding Chair",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice Shop",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 45,
+      currencyCode: "EUR",
+      formattedAmount: "€45",
+      safeZoneName: "Central Station",
+      status: "ESCROW_HELD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("orders").doc(`listing_multi_qty_${BOB_UID}`).update({
+      status: "DELIVERED_CONFIRMED",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  const releaseBatch = bobDb.batch();
+  releaseBatch.update(orderRef, {
+    status: "RELEASED",
+    updatedAt: pastDate(3000),
+  });
+  releaseBatch.update(bobDb.collection("listings").doc("listing_multi_qty"), {
+    availableCount: 2,
+    status: "ACTIVE",
+    updatedAt: pastDate(3000),
+  });
+  await assertSucceeds(releaseBatch.commit());
+
+  // Seed a listing whose 7-day Inquiry Guarantee window has expired with 0 inquiries
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_guarantee_expired").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice Shop",
+      sellerAccountType: "PERSONAL",
+      title: "Studio Monitor Stand",
+      description: "Boosted stand with zero verified inquiries in 7 days.",
+      category: "PRODUCTS",
+      price: 70,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte",
+      attributes: {},
+      tags: ["studio"],
+      seoSlug: "studio-monitor-stand",
+      promotionTier: "FEATURED_TOP",
+      promoted: true,
+      premiumPaymentMode: "PLAN_CREDIT",
+      oneTimePaidAmount: 0,
+      boostGuaranteeCredits: 2,
+      boostGuaranteeExpiresAt: pastDate(60000),
+      boostGuaranteeRefunded: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      verifiedInquiryCount: 0,
+      expiresAt: futureExpiry,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  // Seller CANNOT mint +1 promoCredits on seller doc alone without paired listing refund
+  await assertFails(
+    aliceDb.collection("sellers").doc(ALICE_UID).update({
+      promoCredits: 3,
+      lastGuaranteeRefundListingId: "listing_guarantee_expired",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Seller CANNOT claim refund on listing whose guarantee window hasn't expired yet
+  const activeGuaranteeBatch = aliceDb.batch();
+  activeGuaranteeBatch.update(multiRef, {
+    boostGuaranteeRefunded: true,
+    promoted: false,
+    promotionTier: "NONE",
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(1800),
+  });
+  activeGuaranteeBatch.update(aliceDb.collection("sellers").doc(ALICE_UID), {
+    promoCredits: 3,
+    lastGuaranteeRefundListingId: "listing_multi_qty",
+    updatedAt: pastDate(1800),
+  });
+  await assertFails(activeGuaranteeBatch.commit());
+
+  // Valid atomic claim: refunds +1 promoCredit and marks boostGuaranteeRefunded = true
+  const refundListingRef = aliceDb.collection("listings").doc("listing_guarantee_expired");
+  const sellerRef = aliceDb.collection("sellers").doc(ALICE_UID);
+  const validRefundBatch = aliceDb.batch();
+  validRefundBatch.update(refundListingRef, {
+    boostGuaranteeRefunded: true,
+    promoted: false,
+    promotionTier: "NONE",
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(1500),
+  });
+  validRefundBatch.update(sellerRef, {
+    promoCredits: 3,
+    lastGuaranteeRefundListingId: "listing_guarantee_expired",
+    updatedAt: pastDate(1500),
+  });
+  await assertSucceeds(validRefundBatch.commit());
+
+  // Second refund claim for the same listing MUST FAIL
+  const duplicateRefundBatch = aliceDb.batch();
+  duplicateRefundBatch.update(refundListingRef, {
+    boostGuaranteeRefunded: true,
+    promoted: false,
+    promotionTier: "NONE",
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(1000),
+  });
+  duplicateRefundBatch.update(sellerRef, {
+    promoCredits: 4,
+    lastGuaranteeRefundListingId: "listing_guarantee_expired",
+    updatedAt: pastDate(1000),
+  });
+  await assertFails(duplicateRefundBatch.commit());
+});
+

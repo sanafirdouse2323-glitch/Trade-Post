@@ -6,10 +6,18 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
+import com.example.ai.DeepResearchFocus
+import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
+import com.example.ai.ItemValuationEstimate
 import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.MediaPickerUtils
 import com.example.ai.PhotoQualityAnalyzer
+import com.example.ai.SearchAgentMode
+import com.example.ai.SearchAgentTurn
+import com.example.ai.SnapSplitBatchResult
+import com.example.ai.SortScoreDecisionResult
+import com.example.ai.SortScoreMode
 import com.example.ai.TradePostAiService
 import com.example.model.AiPhotoAssistanceResult
 import com.example.model.ChatFraudAnalysis
@@ -131,6 +139,27 @@ class AiViewModel : ViewModel() {
 
     private val _chatFraudState = MutableStateFlow<AiTaskState<ChatFraudAnalysis>>(AiTaskState.Idle)
     val chatFraudState: StateFlow<AiTaskState<ChatFraudAnalysis>> = _chatFraudState.asStateFlow()
+
+    private val _deepResearchState = MutableStateFlow<AiTaskState<DeepResearchReport>>(AiTaskState.Idle)
+    val deepResearchState: StateFlow<AiTaskState<DeepResearchReport>> = _deepResearchState.asStateFlow()
+
+    private val _deepResearchProgress = MutableStateFlow("")
+    val deepResearchProgress: StateFlow<String> = _deepResearchProgress.asStateFlow()
+
+    private val _searchAgentMessages = MutableStateFlow<List<SearchAgentTurn>>(emptyList())
+    val searchAgentMessages: StateFlow<List<SearchAgentTurn>> = _searchAgentMessages.asStateFlow()
+
+    private val _searchAgentState = MutableStateFlow<AiTaskState<GroundedAnswer>>(AiTaskState.Idle)
+    val searchAgentState: StateFlow<AiTaskState<GroundedAnswer>> = _searchAgentState.asStateFlow()
+
+    private val _sortScoreDecideState = MutableStateFlow<AiTaskState<SortScoreDecisionResult>>(AiTaskState.Idle)
+    val sortScoreDecideState: StateFlow<AiTaskState<SortScoreDecisionResult>> = _sortScoreDecideState.asStateFlow()
+
+    private val _itemValuationState = MutableStateFlow<AiTaskState<ItemValuationEstimate>>(AiTaskState.Idle)
+    val itemValuationState: StateFlow<AiTaskState<ItemValuationEstimate>> = _itemValuationState.asStateFlow()
+
+    private val _snapSplitState = MutableStateFlow<AiTaskState<SnapSplitBatchResult>>(AiTaskState.Idle)
+    val snapSplitState: StateFlow<AiTaskState<SnapSplitBatchResult>> = _snapSplitState.asStateFlow()
 
     fun sendChatMessage(userMessage: String, activeListings: List<Listing>) {
         val trimmed = userMessage.trim()
@@ -854,5 +883,245 @@ class AiViewModel : ViewModel() {
 
     fun clearChatFraudAnalysis() {
         _chatFraudState.value = AiTaskState.Idle
+    }
+
+    fun runAutonomousDeepResearch(
+        question: String,
+        focus: DeepResearchFocus = DeepResearchFocus.GENERAL
+    ) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) {
+            _deepResearchState.value = AiTaskState.Error("Enter a complex question or topic to investigate.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _deepResearchState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _deepResearchProgress.value = "Starting autonomous investigation..."
+            _deepResearchState.value = AiTaskState.Loading
+            try {
+                val report = aiService.runAutonomousDeepResearch(
+                    question = trimmed,
+                    focus = focus,
+                    onProgress = { step ->
+                        _deepResearchProgress.value = step
+                    }
+                )
+                _deepResearchProgress.value = ""
+                _deepResearchState.value = AiTaskState.Success(report)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Deep research timed out", e)
+                _deepResearchProgress.value = ""
+                _deepResearchState.value = AiTaskState.Error("Deep research timed out. Try a more focused question.")
+            } catch (e: CancellationException) {
+                _deepResearchProgress.value = ""
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Deep research failed", e)
+                _deepResearchProgress.value = ""
+                _deepResearchState.value = AiTaskState.Error(e.localizedMessage ?: "Deep research failed.")
+            }
+        }
+    }
+
+    fun clearDeepResearch() {
+        _deepResearchProgress.value = ""
+        _deepResearchState.value = AiTaskState.Idle
+    }
+
+    fun sendSearchAgentMessage(
+        query: String,
+        mode: SearchAgentMode = SearchAgentMode.CURRENT_EVENTS
+    ) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _searchAgentState.value = AiTaskState.Error("Enter a current event, news topic, or claim to fact-check.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _searchAgentState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        val priorHistory = _searchAgentMessages.value
+        _searchAgentMessages.update {
+            it + SearchAgentTurn(
+                id = "su_${System.nanoTime()}",
+                isUser = true,
+                text = trimmed,
+                mode = mode
+            )
+        }
+        viewModelScope.launch {
+            _searchAgentState.value = AiTaskState.Loading
+            try {
+                val answer = aiService.askSearchGroundedAgent(
+                    historyTurns = priorHistory,
+                    userMessage = trimmed,
+                    mode = mode,
+                    onStreamingText = { partial ->
+                        _searchAgentState.value = AiTaskState.Streaming(partial)
+                    }
+                )
+                _searchAgentMessages.update {
+                    it + SearchAgentTurn(
+                        id = "sm_${System.nanoTime()}",
+                        isUser = false,
+                        text = answer.text,
+                        mode = mode,
+                        sources = answer.sources
+                    )
+                }
+                _searchAgentState.value = AiTaskState.Success(answer)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Search agent timed out", e)
+                _searchAgentState.value = AiTaskState.Error("Search query timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Search agent failed", e)
+                _searchAgentState.value = AiTaskState.Error(e.localizedMessage ?: "Live Search query failed.")
+            }
+        }
+    }
+
+    fun clearSearchAgent() {
+        _searchAgentMessages.value = emptyList()
+        _searchAgentState.value = AiTaskState.Idle
+    }
+
+    fun runSortScoreDecide(
+        mode: SortScoreMode,
+        inputText: String,
+        rulesOrCategories: String,
+        photoBitmap: Bitmap? = null
+    ) {
+        if (inputText.isBlank() && photoBitmap == null) {
+            _sortScoreDecideState.value = AiTaskState.Error("Enter text or attach a photo to evaluate.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _sortScoreDecideState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _sortScoreDecideState.value = AiTaskState.Loading
+            try {
+                val result = aiService.evaluateSortScoreDecide(
+                    mode = mode,
+                    inputText = inputText,
+                    rulesOrCategories = rulesOrCategories,
+                    photoBitmap = photoBitmap
+                )
+                _sortScoreDecideState.value = AiTaskState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Sort/Score/Decide timed out", e)
+                _sortScoreDecideState.value = AiTaskState.Error("Evaluation timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Sort/Score/Decide failed", e)
+                _sortScoreDecideState.value = AiTaskState.Error(e.localizedMessage ?: "Evaluation failed.")
+            }
+        }
+    }
+
+    fun clearSortScoreDecide() {
+        _sortScoreDecideState.value = AiTaskState.Idle
+    }
+
+    fun estimateItemFairMarketPrice(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        claimedCondition: String = "",
+        locationLabel: String = "",
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        photoBitmaps: List<Bitmap> = emptyList(),
+        localComparableSummary: String = ""
+    ) {
+        if (title.isBlank() && description.isBlank() && photoBitmaps.isEmpty()) {
+            _itemValuationState.value = AiTaskState.Error("Add a title, description, or photo to estimate a fair price.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _itemValuationState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _itemValuationState.value = AiTaskState.Loading
+            try {
+                val estimate = aiService.evaluateItemFairMarketPrice(
+                    title = title,
+                    description = description,
+                    category = category,
+                    claimedCondition = claimedCondition,
+                    locationLabel = locationLabel,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    photoBitmaps = photoBitmaps,
+                    localComparableSummary = localComparableSummary
+                )
+                _itemValuationState.value = AiTaskState.Success(estimate)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Item valuation timed out", e)
+                _itemValuationState.value = AiTaskState.Error("Price estimation timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Item valuation failed", e)
+                _itemValuationState.value = AiTaskState.Error(e.localizedMessage ?: "Price estimation failed.")
+            }
+        }
+    }
+
+    fun clearItemValuation() {
+        _itemValuationState.value = AiTaskState.Idle
+    }
+
+    fun runSnapAndSplit(
+        photoBitmaps: List<Bitmap>,
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        locationLabel: String = ""
+    ) {
+        if (photoBitmaps.isEmpty()) {
+            _snapSplitState.value = AiTaskState.Error("Pick up to 10 photos to group into separate drafts.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _snapSplitState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _snapSplitState.value = AiTaskState.Loading
+            try {
+                val result = aiService.snapAndSplitListings(
+                    photoBitmaps = photoBitmaps,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    locationLabel = locationLabel
+                )
+                _snapSplitState.value = AiTaskState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Snap & Split timed out", e)
+                _snapSplitState.value = AiTaskState.Error("Snap & Split timed out. Try fewer photos or retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Snap & Split failed", e)
+                _snapSplitState.value = AiTaskState.Error(e.localizedMessage ?: "Snap & Split could not group those photos.")
+            }
+        }
+    }
+
+    fun clearSnapSplit() {
+        _snapSplitState.value = AiTaskState.Idle
     }
 }

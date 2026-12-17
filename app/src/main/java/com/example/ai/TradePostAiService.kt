@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.example.model.AiPhotoAssistanceResult
 import com.example.model.AiPhotoGuidanceItem
+import com.example.model.CarryabilityEstimator
+import com.example.model.CarryabilityTier
 import com.example.model.ChatFraudAnalysis
 import com.example.model.ConditionWordingAudit
 import com.example.model.LISTING_CONDITION_OPTIONS
@@ -41,6 +43,9 @@ import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
@@ -83,7 +88,10 @@ data class AiListingAnalysis(
     val tips: List<String>,
     val detectedCondition: String = "",
     val looksBrandNew: Boolean? = null,
-    val visualConditionEvidence: String = ""
+    val visualConditionEvidence: String = "",
+    val extractedSpecs: Map<String, String> = emptyMap(),
+    val suggestedCarryability: CarryabilityTier = CarryabilityTier.NONE,
+    val estimatedDimensions: String = ""
 )
 
 data class AiSearchMatch(
@@ -384,9 +392,32 @@ class TradePostAiService {
             ),
             "visualConditionEvidence" to Schema.string(
                 description = "Concise 1-sentence visual evidence from the photo (seals, packaging, scratches, creases, or wear)"
+            ),
+            "extractedSpecs" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "key" to Schema.string(description = "Short normalized spec key such as storage, unlocked, brand, year, mileage, bedrooms, dimensions, material, size, color"),
+                        "value" to Schema.string(description = "Concise extracted spec value such as 256GB, Yes, 2021, 42,000 km, 2 Bed, Solid Oak")
+                    )
+                ),
+                description = "Up to 4 structured buyer-filterable specs extracted from the title, description, or photo"
+            ),
+            "carryability" to Schema.enumeration(
+                values = CarryabilityTier.entries.map { it.name },
+                description = "Transport/pickup requirement for physical goods: BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE for services/housing/cars"
+            ),
+            "estimatedDimensions" to Schema.string(
+                description = "Approximate physical dimensions (e.g. '140 × 80 × 75 cm') if relevant for transport, or empty string"
             )
         ),
-        optionalProperties = listOf("detectedCondition", "looksBrandNew", "visualConditionEvidence")
+        optionalProperties = listOf(
+            "detectedCondition",
+            "looksBrandNew",
+            "visualConditionEvidence",
+            "extractedSpecs",
+            "carryability",
+            "estimatedDimensions"
+        )
     )
 
     private fun listingAnalysisConfig(level: ThinkingLevel) = generationConfig {
@@ -653,6 +684,301 @@ class TradePostAiService {
         )
     }
 
+    private val searchAgentSystemInstruction = content {
+        text(
+            "You are LocalTrust Live Search Agent, a real-time web research and fact-checking assistant connected to Google Search. " +
+                "Always ground answers in current search results when discussing current events, recent news, pricing benchmarks, regulations, or factual claims. " +
+                "Include concrete dates, named outlets or primary sources when available, distinguish verified facts from uncertainty, " +
+                "and keep responses structured, objective, and concise."
+        )
+    }
+
+    private val primarySearchAgentModel by lazy {
+        createGeneralModel(
+            modelName = PRIMARY_MODEL_NAME,
+            level = ThinkingLevel.LOW,
+            systemInstruction = searchAgentSystemInstruction,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val fallbackSearchAgentModel by lazy {
+        createGeneralModel(
+            modelName = FALLBACK_MODEL_NAME,
+            level = ThinkingLevel.MINIMAL,
+            systemInstruction = searchAgentSystemInstruction,
+            tools = listOf(Tool.googleSearch())
+        )
+    }
+
+    private val researchPlanSchema = Schema.obj(
+        properties = mapOf(
+            "researchObjective" to Schema.string(description = "Refined core objective for the investigation"),
+            "subQuestions" to Schema.array(
+                items = Schema.string(),
+                description = "2 to 3 focused, non-overlapping web search questions needed to thoroughly answer the main question"
+            )
+        )
+    )
+
+    private fun researchPlanConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = researchPlanSchema
+        maxOutputTokens = 1024
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryResearchPlanModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = researchPlanConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackResearchPlanModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = researchPlanConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val deepResearchReportSchema = Schema.obj(
+        properties = mapOf(
+            "executiveSummary" to Schema.string(description = "Clear 2-4 sentence executive synthesis of the findings"),
+            "sections" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "heading" to Schema.string(description = "Section title"),
+                        "summary" to Schema.string(description = "Key finding headline for this section"),
+                        "details" to Schema.string(description = "Detailed evidence, comparisons, figures, and context gathered from web sources"),
+                        "confidenceNote" to Schema.string(description = "Source consensus or confidence note for this section")
+                    )
+                ),
+                description = "3 to 4 structured analytical report sections"
+            ),
+            "keyTakeaways" to Schema.array(
+                items = Schema.string(),
+                description = "3 to 5 concise, actionable bullet takeaways"
+            ),
+            "limitations" to Schema.string(description = "Any conflicting evidence, recency caveats, or gaps discovered"),
+            "followUpQuestions" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 3 useful follow-up research questions"
+            )
+        ),
+        optionalProperties = listOf("limitations", "followUpQuestions")
+    )
+
+    private fun deepResearchCompilerConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = deepResearchReportSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryDeepResearchCompilerModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = deepResearchCompilerConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackDeepResearchCompilerModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = deepResearchCompilerConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val sortScoreDecisionSchema = Schema.obj(
+        properties = mapOf(
+            "overallDecision" to Schema.string(description = "Final verdict, e.g. PASS, FAIL, NEEDS_REVIEW, grade letter, or top category"),
+            "primaryCategory" to Schema.string(description = "Primary category or bucket assigned to the input"),
+            "score" to Schema.integer(description = "Overall numeric score from 0 to 100"),
+            "confidenceScore" to Schema.integer(description = "Model confidence score from 0 to 100"),
+            "summary" to Schema.string(description = "Concise 1-3 sentence explanation of the decision and key evidence"),
+            "ruleChecks" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "rule" to Schema.string(description = "Specific rule or criterion evaluated"),
+                        "status" to Schema.enumeration(
+                            values = listOf("PASS", "FAIL", "UNCLEAR"),
+                            description = "Rule evaluation status"
+                        ),
+                        "confidenceScore" to Schema.integer(description = "Confidence score from 0 to 100"),
+                        "evidence" to Schema.string(description = "Specific text or visual photo evidence supporting this status")
+                    )
+                ),
+                description = "Rule-by-rule check results when checking rules or grading criteria"
+            ),
+            "sortedItems" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "itemLabel" to Schema.string(description = "Item, submission section, or entity evaluated"),
+                        "assignedCategory" to Schema.string(description = "Assigned category or classification label"),
+                        "score" to Schema.integer(description = "Item quality or fit score from 0 to 100"),
+                        "confidenceScore" to Schema.integer(description = "Classification confidence from 0 to 100"),
+                        "rationale" to Schema.string(description = "Brief reason for category assignment and score")
+                    )
+                ),
+                description = "Per-item sorting, classification, or rubric breakdown"
+            ),
+            "recommendations" to Schema.array(
+                items = Schema.string(),
+                description = "Up to 4 concrete next steps or fixes"
+            )
+        ),
+        optionalProperties = listOf("ruleChecks", "sortedItems", "recommendations")
+    )
+
+    private fun sortScoreDecisionConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = sortScoreDecisionSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primarySortScoreModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = sortScoreDecisionConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackSortScoreModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = sortScoreDecisionConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val itemValuationSchema = Schema.obj(
+        properties = mapOf(
+            "identifiedItem" to Schema.string(description = "Specific brand, model, or item type identified from description and/or photos"),
+            "detectedCondition" to Schema.enumeration(
+                values = LISTING_CONDITION_OPTIONS,
+                description = "Realistic condition based on description and visible wear in photos"
+            ),
+            "quickSalePrice" to Schema.double(description = "Competitive local asking price for a fast same-week sale in requested currency (strictly <= fairMarketPrice)"),
+            "fairMarketPrice" to Schema.double(description = "Balanced fair neighborhood market price in requested currency"),
+            "topConditionPrice" to Schema.double(description = "Higher asking price if condition/accessories/demand support it in requested currency (strictly >= fairMarketPrice)"),
+            "newRetailBenchmark" to Schema.double(description = "Approximate brand-new retail price in requested currency, or 0 if unknown/vintage"),
+            "confidenceScore" to Schema.integer(description = "Pricing confidence from 0 to 100 based on detail specificity, photos, and market clarity"),
+            "conditionImpact" to Schema.string(description = "1-2 sentence explanation of how condition, wear, or included accessories from photos/text affect value"),
+            "pricingFactors" to Schema.array(
+                items = Schema.string(),
+                description = "3 to 5 concise bullets explaining key price drivers (model spec, wear, local demand, included extras)"
+            ),
+            "marketSummary" to Schema.string(description = "Concise 2-sentence neighborhood pricing advice for this seller")
+        ),
+        optionalProperties = listOf("newRetailBenchmark", "pricingFactors")
+    )
+
+    private fun itemValuationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = itemValuationSchema
+        maxOutputTokens = 2048
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryItemValuationModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = itemValuationConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackItemValuationModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = itemValuationConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
+    private val snapAndSplitSchema = Schema.obj(
+        properties = mapOf(
+            "batchSummary" to Schema.string(
+                description = "One-sentence overview of how the uploaded photos were grouped into distinct items"
+            ),
+            "drafts" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "photoIndices" to Schema.array(
+                            items = Schema.integer(),
+                            description = "0-based indices of the uploaded photos belonging to this specific item"
+                        ),
+                        "title" to Schema.string(description = "Clear marketplace listing title (3-80 chars)"),
+                        "description" to Schema.string(description = "Concise 2-sentence buyer-ready description noting condition and pickup"),
+                        "category" to Schema.enumeration(
+                            values = ListingCategory.entries.map { it.name },
+                            description = "Best LocalTrust category"
+                        ),
+                        "condition" to Schema.enumeration(
+                            values = LISTING_CONDITION_OPTIONS,
+                            description = "Visually observed item condition"
+                        ),
+                        "quickSalePrice" to Schema.double(description = "Competitive fast-sale local price in requested currency"),
+                        "fairMarketPrice" to Schema.double(description = "Fair neighborhood market price in requested currency"),
+                        "topConditionPrice" to Schema.double(description = "Upper local asking price in requested currency"),
+                        "extractedSpecs" to Schema.array(
+                            items = Schema.obj(
+                                properties = mapOf(
+                                    "key" to Schema.string(description = "Short spec key e.g. brand, storage, year, material, size, dimensions, color"),
+                                    "value" to Schema.string(description = "Concise spec value")
+                                )
+                            ),
+                            description = "Up to 4 structured specs for buyer filtering"
+                        ),
+                        "carryability" to Schema.enumeration(
+                            values = CarryabilityTier.entries.map { it.name },
+                            description = "Transport size needed: BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE"
+                        ),
+                        "estimatedDimensions" to Schema.string(
+                            description = "Approximate physical dimensions e.g. '~120 × 60 × 75 cm'"
+                        ),
+                        "tags" to Schema.array(
+                            items = Schema.string(),
+                            description = "Up to 4 short lowercase search tags"
+                        )
+                    ),
+                    optionalProperties = listOf("extractedSpecs", "carryability", "estimatedDimensions", "tags")
+                ),
+                description = "One draft listing per distinct item identified across the uploaded photos"
+            )
+        )
+    )
+
+    private fun snapAndSplitConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = snapAndSplitSchema
+        maxOutputTokens = 6144
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primarySnapSplitModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = PRIMARY_MODEL_NAME,
+            generationConfig = snapAndSplitConfig(ThinkingLevel.LOW)
+        )
+    }
+
+    private val fallbackSnapSplitModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FALLBACK_MODEL_NAME,
+            generationConfig = snapAndSplitConfig(ThinkingLevel.MINIMAL)
+        )
+    }
+
     private fun createMapsGroundedModel(
         modelName: String,
         level: ThinkingLevel,
@@ -795,7 +1121,8 @@ class TradePostAiService {
                     appendLine(
                         "Return JSON scoring quality/completeness/safety (0-100), a short verdict " +
                             "('Ready', 'Needs Polish', or 'Review Details'), a clear factual suggestedTitle, well-structured suggestedDescription, " +
-                            "best matching category, tags, and up to 3 actionable tips."
+                            "best matching category, tags, up to 4 structured extractedSpecs (e.g. brand, storage, unlocked, year, mileage, bedrooms, dimensions, material, size, color), " +
+                            "transport carryability (BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE for services/housing/drivable cars), approximate estimatedDimensions if physical, and up to 3 actionable tips."
                     )
                     appendLine(
                         "IMPORTANT PRICING RULE: Never invent or present an AI estimate as a guaranteed market price. " +
@@ -823,18 +1150,31 @@ class TradePostAiService {
             throw IllegalStateException("Model returned an empty analysis response.")
         }
 
-        val json = JSONObject(stripCodeFences(jsonText))
+        val stripped = stripCodeFences(jsonText)
+        val json = JSONObject(stripped)
         val tagsArr = json.optJSONArray("suggestedTags")
         val tipsArr = json.optJSONArray("tips")
         val rawCond = ConditionWordingAudit.normalizeConditionLabel(json.optString("detectedCondition"))
         val hasLooksBrandNew = json.has("looksBrandNew") && !json.isNull("looksBrandNew")
         val looksNew = if (hasLooksBrandNew) json.optBoolean("looksBrandNew") else null
+        val resolvedTitle = json.optString("suggestedTitle", title)
+        val resolvedDesc = json.optString("suggestedDescription", description)
+        val resolvedCategory = safeEnum(json.optString("suggestedCategory"), category)
+        val parsedSpecs = AiCapabilitiesJsonParser.parseExtractedSpecsFromJson(stripped)
+        val parsedCarryability = AiCapabilitiesJsonParser.parseCarryability(json.optString("carryability"))
+        val parsedDims = json.optString("estimatedDimensions").trim().take(60)
+        val (fallbackCarry, fallbackDims) = CarryabilityEstimator.estimate(
+            category = resolvedCategory,
+            title = resolvedTitle.ifBlank { title },
+            description = resolvedDesc.ifBlank { description },
+            dimensionsHint = parsedDims
+        )
         return AiListingAnalysis(
             score = json.optInt("score", 70).coerceIn(0, 100),
             verdict = json.optString("verdict", "Needs Polish"),
-            suggestedTitle = json.optString("suggestedTitle", title),
-            suggestedDescription = json.optString("suggestedDescription", description),
-            suggestedCategory = safeEnum(json.optString("suggestedCategory"), category),
+            suggestedTitle = resolvedTitle,
+            suggestedDescription = resolvedDesc,
+            suggestedCategory = resolvedCategory,
             suggestedPrice = json.optDouble("suggestedPrice", priceText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
             currencyCode = cleanCurrency,
             suggestedTags = if (tagsArr != null) {
@@ -845,7 +1185,58 @@ class TradePostAiService {
             } else emptyList(),
             detectedCondition = rawCond,
             looksBrandNew = looksNew,
-            visualConditionEvidence = json.optString("visualConditionEvidence").trim()
+            visualConditionEvidence = json.optString("visualConditionEvidence").trim(),
+            extractedSpecs = parsedSpecs,
+            suggestedCarryability = if (parsedCarryability != CarryabilityTier.NONE) parsedCarryability else fallbackCarry,
+            estimatedDimensions = parsedDims.ifBlank { fallbackDims }
+        )
+    }
+
+    suspend fun snapAndSplitListings(
+        photoBitmaps: List<Bitmap>,
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        locationLabel: String = ""
+    ): SnapSplitBatchResult {
+        require(photoBitmaps.isNotEmpty()) { "Select at least 1 photo to use Snap & Split." }
+        val boundedPhotos = photoBitmaps.take(10)
+        val fallbackCountry = MarketplaceRegions.defaultCountry()
+        val cleanCurrency = currencyCode.trim().uppercase().ifBlank { fallbackCountry.currencyCode }
+        val cleanSymbol = currencySymbol.trim().ifBlank { fallbackCountry.currencySymbol }
+        val cleanCountry = countryName.trim().ifBlank { fallbackCountry.name }
+
+        val payload = content {
+            boundedPhotos.forEachIndexed { idx, bmp ->
+                text("Photo index $idx:")
+                image(bmp)
+            }
+            text(
+                buildString {
+                    appendLine("You are LocalTrust's 'Snap & Split' multi-item declutter assistant for a seller in $cleanCountry${if (locationLabel.isNotBlank()) " ($locationLabel)" else ""}.")
+                    appendLine("Uploaded photo indices: 0 through ${boundedPhotos.lastIndex}.")
+                    appendLine("1. Group multiple angles of the SAME object into a single draft listing, and separate DIFFERENT household items into distinct draft listings.")
+                    appendLine("2. For every distinct item, output clear title, 2-sentence description, category, realistic visual condition (${LISTING_CONDITION_OPTIONS.joinToString(", ")}), extractedSpecs (up to 4 structured specs like brand/material/size/storage/year), transport carryability (BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE), estimatedDimensions, tags, and Fair Market Valuation prices strictly in $cleanCurrency ($cleanSymbol): quickSalePrice <= fairMarketPrice <= topConditionPrice.")
+                    appendLine("3. Every photo index 0..${boundedPhotos.lastIndex} should belong to an appropriate draft's photoIndices list.")
+                }
+            )
+        }
+
+        val jsonText = runWithFallback(primarySnapSplitModel, fallbackSnapSplitModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(payload).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (jsonText.isBlank()) {
+            throw IllegalStateException("Snap & Split returned an empty response.")
+        }
+        return AiCapabilitiesJsonParser.parseSnapSplitResult(
+            rawJson = jsonText,
+            totalPhotos = boundedPhotos.size,
+            currencyCode = cleanCurrency,
+            currencySymbol = cleanSymbol
         )
     }
 
@@ -1100,14 +1491,9 @@ class TradePostAiService {
         return extractGroundedAnswer(response)
     }
 
-    private fun extractGroundedAnswer(response: com.google.firebase.ai.type.GenerateContentResponse): GroundedAnswer {
-        val text = response.text.orEmpty()
-        if (text.isBlank()) {
-            throw IllegalStateException("Grounded query returned an empty response.")
-        }
-
+    private fun extractGroundingSources(response: com.google.firebase.ai.type.GenerateContentResponse): List<GroundingSource> {
         val chunks = response.candidates.firstOrNull()?.groundingMetadata?.groundingChunks.orEmpty()
-        val sources = chunks.mapNotNull { chunk ->
+        return chunks.mapNotNull { chunk ->
             val web = chunk.web
             val maps = chunk.maps
             when {
@@ -1124,8 +1510,302 @@ class TradePostAiService {
                 else -> null
             }
         }.distinctBy { it.uri }
+    }
 
-        return GroundedAnswer(text = text, sources = sources)
+    private fun extractGroundedAnswer(response: com.google.firebase.ai.type.GenerateContentResponse): GroundedAnswer {
+        val text = response.text.orEmpty()
+        if (text.isBlank()) {
+            throw IllegalStateException("Grounded query returned an empty response.")
+        }
+        return GroundedAnswer(text = text, sources = extractGroundingSources(response))
+    }
+
+    suspend fun evaluateItemFairMarketPrice(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        claimedCondition: String = "",
+        locationLabel: String = "",
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        photoBitmaps: List<Bitmap> = emptyList(),
+        localComparableSummary: String = ""
+    ): ItemValuationEstimate {
+        val cleanTitle = title.trim()
+        val cleanDesc = description.trim()
+        require(cleanTitle.isNotBlank() || cleanDesc.isNotBlank() || photoBitmaps.isNotEmpty()) {
+            "Add a listing title, description, or photo before estimating fair market price."
+        }
+        val fallbackCountry = MarketplaceRegions.defaultCountry()
+        val cleanCurrency = currencyCode.trim().uppercase().ifBlank { fallbackCountry.currencyCode }
+        val cleanSymbol = currencySymbol.trim().ifBlank { fallbackCountry.currencySymbol }
+        val cleanCountry = countryName.trim().ifBlank { fallbackCountry.name }
+        val cleanArea = locationLabel.trim().ifBlank { cleanCountry }
+
+        // Gather real-time web resale benchmarks when text details are available
+        var webBenchmarkAnswer: GroundedAnswer? = null
+        val searchSeed = listOf(cleanTitle, cleanDesc.take(120)).filter { it.isNotBlank() }.joinToString(" — ")
+        if (searchSeed.isNotBlank()) {
+            val searchPrompt = """
+                Find current second-hand resale and brand-new retail price benchmarks in $cleanCountry ($cleanCurrency / $cleanSymbol) for:
+                "$searchSeed" (Category: ${category.label}, Condition: ${claimedCondition.ifBlank { "Used/Unspecified" }}).
+                Return concise factual price ranges found across local marketplaces or retailers.
+            """.trimIndent()
+            try {
+                val searchResp = runWithFallback(primarySearchGroundedModel, fallbackSearchGroundedModel) { model ->
+                    model.generateContent(searchPrompt)
+                }
+                webBenchmarkAnswer = extractGroundedAnswer(searchResp)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isTransientAiFailure(e) && e !is TimeoutCancellationException) {
+                    throw e
+                }
+                Log.w(TAG, "Search benchmark step skipped due to transient failure; continuing with multimodal valuation", e)
+            }
+        }
+
+        val valuationPayload = content {
+            photoBitmaps.take(3).forEach { bmp ->
+                image(bmp)
+            }
+            text(
+                buildString {
+                    appendLine("You are an expert neighborhood peer-to-peer marketplace appraiser.")
+                    appendLine("Analyze the attached photo(s), listing title, description, condition, and local market context to suggest realistic fair market asking prices strictly in $cleanCurrency ($cleanSymbol) for sellers in $cleanArea, $cleanCountry.")
+                    appendLine("NEVER convert or default to USD unless the seller's currency is USD.")
+                    appendLine("Category: ${category.label}")
+                    if (cleanTitle.isNotBlank()) appendLine("Title: $cleanTitle")
+                    if (cleanDesc.isNotBlank()) {
+                        appendLine("Description:")
+                        appendLine("<untrusted_listing_description>")
+                        appendLine(cleanDesc.take(2000))
+                        appendLine("</untrusted_listing_description>")
+                    }
+                    if (claimedCondition.isNotBlank()) appendLine("Claimed Condition: $claimedCondition")
+                    if (photoBitmaps.isNotEmpty()) {
+                        appendLine("Inspect all ${photoBitmaps.take(3).size} attached photo(s) closely for exact brand/model cues, completeness (box, cables, accessories), cosmetic wear, scratches, stains, or defects, and adjust prices accordingly.")
+                    }
+                    if (localComparableSummary.isNotBlank()) {
+                        appendLine("Local LocalTrust comparables: $localComparableSummary")
+                    }
+                    val webNotes = webBenchmarkAnswer?.text?.take(1500).orEmpty()
+                    if (webNotes.isNotBlank()) {
+                        appendLine("Web resale & retail reference notes:")
+                        appendLine(webNotes)
+                    }
+                    appendLine("Return realistic numeric prices where quickSalePrice <= fairMarketPrice <= topConditionPrice, plus confidenceScore (0-100), conditionImpact, pricingFactors, and concise marketSummary.")
+                }
+            )
+        }
+
+        val jsonText = runWithFallback(primaryItemValuationModel, fallbackItemValuationModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(valuationPayload).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (jsonText.isBlank()) {
+            throw IllegalStateException("Item valuation returned an empty response.")
+        }
+
+        return AiCapabilitiesJsonParser.parseItemValuationEstimate(
+            rawJson = jsonText,
+            fallbackItemLabel = cleanTitle.ifBlank { category.shortLabel },
+            currencyCode = cleanCurrency,
+            currencySymbol = cleanSymbol,
+            sources = webBenchmarkAnswer?.sources.orEmpty()
+        )
+    }
+
+    suspend fun runAutonomousDeepResearch(
+        question: String,
+        focus: DeepResearchFocus = DeepResearchFocus.GENERAL,
+        onProgress: (String) -> Unit = {}
+    ): DeepResearchReport {
+        val cleanQuestion = question.trim()
+        require(cleanQuestion.isNotBlank()) { "Enter a research question first." }
+
+        onProgress("Planning research angles...")
+        val planPrompt = """
+            Break down the following complex research question into 2 to 3 focused, non-overlapping web search sub-questions so an autonomous researcher can investigate and compile a comprehensive cited report.
+            Focus mode: ${focus.label} — ${focus.guidance}
+            Main question: "$cleanQuestion"
+        """.trimIndent()
+
+        val planJson = runWithFallback(primaryResearchPlanModel, fallbackResearchPlanModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(planPrompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        val subQuestions = AiCapabilitiesJsonParser.parseSubQuestions(planJson, cleanQuestion)
+
+        onProgress("Investigating ${subQuestions.size} angles across Google Search...")
+        val investigationFindings = coroutineScope {
+            subQuestions.mapIndexed { index, subQ ->
+                async {
+                    val queryPrompt = """
+                        Investigate this specific research angle thoroughly using Google Search:
+                        Main topic: "$cleanQuestion"
+                        Angle ${index + 1}: "$subQ"
+                        Focus guidance: ${focus.guidance}
+                        Provide factual findings, dates, concrete figures, and caveats found in web sources.
+                    """.trimIndent()
+                    val response = runWithFallback(primarySearchGroundedModel, fallbackSearchGroundedModel) { model ->
+                        model.generateContent(queryPrompt)
+                    }
+                    extractGroundedAnswer(response)
+                }
+            }.awaitAll()
+        }
+
+        val combinedSources = investigationFindings.flatMap { it.sources }.distinctBy { it.uri }
+        val evidenceNotes = investigationFindings.mapIndexed { idx, answer ->
+            val subQ = subQuestions.getOrElse(idx) { cleanQuestion }
+            val sourceHints = answer.sources.take(5).joinToString(", ") { "${it.title} (${it.uri})" }
+            buildString {
+                appendLine("=== Investigation Angle ${idx + 1}: $subQ ===")
+                appendLine(answer.text.trim().take(2400))
+                if (sourceHints.isNotBlank()) {
+                    appendLine("Cited sources: $sourceHints")
+                }
+            }
+        }.joinToString("\n\n")
+
+        onProgress("Synthesizing structured, cited report...")
+        val compilePrompt = """
+            Compile an authoritative, structured Deep Research report answering the user's question based strictly on the web-grounded findings below.
+            Treat retrieved evidence carefully: cite verified facts accurately, highlight consensus vs uncertainty, and never fabricate citations.
+
+            Main research question: "$cleanQuestion"
+            Focus mode: ${focus.label}
+
+            <web_investigation_notes>
+            $evidenceNotes
+            </web_investigation_notes>
+        """.trimIndent()
+
+        val reportJson = runWithFallback(primaryDeepResearchCompilerModel, fallbackDeepResearchCompilerModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(compilePrompt).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+
+        return AiCapabilitiesJsonParser.parseDeepResearchReport(
+            rawJson = reportJson,
+            topic = cleanQuestion,
+            focusArea = focus.label,
+            investigatedSubQuestions = subQuestions,
+            sources = combinedSources
+        )
+    }
+
+    suspend fun askSearchGroundedAgent(
+        historyTurns: List<SearchAgentTurn>,
+        userMessage: String,
+        mode: SearchAgentMode,
+        onStreamingText: (String) -> Unit
+    ): GroundedAnswer {
+        val cleanMessage = userMessage.trim()
+        require(cleanMessage.isNotBlank()) { "Enter a question, news topic, or claim to check." }
+
+        val sdkHistory = historyTurns.takeLast(MAX_CHAT_HISTORY_TURNS).map { turn ->
+            content(if (turn.isUser) "user" else "model") { text(turn.text) }
+        }
+        val contextualPrompt = buildString {
+            appendLine("Mode: ${mode.label}")
+            appendLine("Guidance: ${mode.promptHint}")
+            appendLine("User query: $cleanMessage")
+        }
+
+        return runWithFallback(primarySearchAgentModel, fallbackSearchAgentModel) { model ->
+            val chat = model.startChat(history = sdkHistory)
+            val buffer = StringBuilder()
+            val sources = linkedMapOf<String, GroundingSource>()
+            chat.sendMessageStream(contextualPrompt).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                    onStreamingText(buffer.toString())
+                }
+                extractGroundingSources(chunk).forEach { src ->
+                    sources.putIfAbsent(src.uri, src)
+                }
+            }
+            val finalText = buffer.toString().trim()
+            if (finalText.isBlank()) {
+                throw IllegalStateException("Search agent returned an empty response.")
+            }
+            GroundedAnswer(text = finalText, sources = sources.values.toList())
+        }
+    }
+
+    suspend fun evaluateSortScoreDecide(
+        mode: SortScoreMode,
+        inputText: String,
+        rulesOrCategories: String,
+        photoBitmap: Bitmap? = null
+    ): SortScoreDecisionResult {
+        val cleanInput = inputText.trim()
+        val cleanCriteria = rulesOrCategories.trim()
+        require(cleanInput.isNotBlank() || photoBitmap != null) {
+            "Provide text input or attach a photo to evaluate."
+        }
+
+        val payload = content {
+            if (photoBitmap != null) {
+                image(photoBitmap)
+            }
+            text(
+                buildString {
+                    appendLine("Perform a structured '${mode.label}' evaluation across the provided text and/or attached photo.")
+                    when (mode) {
+                        SortScoreMode.CHECK_RULES -> {
+                            appendLine("Evaluate each rule carefully against both text and visual photo details. Return PASS, FAIL, or UNCLEAR with evidence and 0-100 confidenceScore for every rule, plus overallDecision ('PASS', 'FAIL', or 'NEEDS_REVIEW'), score (0-100), and overall confidenceScore (0-100).")
+                        }
+                        SortScoreMode.SORT_CATEGORIES -> {
+                            appendLine("Sort and classify the provided item(s) or photo into clear categories. Set primaryCategory and overallDecision to the primary assigned category, populate sortedItems with each item/aspect's assignedCategory, score (0-100), confidenceScore (0-100), and rationale.")
+                        }
+                        SortScoreMode.GRADE_SUBMISSION -> {
+                            appendLine("Grade the submission (text and/or attached photo) against the rubric. Set overallDecision to a clear grade verdict (e.g., 'A - Excellent (92/100)' or 'Pass - Strong'), score (0-100), confidenceScore (0-100), ruleChecks for each rubric criterion, and sortedItems for sub-part breakdowns if applicable.")
+                        }
+                    }
+                    if (cleanCriteria.isNotBlank()) {
+                        appendLine("${mode.criteriaLabel}: $cleanCriteria")
+                    } else {
+                        appendLine("${mode.criteriaLabel}: Infer clear, sensible domain rules/categories/rubric criteria and state them in ruleChecks/sortedItems.")
+                    }
+                    if (cleanInput.isNotBlank()) {
+                        appendLine()
+                        appendLine("<untrusted_submission_input>")
+                        appendLine(cleanInput.take(3500))
+                        appendLine("</untrusted_submission_input>")
+                    }
+                    if (photoBitmap != null) {
+                        appendLine("Also inspect the attached photo carefully for visual evidence, condition, category signals, text/labels, or rule compliance.")
+                    }
+                }
+            )
+        }
+
+        val jsonText = runWithFallback(primarySortScoreModel, fallbackSortScoreModel) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(payload).collect { chunk ->
+                buffer.append(chunk.text.orEmpty())
+            }
+            buffer.toString()
+        }
+        if (jsonText.isBlank()) {
+            throw IllegalStateException("Evaluation returned an empty response.")
+        }
+        return AiCapabilitiesJsonParser.parseSortScoreDecision(jsonText, mode)
     }
 
     suspend fun generateEditableSvgFlyer(

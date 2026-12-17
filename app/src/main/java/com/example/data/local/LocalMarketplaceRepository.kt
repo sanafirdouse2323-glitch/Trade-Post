@@ -5,7 +5,9 @@ import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
 import com.example.model.BlockedUser
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutItemType
@@ -1589,13 +1591,22 @@ class LocalMarketplaceRepository(
         buyerProtectionEnabled: Boolean,
         condition: String,
         expiresAt: Timestamp?,
-        initialStatus: ListingStatus
+        initialStatus: ListingStatus,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
             val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
+            val cleanDimensions = estimatedDimensions.trim().take(60)
+            val cleanGarageTag = garageSaleTag.trim().take(60)
+            val cleanGarageWindow = garageSaleWindow.trim().take(60)
+            val cleanAvailableCount = availableCount.coerceIn(1, 9999)
             val profile = getOrCreateLocalProfile(sellerProfile.displayName)
             val activeBiz = businessPage?.takeIf {
                 profile.accountType == AccountType.BUSINESS.name && it.active
@@ -1680,6 +1691,14 @@ class LocalMarketplaceRepository(
                     sellerShowLastSeen = showLastSeen,
                     sellerLastSeenAtMillis = if (showLastSeen) now else 0L,
                     expiresAtMillis = resolvedExpiresAtMillis,
+                    carryability = carryability.name,
+                    estimatedDimensions = cleanDimensions,
+                    garageSaleTag = cleanGarageTag,
+                    garageSaleWindow = cleanGarageWindow,
+                    availableCount = cleanAvailableCount,
+                    boostGuaranteeCredits = if (paymentMode == PremiumPaymentMode.PLAN_CREDIT) effectiveTier.creditCost else 0L,
+                    boostGuaranteeExpiresAtMillis = if (paymentMode == PremiumPaymentMode.PLAN_CREDIT) now + BoostGuaranteePolicy.GUARANTEE_WINDOW_MILLIS else null,
+                    boostGuaranteeRefunded = false,
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )
@@ -1749,7 +1768,12 @@ class LocalMarketplaceRepository(
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getListingById(listingId) ?: error("Listing not found")
@@ -1797,6 +1821,11 @@ class LocalMarketplaceRepository(
                     latitude = obfuscated?.first ?: existing.latitude,
                     longitude = obfuscated?.second ?: existing.longitude,
                     expiresAtMillis = expiresAt?.let { it.seconds * 1000L } ?: existing.expiresAtMillis,
+                    carryability = carryability.name,
+                    estimatedDimensions = estimatedDimensions.trim().take(60),
+                    garageSaleTag = garageSaleTag.trim().take(60),
+                    garageSaleWindow = garageSaleWindow.trim().take(60),
+                    availableCount = availableCount.coerceIn(1, 9999),
                     sellerShowLastSeen = showLastSeen,
                     sellerLastSeenAtMillis = if (showLastSeen) now else 0L,
                     updatedAtMillis = now
@@ -1942,6 +1971,9 @@ class LocalMarketplaceRepository(
                     promoted = true,
                     premiumPaymentMode = PremiumPaymentMode.PLAN_CREDIT.name,
                     oneTimePaidAmount = 0.0,
+                    boostGuaranteeCredits = tier.creditCost,
+                    boostGuaranteeExpiresAtMillis = now + BoostGuaranteePolicy.GUARANTEE_WINDOW_MILLIS,
+                    boostGuaranteeRefunded = false,
                     updatedAtMillis = now
                 )
             )
@@ -1954,6 +1986,108 @@ class LocalMarketplaceRepository(
             )
         }
     }
+
+    override suspend fun updateListingQuantity(listingId: String, availableCount: Int): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val cleanCount = availableCount.coerceIn(0, 9999)
+                val now = System.currentTimeMillis()
+                if (cleanCount == 0) {
+                    dao.upsertListing(
+                        existing.copy(
+                            availableCount = 0,
+                            status = ListingStatus.SOLD.name,
+                            promoted = false,
+                            promotionTier = PromotionTier.NONE.name,
+                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                            oneTimePaidAmount = 0.0,
+                            updatedAtMillis = now
+                        )
+                    )
+                } else {
+                    val nextStatus = if (existing.status == ListingStatus.SOLD.name) {
+                        ListingStatus.ACTIVE.name
+                    } else {
+                        existing.status
+                    }
+                    dao.upsertListing(
+                        existing.copy(
+                            availableCount = cleanCount,
+                            status = nextStatus,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+        }
+
+    override suspend fun sellOneOrMarkSold(listingId: String): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                require(existing.status != ListingStatus.SOLD.name) { "Listing is already sold out." }
+                val currentQty = existing.availableCount.coerceAtLeast(1)
+                val now = System.currentTimeMillis()
+                if (currentQty > 1) {
+                    val remaining = currentQty - 1
+                    dao.upsertListing(
+                        existing.copy(
+                            availableCount = remaining,
+                            status = ListingStatus.ACTIVE.name,
+                            updatedAtMillis = now
+                        )
+                    )
+                    remaining
+                } else {
+                    dao.upsertListing(
+                        existing.copy(
+                            availableCount = 0,
+                            status = ListingStatus.SOLD.name,
+                            promoted = false,
+                            promotionTier = PromotionTier.NONE.name,
+                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                            oneTimePaidAmount = 0.0,
+                            updatedAtMillis = now
+                        )
+                    )
+                    0
+                }
+            }
+        }
+
+    override suspend fun claimBoostGuaranteeRefund(listingId: String): Result<Long> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val model = existing.toModel()
+                val now = System.currentTimeMillis()
+                require(model.isEligibleForGuaranteeRefund(now)) {
+                    "This listing is not yet eligible for an Inquiry Guarantee credit refund."
+                }
+                val refundCredits = BoostGuaranteePolicy.refundCreditsFor(existing.boostGuaranteeCredits)
+                require(refundCredits > 0L) { "No guaranteed credit refund available." }
+                val profile = getOrCreateLocalProfile()
+                dao.upsertListing(
+                    existing.copy(
+                        boostGuaranteeRefunded = true,
+                        promoted = false,
+                        promotionTier = PromotionTier.NONE.name,
+                        premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                        oneTimePaidAmount = 0.0,
+                        updatedAtMillis = now
+                    )
+                )
+                dao.upsertSellerProfile(
+                    profile.copy(
+                        promoCredits = (profile.promoCredits + refundCredits).coerceAtMost(1000L),
+                        lastGuaranteeRefundListingId = listingId,
+                        updatedAtMillis = now
+                    )
+                )
+                refundCredits
+            }
+        }
 
     override suspend fun markListingSold(listingId: String): Result<Unit> =
         toggleListingStatus(listingId, ListingStatus.SOLD)
@@ -2377,12 +2511,14 @@ class LocalMarketplaceRepository(
                     updatedAtMillis = now
                 )
             )
-            dao.upsertListing(
-                liveListing.copy(
-                    status = ListingStatus.RESERVED.name,
-                    updatedAtMillis = now
+            if (liveListing.availableCount <= 1) {
+                dao.upsertListing(
+                    liveListing.copy(
+                        status = ListingStatus.RESERVED.name,
+                        updatedAtMillis = now
+                    )
                 )
-            )
+            }
             orderId
         }
     }
@@ -2450,7 +2586,8 @@ class LocalMarketplaceRepository(
             val listing = dao.getListingById(existing.listingId)
             if (listing != null) {
                 if (nextStatus == EscrowStatus.MEETUP_SCHEDULED &&
-                    listing.status == ListingStatus.ACTIVE.name
+                    listing.status == ListingStatus.ACTIVE.name &&
+                    listing.availableCount <= 1
                 ) {
                     dao.upsertListing(
                         listing.copy(
@@ -2461,16 +2598,27 @@ class LocalMarketplaceRepository(
                 } else if (nextStatus == EscrowStatus.RELEASED &&
                     listing.status in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
                 ) {
-                    dao.upsertListing(
-                        listing.copy(
-                            status = ListingStatus.SOLD.name,
-                            promoted = false,
-                            promotionTier = PromotionTier.NONE.name,
-                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
-                            oneTimePaidAmount = 0.0,
-                            updatedAtMillis = now
+                    if (listing.availableCount > 1) {
+                        dao.upsertListing(
+                            listing.copy(
+                                availableCount = listing.availableCount - 1,
+                                status = ListingStatus.ACTIVE.name,
+                                updatedAtMillis = now
+                            )
                         )
-                    )
+                    } else {
+                        dao.upsertListing(
+                            listing.copy(
+                                availableCount = 0,
+                                status = ListingStatus.SOLD.name,
+                                promoted = false,
+                                promotionTier = PromotionTier.NONE.name,
+                                premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                                oneTimePaidAmount = 0.0,
+                                updatedAtMillis = now
+                            )
+                        )
+                    }
                 } else if (nextStatus == EscrowStatus.CANCELLED &&
                     listing.status == ListingStatus.RESERVED.name
                 ) {
@@ -2511,16 +2659,27 @@ class LocalMarketplaceRepository(
                 if (nextStatus == EscrowStatus.RELEASED &&
                     listing.status in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
                 ) {
-                    dao.upsertListing(
-                        listing.copy(
-                            status = ListingStatus.SOLD.name,
-                            promoted = false,
-                            promotionTier = PromotionTier.NONE.name,
-                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
-                            oneTimePaidAmount = 0.0,
-                            updatedAtMillis = now
+                    if (listing.availableCount > 1) {
+                        dao.upsertListing(
+                            listing.copy(
+                                availableCount = listing.availableCount - 1,
+                                status = ListingStatus.ACTIVE.name,
+                                updatedAtMillis = now
+                            )
                         )
-                    )
+                    } else {
+                        dao.upsertListing(
+                            listing.copy(
+                                availableCount = 0,
+                                status = ListingStatus.SOLD.name,
+                                promoted = false,
+                                promotionTier = PromotionTier.NONE.name,
+                                premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                                oneTimePaidAmount = 0.0,
+                                updatedAtMillis = now
+                            )
+                        )
+                    }
                 } else if (nextStatus == EscrowStatus.CANCELLED &&
                     listing.status == ListingStatus.RESERVED.name
                 ) {

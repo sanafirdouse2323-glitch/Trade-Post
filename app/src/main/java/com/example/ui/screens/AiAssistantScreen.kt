@@ -88,13 +88,22 @@ import com.example.model.toSeoSlug
 import androidx.core.content.ContextCompat
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
+import com.example.ai.DeepResearchFocus
+import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
+import com.example.ai.ItemValuationEstimate
 import com.example.ai.LiveVoiceTranslator
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
+import com.example.ai.SearchAgentMode
+import com.example.ai.SearchAgentTurn
+import com.example.ai.SortScoreDecisionResult
+import com.example.ai.SortScoreMode
 import com.example.location.MapsLauncher
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
+import com.example.ui.components.ItemValuationEstimatePanel
 import com.example.ui.state.AiChatBubble
 import com.example.ui.state.AiTaskState
 import com.example.util.ParsedSvgDocument
@@ -106,7 +115,10 @@ enum class AiStudioTab(val label: String) {
     CHAT("Advisor Chat"),
     MATCH_GROUND("Match & Ground"),
     DOCS_PHOTO("Docs & Studio"),
-    AUDIO_TRANSLATE("Audio & Translate")
+    AUDIO_TRANSLATE("Audio & Translate"),
+    DEEP_RESEARCH("Deep Research"),
+    SEARCH_AGENT("Live Search"),
+    DECIDE_SCORE("Sort & Score")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -143,7 +155,28 @@ fun AiAssistantScreen(
     onRunDeepValuation: (itemQuery: String, countryName: String, currencyCode: String, currencySymbol: String) -> Unit = { _, _, _, _ -> },
     onRunMeetupAgent: (locationLabel: String, categoryName: String) -> Unit = { _, _ -> },
     onGenerateSvgFlyer: (headline: String, subtitle: String, priceLabel: String, locationLabel: String, themeStyle: String) -> Unit = { _, _, _, _, _ -> },
-    onUpdateSvgLayer: (layerId: String, newText: String?, newFillHex: String?) -> Unit = { _, _, _ -> }
+    onUpdateSvgLayer: (layerId: String, newText: String?, newFillHex: String?) -> Unit = { _, _, _ -> },
+    deepResearchState: AiTaskState<DeepResearchReport> = AiTaskState.Idle,
+    deepResearchProgress: String = "",
+    onRunDeepResearch: (question: String, focus: DeepResearchFocus) -> Unit = { _, _ -> },
+    onClearDeepResearch: () -> Unit = {},
+    searchAgentMessages: List<SearchAgentTurn> = emptyList(),
+    searchAgentState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
+    onSendSearchAgentQuery: (query: String, mode: SearchAgentMode) -> Unit = { _, _ -> },
+    onClearSearchAgent: () -> Unit = {},
+    sortScoreDecideState: AiTaskState<SortScoreDecisionResult> = AiTaskState.Idle,
+    onRunSortScoreDecide: (mode: SortScoreMode, inputText: String, rulesOrCategories: String, photoBitmap: Bitmap?) -> Unit = { _, _, _, _ -> },
+    onClearSortScoreDecide: () -> Unit = {},
+    activeCountryCode: String = MarketplaceRegions.defaultCountryCode(),
+    itemValuationState: AiTaskState<ItemValuationEstimate> = AiTaskState.Idle,
+    onRunItemValuation: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        condition: String,
+        photoBitmap: Bitmap?
+    ) -> Unit = { _, _, _, _, _ -> },
+    onClearItemValuation: () -> Unit = {}
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
 
@@ -213,6 +246,23 @@ fun AiAssistantScreen(
                     chatState = chatState,
                     onSendChat = onSendChat
                 )
+                AiStudioTab.DEEP_RESEARCH -> AiDeepResearchTab(
+                    deepResearchState = deepResearchState,
+                    deepResearchProgress = deepResearchProgress,
+                    onRunDeepResearch = onRunDeepResearch,
+                    onClearDeepResearch = onClearDeepResearch
+                )
+                AiStudioTab.SEARCH_AGENT -> AiSearchAgentTab(
+                    messages = searchAgentMessages,
+                    searchAgentState = searchAgentState,
+                    onSendQuery = onSendSearchAgentQuery,
+                    onClearConversation = onClearSearchAgent
+                )
+                AiStudioTab.DECIDE_SCORE -> AiSortScoreDecideTab(
+                    sortScoreDecideState = sortScoreDecideState,
+                    onRunSortScoreDecide = onRunSortScoreDecide,
+                    onClearResult = onClearSortScoreDecide
+                )
                 AiStudioTab.MATCH_GROUND -> AiMatchAndGroundTab(
                     activeListings = activeListings,
                     userLatitude = userLatitude,
@@ -222,6 +272,7 @@ fun AiAssistantScreen(
                     valuationState = valuationState,
                     meetupAgentState = meetupAgentState,
                     activeCountryName = activeCountryName,
+                    activeCountryCode = activeCountryCode,
                     activeCurrencyCode = activeCurrencyCode,
                     activeCurrencySymbol = activeCurrencySymbol,
                     initialQuery = initialQuery,
@@ -229,7 +280,10 @@ fun AiAssistantScreen(
                     onRunSmartMatch = onRunSmartMatch,
                     onRunGroundedQuery = onRunGroundedQuery,
                     onRunDeepValuation = onRunDeepValuation,
-                    onRunMeetupAgent = onRunMeetupAgent
+                    onRunMeetupAgent = onRunMeetupAgent,
+                    itemValuationState = itemValuationState,
+                    onRunItemValuation = onRunItemValuation,
+                    onClearItemValuation = onClearItemValuation
                 )
                 AiStudioTab.DOCS_PHOTO -> AiDocsAndStudioTab(
                     docAnalysisState = docAnalysisState,
@@ -404,6 +458,7 @@ private fun AiMatchAndGroundTab(
     valuationState: AiTaskState<GroundedAnswer>,
     meetupAgentState: AiTaskState<GroundedAnswer>,
     activeCountryName: String,
+    activeCountryCode: String,
     activeCurrencyCode: String,
     activeCurrencySymbol: String,
     initialQuery: String,
@@ -411,15 +466,44 @@ private fun AiMatchAndGroundTab(
     onRunSmartMatch: (String) -> Unit,
     onRunGroundedQuery: (query: String, useMaps: Boolean) -> Unit,
     onRunDeepValuation: (itemQuery: String, countryName: String, currencyCode: String, currencySymbol: String) -> Unit,
-    onRunMeetupAgent: (locationLabel: String, categoryName: String) -> Unit
+    onRunMeetupAgent: (locationLabel: String, categoryName: String) -> Unit,
+    itemValuationState: AiTaskState<ItemValuationEstimate>,
+    onRunItemValuation: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        condition: String,
+        photoBitmap: Bitmap?
+    ) -> Unit,
+    onClearItemValuation: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var matchQuery by remember(initialQuery) { mutableStateOf(initialQuery) }
     var groundQuery by remember { mutableStateOf("") }
     var useMapsGrounding by remember { mutableStateOf(false) }
     var valuationQuery by remember { mutableStateOf("") }
+    var valuationDescription by remember { mutableStateOf("") }
+    var valuationBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var valuationPickerError by remember { mutableStateOf<String?>(null) }
     var meetupArea by remember(activeCountryName) { mutableStateOf(activeCountryName) }
     var meetupCategory by remember { mutableStateOf("Electronics & Products") }
+
+    val valuationPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.loadScaledBitmap(context, uri)
+                    .onSuccess { bmp ->
+                        valuationBitmap = bmp
+                        valuationPickerError = null
+                    }.onFailure { err ->
+                        valuationPickerError = err.localizedMessage
+                    }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -574,7 +658,7 @@ private fun AiMatchAndGroundTab(
             }
         }
 
-        // 3. Deep Research Item Valuation (Cited web valuation in local currency)
+        // 3. AI Fair Market Item Valuation (Photos + Description + Web Market Comps)
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
@@ -589,7 +673,7 @@ private fun AiMatchAndGroundTab(
                     Text("Deep Research Item Valuation", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "AI estimate — advisory pricing range only in $activeCurrencyCode ($activeCurrencySymbol) for $activeCountryName; verify local comparable listings before transacting.",
+                    text = "Analyze an item name, description, and optional photo to get Quick Sale, Fair Market, and Top Value prices in $activeCurrencyCode ($activeCurrencySymbol) for $activeCountryName.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -600,16 +684,85 @@ private fun AiMatchAndGroundTab(
                     placeholder = { Text("e.g. Sony A7 III body or Brompton folding bike") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = valuationDescription,
+                    onValueChange = { valuationDescription = it },
+                    label = { Text("Description & condition notes (optional)") },
+                    placeholder = { Text("e.g. Shutter count 12k, original box, tiny scuff on bottom plate") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = {
+                            valuationPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    ) {
+                        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (valuationBitmap != null) "Change Photo" else "Attach Photo")
+                    }
+                    if (valuationBitmap != null) {
+                        TextButton(onClick = { valuationBitmap = null }) {
+                            Text("Remove Photo")
+                        }
+                    }
+                }
+                valuationBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Item photo for valuation",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(130.dp).clip(RoundedCornerShape(12.dp))
+                    )
+                }
+                valuationPickerError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 Button(
+                    onClick = {
+                        onRunItemValuation(
+                            valuationQuery,
+                            valuationDescription,
+                            ListingCategory.PRODUCTS,
+                            "",
+                            valuationBitmap
+                        )
+                    },
+                    enabled = itemValuationState !is AiTaskState.Loading,
+                    modifier = Modifier.fillMaxWidth().testTag("ai_studio_estimate_price_button")
+                ) {
+                    if (itemValuationState is AiTaskState.Loading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        if (itemValuationState is AiTaskState.Loading) "Estimating fair prices..."
+                        else "Estimate Fair Market Prices ($activeCurrencyCode)"
+                    )
+                }
+                when (itemValuationState) {
+                    is AiTaskState.Error -> Text(itemValuationState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    is AiTaskState.Success -> {
+                        ItemValuationEstimatePanel(
+                            estimate = itemValuationState.data,
+                            countryCode = activeCountryCode,
+                            onDismiss = onClearItemValuation
+                        )
+                    }
+                    else -> Unit
+                }
+
+                OutlinedButton(
                     onClick = { onRunDeepValuation(valuationQuery, activeCountryName, activeCurrencyCode, activeCurrencySymbol) },
                     enabled = valuationState !is AiTaskState.Loading,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (valuationState is AiTaskState.Loading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text(if (valuationState is AiTaskState.Loading) "Researching market..." else "Run Deep Market Research ($activeCurrencyCode)")
+                    Text(if (valuationState is AiTaskState.Loading) "Researching market..." else "Run Web Narrative Report ($activeCurrencyCode)")
                 }
                 when (valuationState) {
                     is AiTaskState.Error -> Text(valuationState.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

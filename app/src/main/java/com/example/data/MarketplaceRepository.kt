@@ -8,7 +8,10 @@ import com.example.model.AdCampaignStatus
 import com.example.model.AdPaymentStatus
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.CarryabilityEstimator
+import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutItemType
@@ -1242,7 +1245,12 @@ class MarketplaceRepository(
         buyerProtectionEnabled: Boolean,
         condition: String,
         expiresAt: Timestamp?,
-        initialStatus: ListingStatus
+        initialStatus: ListingStatus,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("listings").document()
@@ -1264,6 +1272,20 @@ class MarketplaceRepository(
             val cleanSafeZone = safeZoneName.trim().take(120)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
+            val cleanQty = availableCount.coerceIn(1, 9999)
+            val cleanGarageTag = garageSaleTag.trim().take(60)
+            val cleanGarageWindow = garageSaleWindow.trim().take(60)
+            val (resolvedCarry, resolvedDims) = if (carryability != CarryabilityTier.NONE || estimatedDimensions.isNotBlank()) {
+                carryability to estimatedDimensions.trim().take(60)
+            } else {
+                CarryabilityEstimator.estimate(
+                    category = category,
+                    title = clean.title,
+                    description = clean.description,
+                    attributes = clean.attributes,
+                    rawDimensions = estimatedDimensions
+                )
+            }
             val resolvedExpiresAt = expiresAt ?: Timestamp(Date(System.currentTimeMillis() + 30L * 24L * 3600L * 1000L))
             val identity = resolveSellerIdentity(uid, sellerProfile, businessPage)
 
@@ -1329,6 +1351,7 @@ class MarketplaceRepository(
                 "premiumPaymentMode" to paymentMode.name,
                 "oneTimePaidAmount" to 0.0,
                 "status" to if (initialStatus == ListingStatus.PENDING) ListingStatus.PENDING.name else ListingStatus.ACTIVE.name,
+                "availableCount" to cleanQty,
                 "inquiriesCount" to 0L,
                 "verifiedInquiryCount" to 0L,
                 "sellerVerified" to false,
@@ -1339,6 +1362,15 @@ class MarketplaceRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (resolvedCarry != CarryabilityTier.NONE) payload["carryability"] = resolvedCarry.name
+            if (resolvedDims.isNotEmpty()) payload["estimatedDimensions"] = resolvedDims
+            if (cleanGarageTag.isNotEmpty()) payload["garageSaleTag"] = cleanGarageTag
+            if (cleanGarageWindow.isNotEmpty()) payload["garageSaleWindow"] = cleanGarageWindow
+            if (paymentMode == PremiumPaymentMode.PLAN_CREDIT && creditsToDeduct > 0L) {
+                payload["boostGuaranteeCredits"] = creditsToDeduct
+                payload["boostGuaranteeExpiresAt"] = BoostGuaranteePolicy.guaranteeExpiryFrom()
+                payload["boostGuaranteeRefunded"] = false
+            }
             if (showLastSeen) payload["sellerLastSeenAt"] = FieldValue.serverTimestamp()
             if (cleanCondition.isNotEmpty()) payload["condition"] = cleanCondition
             if (resolvedCountryCode.isNotEmpty()) payload["countryCode"] = resolvedCountryCode
@@ -1424,7 +1456,12 @@ class MarketplaceRepository(
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<Unit> {
         val path = "listings/$listingId"
         return try {
@@ -1445,6 +1482,10 @@ class MarketplaceRepository(
                 .take(5)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
+            val cleanQty = availableCount.coerceIn(1, 9999)
+            val cleanDims = estimatedDimensions.trim().take(60)
+            val cleanGarageTag = garageSaleTag.trim().take(60)
+            val cleanGarageWindow = garageSaleWindow.trim().take(60)
 
             val uid = auth.currentUser?.uid
             val showLastSeen = uid?.let {
@@ -1465,6 +1506,11 @@ class MarketplaceRepository(
                 "buyerProtectionEnabled" to buyerProtectionEnabled,
                 "seoSlug" to clean.seoSlug,
                 "status" to status.name,
+                "carryability" to carryability.name,
+                "estimatedDimensions" to cleanDims,
+                "garageSaleTag" to cleanGarageTag,
+                "garageSaleWindow" to cleanGarageWindow,
+                "availableCount" to cleanQty,
                 "sellerShowLastSeen" to showLastSeen,
                 "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1636,6 +1682,145 @@ class MarketplaceRepository(
         }
     }
 
+    override suspend fun updateListingQuantity(listingId: String, availableCount: Int): Result<Unit> {
+        val path = "listings/$listingId"
+        return try {
+            requireUserId()
+            require(listingId.isNotBlank()) { "Listing ID required" }
+            val cleanQty = availableCount.coerceIn(1, 9999)
+            val docRef = db.collection("listings").document(listingId)
+            val snap = docRef.get().await()
+            require(snap.exists()) { "Listing not found." }
+            val currentStatus = snap.getString("status") ?: ListingStatus.ACTIVE.name
+            require(currentStatus !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name)) {
+                "Stock quantity cannot be edited while reserved or sold."
+            }
+            docRef.update(
+                mapOf(
+                    "availableCount" to cleanQty,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun sellOneOrMarkSold(listingId: String): Result<Int> {
+        val path = "listings/$listingId"
+        return try {
+            requireUserId()
+            require(listingId.isNotBlank()) { "Listing ID required" }
+            val docRef = db.collection("listings").document(listingId)
+            val remaining = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                require(snap.exists()) { "Listing not found." }
+                val currentStatus = snap.getString("status") ?: ListingStatus.ACTIVE.name
+                require(currentStatus != ListingStatus.SOLD.name && currentStatus != ListingStatus.RESERVED.name) {
+                    "Reserved or already sold listings cannot deduct stock."
+                }
+                val currentQty = (snap.getLong("availableCount") ?: 1L).toInt().coerceAtLeast(1)
+                if (currentQty > 1) {
+                    val nextQty = currentQty - 1
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "availableCount" to nextQty,
+                            "status" to ListingStatus.ACTIVE.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    nextQty
+                } else {
+                    tx.update(
+                        docRef,
+                        mapOf(
+                            "availableCount" to 0,
+                            "status" to ListingStatus.SOLD.name,
+                            "promoted" to false,
+                            "promotionTier" to PromotionTier.NONE.name,
+                            "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                            "oneTimePaidAmount" to 0.0,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    0
+                }
+            }.await()
+            Result.success(remaining)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun claimBoostGuaranteeRefund(listingId: String): Result<Long> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "listings/$listingId"
+        return try {
+            require(listingId.isNotBlank()) { "Listing ID required" }
+            val listingRef = db.collection("listings").document(listingId)
+            val sellerRef = db.collection("sellers").document(uid)
+            val refundedCredits = db.runTransaction { tx ->
+                val listingSnap = tx.get(listingRef)
+                val sellerSnap = tx.get(sellerRef)
+                require(listingSnap.exists()) { "Listing not found." }
+                require(sellerSnap.exists()) { "Seller profile not found." }
+                require(listingSnap.getString("sellerId") == uid) {
+                    "Only the listing owner can claim an Inquiry Guarantee credit."
+                }
+                require(listingSnap.getString("status") != ListingStatus.SOLD.name) {
+                    "Sold listings are not eligible for a boost refund."
+                }
+                val creditsSpent = listingSnap.getLong("boostGuaranteeCredits") ?: 0L
+                val alreadyRefunded = listingSnap.getBoolean("boostGuaranteeRefunded") ?: false
+                val verifiedInquiries = listingSnap.getLong("verifiedInquiryCount") ?: 0L
+                val guaranteeExp = listingSnap.getTimestamp("boostGuaranteeExpiresAt")
+                    ?: listingSnap.getTimestamp("expiresAt")
+                require(creditsSpent in 1L..2L) { "This listing has no active credit boost guarantee." }
+                require(!alreadyRefunded) { "Inquiry Guarantee credit already claimed for this listing." }
+                require(verifiedInquiries == 0L) { "Listing already received verified inquiries." }
+                require(guaranteeExp != null && guaranteeExp.toDate().time <= System.currentTimeMillis()) {
+                    "The 7-day Inquiry Guarantee window is still active."
+                }
+                val refund = BoostGuaranteePolicy.refundCreditsFor(creditsSpent)
+                val currentCredits = (sellerSnap.getLong("promoCredits") ?: 0L).coerceAtLeast(0L)
+                tx.update(
+                    listingRef,
+                    mapOf(
+                        "boostGuaranteeRefunded" to true,
+                        "promoted" to false,
+                        "promotionTier" to PromotionTier.NONE.name,
+                        "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                        "oneTimePaidAmount" to 0.0,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.update(
+                    sellerRef,
+                    mapOf(
+                        "promoCredits" to (currentCredits + refund).coerceAtMost(1000L),
+                        "lastGuaranteeRefundListingId" to listingId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                refund
+            }.await()
+            Result.success(refundedCredits)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     override suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> {
         val path = "listings/$listingId/media/gallery"
         return try {
@@ -1719,6 +1904,9 @@ class MarketplaceRepository(
                     "promoted" to true,
                     "premiumPaymentMode" to PremiumPaymentMode.PLAN_CREDIT.name,
                     "oneTimePaidAmount" to 0.0,
+                    "boostGuaranteeCredits" to tier.creditCost,
+                    "boostGuaranteeExpiresAt" to BoostGuaranteePolicy.guaranteeExpiryFrom(),
+                    "boostGuaranteeRefunded" to false,
                     "sellerLastSeenAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -2397,13 +2585,16 @@ class MarketplaceRepository(
                         )
                     )
                 }
-                tx.update(
-                    listingRef,
-                    mapOf(
-                        "status" to ListingStatus.RESERVED.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
+                val availableQty = (listingSnap.getLong("availableCount") ?: 1L).toInt().coerceAtLeast(1)
+                if (availableQty <= 1) {
+                    tx.update(
+                        listingRef,
+                        mapOf(
+                            "status" to ListingStatus.RESERVED.name,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
             }.await()
             Result.success(orderId)
         } catch (e: CancellationException) {
@@ -2494,8 +2685,10 @@ class MarketplaceRepository(
 
                 if (listingSnap.exists()) {
                     val listingStatus = listingSnap.getString("status")
+                    val currentQty = (listingSnap.getLong("availableCount") ?: 1L).toInt().coerceAtLeast(1)
                     if (nextStatus == EscrowStatus.MEETUP_SCHEDULED &&
-                        listingStatus == ListingStatus.ACTIVE.name
+                        listingStatus == ListingStatus.ACTIVE.name &&
+                        currentQty <= 1
                     ) {
                         tx.update(
                             listingRef,
@@ -2507,17 +2700,29 @@ class MarketplaceRepository(
                     } else if (nextStatus == EscrowStatus.RELEASED &&
                         listingStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
                     ) {
-                        tx.update(
-                            listingRef,
-                            mapOf(
-                                "status" to ListingStatus.SOLD.name,
-                                "promoted" to false,
-                                "promotionTier" to PromotionTier.NONE.name,
-                                "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
-                                "oneTimePaidAmount" to 0.0,
-                                "updatedAt" to FieldValue.serverTimestamp()
+                        if (currentQty > 1) {
+                            tx.update(
+                                listingRef,
+                                mapOf(
+                                    "availableCount" to (currentQty - 1),
+                                    "status" to ListingStatus.ACTIVE.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
-                        )
+                        } else {
+                            tx.update(
+                                listingRef,
+                                mapOf(
+                                    "availableCount" to 0,
+                                    "status" to ListingStatus.SOLD.name,
+                                    "promoted" to false,
+                                    "promotionTier" to PromotionTier.NONE.name,
+                                    "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                                    "oneTimePaidAmount" to 0.0,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
                     } else if (nextStatus == EscrowStatus.CANCELLED &&
                         listingStatus == ListingStatus.RESERVED.name
                     ) {
@@ -2571,20 +2776,33 @@ class MarketplaceRepository(
                 tx.update(orderRef, orderUpdates)
                 if (listingSnap.exists()) {
                     val listingStatus = listingSnap.getString("status")
+                    val currentQty = (listingSnap.getLong("availableCount") ?: 1L).toInt().coerceAtLeast(1)
                     if (nextStatus == EscrowStatus.RELEASED &&
                         listingStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name)
                     ) {
-                        tx.update(
-                            listingRef,
-                            mapOf(
-                                "status" to ListingStatus.SOLD.name,
-                                "promoted" to false,
-                                "promotionTier" to PromotionTier.NONE.name,
-                                "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
-                                "oneTimePaidAmount" to 0.0,
-                                "updatedAt" to FieldValue.serverTimestamp()
+                        if (currentQty > 1) {
+                            tx.update(
+                                listingRef,
+                                mapOf(
+                                    "availableCount" to (currentQty - 1),
+                                    "status" to ListingStatus.ACTIVE.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
                             )
-                        )
+                        } else {
+                            tx.update(
+                                listingRef,
+                                mapOf(
+                                    "availableCount" to 0,
+                                    "status" to ListingStatus.SOLD.name,
+                                    "promoted" to false,
+                                    "promotionTier" to PromotionTier.NONE.name,
+                                    "premiumPaymentMode" to PremiumPaymentMode.NONE.name,
+                                    "oneTimePaidAmount" to 0.0,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
                     } else if (nextStatus == EscrowStatus.CANCELLED &&
                         listingStatus == ListingStatus.RESERVED.name
                     ) {

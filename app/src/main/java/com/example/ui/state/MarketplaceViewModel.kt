@@ -12,6 +12,7 @@ import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CarryabilityTier
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
 import com.example.model.ComparablePriceCalculator
@@ -101,6 +102,9 @@ data class DiscoverFilterState(
     val postedWithin: PostedWithin = PostedWithin.ANY,
     val onlyBusinessSellers: Boolean = false,
     val onlySaved: Boolean = false,
+    val carryabilityFilter: CarryabilityTier? = null,
+    val onlyGarageSale: Boolean = false,
+    val garageSaleTagFilter: String? = null,
     val sortOption: SortOption = SortOption.FEATURED_FIRST,
     val userLatitude: Double? = null,
     val userLongitude: Double? = null,
@@ -521,6 +525,72 @@ class MarketplaceViewModel(
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
+    val availableExtractedSpecChips: StateFlow<List<Pair<String, List<String>>>> =
+        combine(activeListingsState, _filterState, blockedUserIds) { listingsUi, filter, blocked ->
+            if (listingsUi !is UiState.Success) {
+                emptyList()
+            } else {
+                val ignoredKeys = setOf("cat_l1", "cat_l2", "cat_l3", "cat_l4", "condition", "delivery", "pricingmodel")
+                val nowMs = System.currentTimeMillis()
+                val scoped = listingsUi.data.filter { item ->
+                    item.sellerId !in blocked &&
+                        item.effectiveStatusEnum(nowMs) != ListingStatus.EXPIRED &&
+                        (filter.selectedCategory == null || item.categoryEnum == filter.selectedCategory) &&
+                        (filter.selectedCategoryL1.isNullOrBlank() ||
+                            item.categorySelection.isEmpty ||
+                            MarketplaceCategories.matchesHierarchy(
+                                selection = item.categorySelection,
+                                level1 = filter.selectedCategoryL1,
+                                level2 = filter.selectedCategoryL2,
+                                level3 = filter.selectedCategoryL3,
+                                level4 = filter.selectedCategoryL4
+                            ))
+                }
+                val buckets = linkedMapOf<String, LinkedHashMap<String, Int>>()
+                for (item in scoped) {
+                    item.attributes.forEach { (rawKey, rawVal) ->
+                        val key = rawKey.trim()
+                        val value = rawVal.trim()
+                        if (key.isNotEmpty() && value.isNotEmpty() && key.lowercase() !in ignoredKeys) {
+                            val counts = buckets.getOrPut(key) { linkedMapOf() }
+                            counts[value] = (counts[value] ?: 0) + 1
+                        }
+                    }
+                }
+                buckets.entries
+                    .sortedByDescending { entry -> entry.value.values.sum() }
+                    .take(6)
+                    .map { (key, valueCounts) ->
+                        val topValues = valueCounts.entries
+                            .sortedByDescending { it.value }
+                            .take(5)
+                            .map { it.key }
+                        key to topValues
+                    }
+            }
+        }.flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val availableGarageSales: StateFlow<List<Pair<String, Int>>> =
+        combine(activeListingsState, blockedUserIds) { listingsUi, blocked ->
+            if (listingsUi !is UiState.Success) {
+                emptyList()
+            } else {
+                val nowMs = System.currentTimeMillis()
+                listingsUi.data
+                    .filter {
+                        it.sellerId !in blocked &&
+                            it.effectiveStatusEnum(nowMs) == ListingStatus.ACTIVE &&
+                            it.hasGarageSale
+                    }
+                    .groupBy { it.garageSaleTag.trim() }
+                    .entries
+                    .sortedByDescending { it.value.size }
+                    .map { it.key to it.value.size }
+            }
+        }.flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
     val filteredListingsState: StateFlow<UiState<List<Listing>>> =
         combine(
             activeListingsState,
@@ -646,6 +716,11 @@ class MarketplaceViewModel(
                         val matchesBiz = !filter.onlyBusinessSellers ||
                             item.sellerAccountTypeEnum == AccountType.BUSINESS
                         val matchesSaved = !filter.onlySaved || item.id in savedIds
+                        val matchesCarryability = filter.carryabilityFilter == null ||
+                            item.carryabilityEnum == filter.carryabilityFilter
+                        val matchesGarageSale = (!filter.onlyGarageSale || item.hasGarageSale) &&
+                            (filter.garageSaleTagFilter.isNullOrBlank() ||
+                                item.garageSaleTag.equals(filter.garageSaleTagFilter, ignoreCase = true))
                         val matchesDist = if (maxDistKm != null && uLat != null && uLon != null) {
                             val d = distanceFor(item)
                             d != null && d <= maxDistKm
@@ -654,7 +729,8 @@ class MarketplaceViewModel(
                         matchesCategory && matchesCountry && matchesState && matchesCity &&
                             matchesLocality && matchesQuery && matchesAttrs && matchesCondition &&
                             matchesMinPrice && matchesMaxPrice && matchesPostedWithin &&
-                            matchesBiz && matchesSaved && matchesDist
+                            matchesBiz && matchesSaved && matchesCarryability &&
+                            matchesGarageSale && matchesDist
                     }
 
                     val sorted = when (filter.sortOption) {
@@ -1042,6 +1118,36 @@ class MarketplaceViewModel(
         }
     }
 
+    fun selectCarryabilityFilter(tier: CarryabilityTier?) {
+        _filterState.update { state ->
+            val next = if (state.carryabilityFilter == tier) null else tier
+            state.copy(carryabilityFilter = next)
+        }
+    }
+
+    fun toggleGarageSaleFilter(tag: String? = null, onlyGarageSale: Boolean? = null) {
+        val cleanTag = tag?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            if (cleanTag != null) {
+                val same = state.garageSaleTagFilter.equals(cleanTag, ignoreCase = true)
+                state.copy(
+                    onlyGarageSale = !same,
+                    garageSaleTagFilter = if (same) null else cleanTag
+                )
+            } else {
+                val nextOnly = onlyGarageSale ?: !state.onlyGarageSale
+                state.copy(
+                    onlyGarageSale = nextOnly,
+                    garageSaleTagFilter = if (nextOnly) state.garageSaleTagFilter else null
+                )
+            }
+        }
+    }
+
+    fun clearGarageSaleFilter() {
+        _filterState.update { it.copy(onlyGarageSale = false, garageSaleTagFilter = null) }
+    }
+
     fun setGpsLocation(latitude: Double, longitude: Double, label: String) {
         val trimmed = label.trim()
         val looksLikeRawCoords = trimmed.startsWith("GPS (", ignoreCase = true) ||
@@ -1248,6 +1354,11 @@ class MarketplaceViewModel(
         condition: String = "",
         expiresAt: Timestamp? = null,
         initialStatus: ListingStatus = ListingStatus.ACTIVE,
+        carryability: CarryabilityTier = CarryabilityTier.NONE,
+        estimatedDimensions: String = "",
+        garageSaleTag: String = "",
+        garageSaleWindow: String = "",
+        availableCount: Int = 1,
         moderationFlagDetails: String? = null,
         moderationReportReason: ReportReason = ReportReason.MISLEADING,
         onSuccess: (String) -> Unit
@@ -1286,7 +1397,12 @@ class MarketplaceViewModel(
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     condition = condition,
                     expiresAt = expiresAt,
-                    initialStatus = initialStatus
+                    initialStatus = initialStatus,
+                    carryability = carryability,
+                    estimatedDimensions = estimatedDimensions,
+                    garageSaleTag = garageSaleTag,
+                    garageSaleWindow = garageSaleWindow,
+                    availableCount = availableCount
                 )
                 result.onSuccess { newId ->
                     val resolvedCountry = countryCode.ifBlank {
@@ -1328,6 +1444,103 @@ class MarketplaceViewModel(
         }
     }
 
+    data class BatchListingDraftSpec(
+        val title: String,
+        val description: String,
+        val category: ListingCategory,
+        val condition: String,
+        val price: Double,
+        val photoUrls: List<String>,
+        val attributes: Map<String, String>,
+        val tags: List<String>,
+        val carryability: CarryabilityTier,
+        val estimatedDimensions: String,
+        val garageSaleTag: String,
+        val garageSaleWindow: String
+    )
+
+    suspend fun createBatchListings(
+        items: List<BatchListingDraftSpec>,
+        locationName: String,
+        latitude: Double?,
+        longitude: Double?,
+        countryCode: String,
+        countryName: String,
+        state: String,
+        city: String,
+        locality: String,
+        currencyCode: String,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
+    ): Result<Int> {
+        if (items.isEmpty()) return Result.failure(IllegalArgumentException("Select at least 1 draft to publish."))
+        val profile = mySellerProfile.value ?: SellerProfile(
+            userId = currentUserId,
+            displayName = currentUserDisplayName.ifBlank { "Local Neighbor" }
+        )
+        _isBusy.value = true
+        var published = 0
+        return try {
+            for (item in items) {
+                val categorySelection = CategorySelection.defaultFor(item.category)
+                val combinedAttrs = MarketplaceCategories.applyToAttributes(
+                    attributes = item.attributes.toMutableMap().apply {
+                        if (item.condition.isNotBlank()) put("condition", item.condition)
+                    },
+                    selection = categorySelection
+                )
+                val priceType = if (item.price <= 0.0) PriceType.FREE else PriceType.NEGOTIABLE
+                val res = repository.createListing(
+                    sellerProfile = profile,
+                    businessPage = myBusinessPage.value,
+                    title = item.title,
+                    description = item.description,
+                    category = item.category,
+                    price = item.price,
+                    priceType = priceType,
+                    locationName = locationName,
+                    attributes = combinedAttrs,
+                    tags = item.tags,
+                    promotionTier = PromotionTier.NONE,
+                    payOneTime = false,
+                    latitude = latitude,
+                    longitude = longitude,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    state = state,
+                    city = city,
+                    locality = locality,
+                    currencyCode = currencyCode,
+                    photoUrls = item.photoUrls,
+                    safeZoneName = safeZoneName,
+                    buyerProtectionEnabled = buyerProtectionEnabled,
+                    condition = item.condition,
+                    carryability = item.carryability,
+                    estimatedDimensions = item.estimatedDimensions,
+                    garageSaleTag = item.garageSaleTag,
+                    garageSaleWindow = item.garageSaleWindow,
+                    availableCount = 1
+                )
+                if (res.isFailure) {
+                    val err = res.exceptionOrNull() ?: IllegalStateException("Failed to publish ${item.title}")
+                    _statusBanner.value = "Published $published/${items.size} before error: ${err.localizedMessage}"
+                    return Result.failure(err)
+                }
+                published++
+            }
+            runCatching { preferencesStore?.clearListingDraft() }
+            _statusBanner.value = "Published $published listing(s) from Snap & Split!"
+            Result.success(published)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _statusBanner.value = e.localizedMessage ?: "Failed to publish batch"
+            Result.failure(e)
+        } finally {
+            _isBusy.value = false
+        }
+    }
+
     fun updateListing(
         listingId: String,
         title: String,
@@ -1352,6 +1565,11 @@ class MarketplaceViewModel(
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
         expiresAt: Timestamp? = null,
+        carryability: CarryabilityTier = CarryabilityTier.NONE,
+        estimatedDimensions: String = "",
+        garageSaleTag: String = "",
+        garageSaleWindow: String = "",
+        availableCount: Int = 1,
         moderationFlagDetails: String? = null,
         moderationReportReason: ReportReason = ReportReason.MISLEADING,
         onSuccess: () -> Unit
@@ -1383,7 +1601,12 @@ class MarketplaceViewModel(
                     safeZoneName = safeZoneName,
                     buyerProtectionEnabled = buyerProtectionEnabled,
                     condition = condition,
-                    expiresAt = expiresAt
+                    expiresAt = expiresAt,
+                    carryability = carryability,
+                    estimatedDimensions = estimatedDimensions,
+                    garageSaleTag = garageSaleTag,
+                    garageSaleWindow = garageSaleWindow,
+                    availableCount = availableCount
                 )
                 res.onSuccess {
                     if (!moderationFlagDetails.isNullOrBlank()) {
@@ -1601,6 +1824,71 @@ class MarketplaceViewModel(
 
     fun markListingSold(listingId: String) {
         toggleListingStatus(listingId, ListingStatus.SOLD)
+    }
+
+    fun updateListingQuantity(listingId: String, availableCount: Int) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.updateListingQuantity(listingId, availableCount).onSuccess {
+                    _statusBanner.value = "Stock updated to ${availableCount.coerceIn(1, 9999)} available"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not update stock quantity"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not update stock quantity"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun sellOneOrMarkSold(listingId: String) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.sellOneOrMarkSold(listingId).onSuccess { remaining ->
+                    _statusBanner.value = if (remaining > 0) {
+                        "Marked 1 sold — $remaining unit(s) still available"
+                    } else {
+                        "Last unit sold — listing marked Sold"
+                    }
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Could not record unit sale"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Could not record unit sale"
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun claimBoostGuaranteeRefund(listingId: String, onSuccess: () -> Unit = {}) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.claimBoostGuaranteeRefund(listingId).onSuccess { refunded ->
+                    _statusBanner.value = "Inquiry Guarantee: +$refund promo credit refunded to your account!"
+                    onSuccess()
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Not eligible for Inquiry Guarantee refund"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Not eligible for Inquiry Guarantee refund"
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun deleteListing(listingId: String, onSuccess: () -> Unit = {}) {

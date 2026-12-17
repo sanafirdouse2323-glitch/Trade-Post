@@ -93,6 +93,7 @@ data class SellerProfileEntity(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val showLastSeen: Boolean = true,
+    val lastGuaranteeRefundListingId: String = "",
     val lastSeenAtMillis: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
@@ -121,6 +122,7 @@ data class SellerProfileEntity(
         latitude = latitude,
         longitude = longitude,
         showLastSeen = showLastSeen,
+        lastGuaranteeRefundListingId = lastGuaranteeRefundListingId,
         lastSeenAt = (if (lastSeenAtMillis > 0L) lastSeenAtMillis else updatedAtMillis).toTimestamp(),
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
@@ -240,6 +242,14 @@ data class ListingEntity(
     val sellerLastSeenAtMillis: Long = 0L,
     val expiresAtMillis: Long? = null,
     val verifiedInquiryCount: Long = 0L,
+    val carryability: String = "NONE",
+    val estimatedDimensions: String = "",
+    val garageSaleTag: String = "",
+    val garageSaleWindow: String = "",
+    val availableCount: Int = 1,
+    val boostGuaranteeCredits: Long = 0L,
+    val boostGuaranteeExpiresAtMillis: Long? = null,
+    val boostGuaranteeRefunded: Boolean = false,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -284,6 +294,14 @@ data class ListingEntity(
         sellerShowLastSeen = sellerShowLastSeen,
         sellerLastSeenAt = if (sellerLastSeenAtMillis > 0L) sellerLastSeenAtMillis.toTimestamp() else null,
         expiresAt = expiresAtMillis?.takeIf { it > 0L }?.toTimestamp(),
+        carryability = carryability,
+        estimatedDimensions = estimatedDimensions,
+        garageSaleTag = garageSaleTag,
+        garageSaleWindow = garageSaleWindow,
+        availableCount = availableCount,
+        boostGuaranteeCredits = boostGuaranteeCredits,
+        boostGuaranteeExpiresAt = boostGuaranteeExpiresAtMillis?.takeIf { it > 0L }?.toTimestamp(),
+        boostGuaranteeRefunded = boostGuaranteeRefunded,
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
     )
@@ -883,7 +901,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1066,6 +1084,20 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "seller_profiles", "lastGuaranteeRefundListingId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "carryability", "TEXT NOT NULL DEFAULT 'NONE'")
+                addColumnIfMissing(db, "listings", "estimatedDimensions", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "garageSaleTag", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "garageSaleWindow", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "availableCount", "INTEGER NOT NULL DEFAULT 1")
+                addColumnIfMissing(db, "listings", "boostGuaranteeCredits", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "listings", "boostGuaranteeExpiresAtMillis", "INTEGER")
+                addColumnIfMissing(db, "listings", "boostGuaranteeRefunded", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1075,7 +1107,8 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_9_10
+            MIGRATION_9_10,
+            MIGRATION_10_11
         )
 
         fun getInstance(context: Context): TradePostDatabase {

@@ -451,6 +451,7 @@ internal fun PostListingRoute(
         aiViewModel.clearVisualCondition()
         aiViewModel.clearListingSafetyCheck()
         aiViewModel.clearPhotoAssistance()
+        aiViewModel.clearItemValuation()
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -458,6 +459,7 @@ internal fun PostListingRoute(
             aiViewModel.clearVisualCondition()
             aiViewModel.clearListingSafetyCheck()
             aiViewModel.clearPhotoAssistance()
+            aiViewModel.clearItemValuation()
         }
     }
 
@@ -472,6 +474,7 @@ internal fun PostListingRoute(
     val listingSafetyState by aiViewModel.listingSafetyState.collectAsStateWithLifecycle()
     val onDevicePhotoReports by aiViewModel.onDevicePhotoReportsState.collectAsStateWithLifecycle()
     val photoAssistanceState by aiViewModel.photoAssistanceState.collectAsStateWithLifecycle()
+    val itemValuationState by aiViewModel.itemValuationState.collectAsStateWithLifecycle()
 
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
         it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
@@ -776,7 +779,10 @@ internal fun PostListingRoute(
                 moderationReportReason = flagReason,
                 onSuccess = onBack
             )
-        }
+        },
+        itemValuationState = itemValuationState,
+        onEstimateItemFairPrice = aiViewModel::estimateItemFairMarketPrice,
+        onClearItemValuation = aiViewModel::clearItemValuation
     )
 }
 
@@ -1053,6 +1059,12 @@ internal fun AiStudioRoute(
     val aiValuationState by aiViewModel.valuationState.collectAsStateWithLifecycle()
     val aiMeetupAgentState by aiViewModel.meetupAgentState.collectAsStateWithLifecycle()
     val aiSvgFlyerState by aiViewModel.svgFlyerState.collectAsStateWithLifecycle()
+    val deepResearchState by aiViewModel.deepResearchState.collectAsStateWithLifecycle()
+    val deepResearchProgress by aiViewModel.deepResearchProgress.collectAsStateWithLifecycle()
+    val searchAgentMessages by aiViewModel.searchAgentMessages.collectAsStateWithLifecycle()
+    val searchAgentState by aiViewModel.searchAgentState.collectAsStateWithLifecycle()
+    val sortScoreDecideState by aiViewModel.sortScoreDecideState.collectAsStateWithLifecycle()
+    val itemValuationState by aiViewModel.itemValuationState.collectAsStateWithLifecycle()
 
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
         it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
@@ -1135,7 +1147,34 @@ internal fun AiStudioRoute(
             )
         },
         onGenerateSvgFlyer = aiViewModel::generateEditableSvgFlyer,
-        onUpdateSvgLayer = { id, newText, newFill -> aiViewModel.updateSvgLayer(id, newText, newFill) }
+        onUpdateSvgLayer = { id, newText, newFill -> aiViewModel.updateSvgLayer(id, newText, newFill) },
+        deepResearchState = deepResearchState,
+        deepResearchProgress = deepResearchProgress,
+        onRunDeepResearch = aiViewModel::runAutonomousDeepResearch,
+        onClearDeepResearch = aiViewModel::clearDeepResearch,
+        searchAgentMessages = searchAgentMessages,
+        searchAgentState = searchAgentState,
+        onSendSearchAgentQuery = aiViewModel::sendSearchAgentMessage,
+        onClearSearchAgent = aiViewModel::clearSearchAgent,
+        sortScoreDecideState = sortScoreDecideState,
+        onRunSortScoreDecide = aiViewModel::runSortScoreDecide,
+        onClearSortScoreDecide = aiViewModel::clearSortScoreDecide,
+        activeCountryCode = activeCountryCode,
+        itemValuationState = itemValuationState,
+        onRunItemValuation = { itemTitle, itemDesc, itemCat, itemCond, bmp ->
+            aiViewModel.estimateItemFairMarketPrice(
+                title = itemTitle,
+                description = itemDesc,
+                category = itemCat,
+                claimedCondition = itemCond,
+                locationLabel = activeCountryName,
+                countryName = activeCountryName,
+                currencyCode = activeCurrencyCode,
+                currencySymbol = activeCurrencySymbol,
+                photoBitmaps = listOfNotNull(bmp)
+            )
+        },
+        onClearItemValuation = aiViewModel::clearItemValuation
     )
 }
 

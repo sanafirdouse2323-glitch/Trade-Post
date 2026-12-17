@@ -1,9 +1,16 @@
 package com.example
 
+import com.example.ai.AiCapabilitiesJsonParser
+import com.example.ai.DeepResearchFocus
+import com.example.ai.GroundingSource
 import com.example.ai.PhotoQualityAnalyzer
+import com.example.ai.SearchAgentMode
+import com.example.ai.SortScoreMode
 import com.example.ai.TradePostAiService
 import com.example.data.MarketplaceDataSource
 import com.example.data.sanitizeListingInput
+import com.example.ui.state.AiTaskState
+import com.example.ui.state.AiViewModel
 import com.example.location.LocationHelper
 import com.example.model.AccountType
 import com.example.model.BlockedUser
@@ -1125,6 +1132,226 @@ class ExampleUnitTest {
 
         myAdsCollector.cancel()
         reviewsCollector.cancel()
+    }
+
+    @Test
+    fun aiCapabilitiesJsonParser_parsesDeepResearchPlanAndDeduplicatesSources() {
+        val planRaw = """
+            ```json
+            {
+              "researchObjective": "Compare commuter bike resale prices",
+              "subQuestions": [
+                "Average used Brompton resale price 2025",
+                "Common frame wear checks on folding bikes",
+                "Best safe exchange practices for high-value bikes",
+                "Extra fourth question ignored"
+              ]
+            }
+            ```
+        """.trimIndent()
+        val subQuestions = AiCapabilitiesJsonParser.parseSubQuestions(planRaw, "Fallback question")
+        assertEquals(3, subQuestions.size)
+        assertEquals("Average used Brompton resale price 2025", subQuestions.first())
+
+        val fallback = AiCapabilitiesJsonParser.parseSubQuestions("not-json", "Original topic")
+        assertEquals(listOf("Original topic"), fallback)
+
+        val reportJson = """
+            {
+              "executiveSummary": "Resale values remain strong for well-maintained hinges.",
+              "sections": [
+                {
+                  "heading": "Resale Benchmarks",
+                  "summary": "6-speed models hold 65-75% value",
+                  "details": "Clean listings sell fastest with service records.",
+                  "confidenceNote": "High source agreement"
+                }
+              ],
+              "keyTakeaways": ["Inspect rear triangle hinge", "Verify frame serial number"],
+              "limitations": "Local inventory fluctuates seasonally.",
+              "followUpQuestions": ["What serial ranges need recall checks?"]
+            }
+        """.trimIndent()
+        val sources = listOf(
+            GroundingSource("Bike Guide", "https://example.com/bike", isMaps = false),
+            GroundingSource("Bike Guide Duplicate", "https://example.com/bike", isMaps = false),
+            GroundingSource("Forum Thread", "https://example.com/forum", isMaps = false)
+        )
+        val report = AiCapabilitiesJsonParser.parseDeepResearchReport(
+            rawJson = reportJson,
+            topic = "Brompton resale",
+            focusArea = DeepResearchFocus.MARKET_CONSUMER.label,
+            investigatedSubQuestions = subQuestions,
+            sources = sources
+        )
+        assertEquals("Resale values remain strong for well-maintained hinges.", report.executiveSummary)
+        assertEquals(1, report.sections.size)
+        assertEquals(2, report.keyTakeaways.size)
+        assertEquals(2, report.sources.size)
+    }
+
+    @Test
+    fun aiCapabilitiesJsonParser_clampsScoresAndParsesSortScoreDecision() {
+        val raw = """
+            {
+              "overallDecision": "PASS",
+              "primaryCategory": "Consumer Electronics",
+              "score": 115,
+              "confidenceScore": -4,
+              "summary": "Listing satisfies all local pickup and pricing guidelines.",
+              "ruleChecks": [
+                {
+                  "rule": "Clear asking price",
+                  "status": "PASS",
+                  "confidenceScore": 98,
+                  "evidence": "States USD 185 firm"
+                },
+                {
+                  "rule": "Unknown check",
+                  "status": "WEIRD_VALUE",
+                  "confidenceScore": 250,
+                  "evidence": "Needs photo verification"
+                }
+              ],
+              "sortedItems": [
+                {
+                  "itemLabel": "Sony WH-1000XM4",
+                  "assignedCategory": "Audio & Headphones",
+                  "score": 92,
+                  "confidenceScore": 95,
+                  "rationale": "Exact model and condition match"
+                }
+              ],
+              "recommendations": ["Add serial sticker photo"]
+            }
+        """.trimIndent()
+
+        val parsed = AiCapabilitiesJsonParser.parseSortScoreDecision(raw, SortScoreMode.CHECK_RULES)
+        assertEquals("PASS", parsed.overallDecision)
+        assertEquals(100, parsed.score)
+        assertEquals(0, parsed.confidenceScore)
+        assertEquals(2, parsed.ruleChecks.size)
+        assertEquals("PASS", parsed.ruleChecks[0].status)
+        assertEquals("UNCLEAR", parsed.ruleChecks[1].status)
+        assertEquals(100, parsed.ruleChecks[1].confidenceScore)
+        assertEquals(1, parsed.sortedItems.size)
+        assertEquals("Audio & Headphones", parsed.sortedItems[0].assignedCategory)
+        assertEquals(listOf("Add serial sticker photo"), parsed.recommendations)
+    }
+
+    @Test
+    fun aiViewModel_newCapabilitiesValidateEmptyInputs() {
+        val vm = AiViewModel()
+        vm.runAutonomousDeepResearch("   ", DeepResearchFocus.GENERAL)
+        assertEquals(
+            AiTaskState.Error("Enter a complex question or topic to investigate."),
+            vm.deepResearchState.value
+        )
+
+        vm.sendSearchAgentMessage("", SearchAgentMode.FACT_CHECK)
+        assertEquals(
+            AiTaskState.Error("Enter a current event, news topic, or claim to fact-check."),
+            vm.searchAgentState.value
+        )
+
+        vm.runSortScoreDecide(SortScoreMode.GRADE_SUBMISSION, "  ", "Rubric", null)
+        assertEquals(
+            AiTaskState.Error("Enter text or attach a photo to evaluate."),
+            vm.sortScoreDecideState.value
+        )
+
+        vm.estimateItemFairMarketPrice(
+            title = "   ",
+            description = "  ",
+            category = ListingCategory.PRODUCTS,
+            claimedCondition = "Good",
+            locationLabel = "Downtown",
+            countryName = "United States",
+            currencyCode = "USD",
+            currencySymbol = "$",
+            photoBitmaps = emptyList()
+        )
+        assertEquals(
+            AiTaskState.Error("Add a title, description, or photo to estimate a fair price."),
+            vm.itemValuationState.value
+        )
+    }
+
+    @Test
+    fun aiCapabilitiesParser_parsesAndNormalizesItemValuationEstimate() {
+        val fencedJson = """
+            ```json
+            {
+              "identifiedItem": "Breville Bambino Plus Espresso Machine",
+              "detectedCondition": "Like New",
+              "quickSalePrice": 410.555,
+              "fairMarketPrice": 350.0,
+              "topConditionPrice": 330.0,
+              "newRetailBenchmark": 499.95,
+              "confidenceScore": 145,
+              "conditionImpact": "Clean drip tray and intact steam wand boost local resale demand.",
+              "pricingFactors": [
+                "Includes original portafilter and tamper",
+                "High neighborhood demand for compact espresso gear",
+                "   "
+              ],
+              "marketSummary": "Fair local price sits between quick-sale and mint boxed listings."
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = AiCapabilitiesJsonParser.parseItemValuationEstimate(
+            rawJson = fencedJson,
+            fallbackItemLabel = "Espresso Machine",
+            currencyCode = "USD",
+            currencySymbol = "$",
+            sources = listOf(
+                GroundingSource("Refurbished guide", "https://example.com/a", isMaps = false),
+                GroundingSource("Duplicate", "https://example.com/a", isMaps = false),
+                GroundingSource("Local resale tracker", "https://example.com/b", isMaps = false)
+            )
+        )
+
+        assertEquals("Breville Bambino Plus Espresso Machine", parsed.identifiedItem)
+        assertEquals("Like New", parsed.detectedCondition)
+        assertEquals("USD", parsed.currencyCode)
+        assertEquals("$", parsed.currencySymbol)
+        // Normalizes ordering so quickSalePrice <= fairMarketPrice <= topConditionPrice
+        assertEquals(350.0, parsed.fairMarketPrice, 0.001)
+        assertEquals(350.0, parsed.quickSalePrice, 0.001)
+        assertEquals(350.0, parsed.topConditionPrice, 0.001)
+        assertEquals(499.95, parsed.newRetailBenchmark!!, 0.001)
+        assertEquals(100, parsed.confidenceScore)
+        assertEquals(2, parsed.pricingFactors.size)
+        assertEquals(2, parsed.sources.size)
+
+        val orderedJson = """
+            {
+              "identifiedItem": "",
+              "detectedCondition": "",
+              "quickSalePrice": 115.236,
+              "fairMarketPrice": 140.0,
+              "topConditionPrice": 165.4,
+              "newRetailBenchmark": 0,
+              "confidenceScore": 84,
+              "conditionImpact": "Minor bezel scuff lowers top-end ask.",
+              "pricingFactors": ["Working battery"],
+              "marketSummary": "Competitive range for fast local pickup."
+            }
+        """.trimIndent()
+        val ordered = AiCapabilitiesJsonParser.parseItemValuationEstimate(
+            rawJson = orderedJson,
+            fallbackItemLabel = "Oak Sideboard",
+            currencyCode = "EUR",
+            currencySymbol = "€"
+        )
+        assertEquals("Oak Sideboard", ordered.identifiedItem)
+        assertEquals("Good", ordered.detectedCondition)
+        assertEquals(115.24, ordered.quickSalePrice, 0.001)
+        assertEquals(140.0, ordered.fairMarketPrice, 0.001)
+        assertEquals(165.4, ordered.topConditionPrice, 0.001)
+        assertNull(ordered.newRetailBenchmark)
+        assertEquals(84, ordered.confidenceScore)
     }
 }
 

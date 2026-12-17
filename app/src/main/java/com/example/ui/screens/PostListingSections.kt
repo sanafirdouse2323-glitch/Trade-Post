@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -30,9 +31,12 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -43,6 +47,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +75,9 @@ import coil.compose.AsyncImage
 import com.example.ai.AiListingAnalysis
 import com.example.ai.MediaPickerUtils
 import com.example.model.AiPhotoAssistanceResult
+import com.example.model.BoostGuaranteePolicy
+import com.example.model.CarryabilityEstimator
+import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
@@ -520,7 +529,8 @@ internal fun PostListingAiCopilotCard(
     currentCategory: ListingCategory = ListingCategory.PRODUCTS,
     currentCondition: String = "",
     currentTagsText: String = "",
-    onApplySelectedFields: ((title: String?, description: String?, category: ListingCategory?, tags: List<String>?, condition: String?) -> Unit)? = null
+    onApplySelectedFields: ((title: String?, description: String?, category: ListingCategory?, tags: List<String>?, condition: String?) -> Unit)? = null,
+    onApplyExtraAiFields: ((specs: Map<String, String>, carryability: CarryabilityTier, dimensions: String) -> Unit)? = null
 ) {
     Surface(
         color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
@@ -541,7 +551,7 @@ internal fun PostListingAiCopilotCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("AI Listing Assistant", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Suggests a clear title, description, category, and tags for you to review and approve before publishing.",
+                        "Suggests a clear title, description, category, specs, carryability, and tags for you to review before publishing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -596,6 +606,13 @@ internal fun PostListingAiCopilotCard(
                     var approveCategory by remember(result) { mutableStateOf(result.suggestedCategory != currentCategory) }
                     var approveTags by remember(result) { mutableStateOf(result.suggestedTags.isNotEmpty()) }
                     var approveCondition by remember(result) { mutableStateOf(result.detectedCondition.isNotBlank()) }
+                    var approveSpecsAndSize by remember(result) {
+                        mutableStateOf(
+                            result.extractedSpecs.isNotEmpty() ||
+                                result.suggestedCarryability != CarryabilityTier.NONE ||
+                                result.estimatedDimensions.isNotBlank()
+                        )
+                    }
 
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -673,6 +690,28 @@ internal fun PostListingAiCopilotCard(
                                     testTag = "approve_ai_condition_checkbox"
                                 )
                             }
+                            if (result.extractedSpecs.isNotEmpty() || result.suggestedCarryability != CarryabilityTier.NONE) {
+                                val extraSummary = buildString {
+                                    if (result.extractedSpecs.isNotEmpty()) {
+                                        append(result.extractedSpecs.entries.joinToString(" · ") { "${it.key}: ${it.value}" })
+                                    }
+                                    if (result.suggestedCarryability != CarryabilityTier.NONE) {
+                                        if (isNotEmpty()) append(" | ")
+                                        append("Transport: ${result.suggestedCarryability.label}")
+                                        if (result.estimatedDimensions.isNotBlank()) {
+                                            append(" (${result.estimatedDimensions})")
+                                        }
+                                    }
+                                }
+                                SuggestionDiffRow(
+                                    fieldLabel = "Extracted Specs & Pickup Size",
+                                    currentValue = "Auto-fill structured filter chips",
+                                    suggestedValue = extraSummary,
+                                    checked = approveSpecsAndSize,
+                                    onCheckedChange = { approveSpecsAndSize = it },
+                                    testTag = "approve_ai_specs_checkbox"
+                                )
+                            }
                             result.tips.forEach { tip ->
                                 Text("• $tip", style = MaterialTheme.typography.bodySmall)
                             }
@@ -682,7 +721,8 @@ internal fun PostListingAiCopilotCard(
                                     (approveDesc && result.suggestedDescription.isNotBlank()) ||
                                     (approveCategory && result.suggestedCategory != currentCategory) ||
                                     (approveTags && result.suggestedTags.isNotEmpty()) ||
-                                    (approveCondition && result.detectedCondition.isNotBlank())
+                                    (approveCondition && result.detectedCondition.isNotBlank()) ||
+                                    (approveSpecsAndSize && (result.extractedSpecs.isNotEmpty() || result.suggestedCarryability != CarryabilityTier.NONE))
                                 Button(
                                     enabled = anyChecked,
                                     onClick = {
@@ -697,6 +737,13 @@ internal fun PostListingAiCopilotCard(
                                             )
                                         } else {
                                             onApplyResult(result)
+                                        }
+                                        if (approveSpecsAndSize) {
+                                            onApplyExtraAiFields?.invoke(
+                                                result.extractedSpecs,
+                                                result.suggestedCarryability,
+                                                result.estimatedDimensions
+                                            )
                                         }
                                         onClearAiAnalysis()
                                     },
@@ -1054,7 +1101,18 @@ internal fun PostListingAttributesAndSeoSection(
         onConditionChange(cond)
         attributesMap["condition"] = cond
     },
-    showValidationHighlight: Boolean = false
+    showValidationHighlight: Boolean = false,
+    description: String = "",
+    carryability: CarryabilityTier = CarryabilityTier.NONE,
+    onCarryabilityChange: (CarryabilityTier) -> Unit = {},
+    estimatedDimensions: String = "",
+    onEstimatedDimensionsChange: (String) -> Unit = {},
+    availableCount: Int = 1,
+    onAvailableCountChange: (Int) -> Unit = {},
+    garageSaleTag: String = "",
+    onGarageSaleTagChange: (String) -> Unit = {},
+    garageSaleWindow: String = "",
+    onGarageSaleWindowChange: (String) -> Unit = {}
 ) {
     var showTagsAndSeo by remember(isEditing) { mutableStateOf(tagsText.isNotBlank() || isEditing) }
     LaunchedEffect(tagsText) {
@@ -1065,6 +1123,9 @@ internal fun PostListingAttributesAndSeoSection(
     val showConditionPicker = category != ListingCategory.SERVICES &&
         category != ListingCategory.COMMUNITY &&
         !isJobs
+    val showCarryabilityPicker = category != ListingCategory.SERVICES &&
+        category != ListingCategory.HOUSING &&
+        !isJobs
     val regionalFields = remember(category, countryCode, categorySelection.level1, categorySelection.level2) {
         category.regionalCustomFields(
             countryCode = countryCode,
@@ -1072,6 +1133,15 @@ internal fun PostListingAttributesAndSeoSection(
             level2Category = categorySelection.level2
         ).filterNot { showConditionPicker && it.key == "condition" }
     }
+    val standardKeys = remember(regionalFields) {
+        regionalFields.map { it.key }.toSet() + "condition"
+    }
+    val extraSpecs = attributesMap.entries.filter { (k, v) ->
+        k !in standardKeys && !k.startsWith("cat_l") && k != "visualAiCheck" && v.isNotBlank()
+    }
+    var specKeyInput by remember { mutableStateOf("") }
+    var specValInput by remember { mutableStateOf("") }
+    var showGarageSaleFields by remember(isEditing, garageSaleTag) { mutableStateOf(garageSaleTag.isNotBlank()) }
 
     // Category-Specific Custom Fields
     Surface(
@@ -1090,7 +1160,7 @@ internal fun PostListingAttributesAndSeoSection(
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = "Attributes and condition help neighbors filter your listing accurately.",
+                text = "Attributes, extracted specs, and pickup size help neighbors filter your listing accurately.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1186,6 +1256,224 @@ internal fun PostListingAttributesAndSeoSection(
                         },
                         label = { Text(field.label) },
                         placeholder = { Text(field.placeholder) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Structured Spec Chips (AI-extracted or manual key:value filters)
+            HorizontalDivider()
+            Text("Filterable Item Specs (Storage, Dimensions, Color...)", style = MaterialTheme.typography.labelLarge)
+            if (extraSpecs.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    extraSpecs.forEach { (k, v) ->
+                        InputChip(
+                            selected = true,
+                            onClick = { attributesMap.remove(k) },
+                            label = { Text("${k.replaceFirstChar { it.uppercase() }}: $v") },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    contentDescription = "Remove spec $k",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = specKeyInput,
+                    onValueChange = { if (it.length <= 24) specKeyInput = it },
+                    label = { Text("Spec") },
+                    placeholder = { Text("storage") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.42f)
+                )
+                OutlinedTextField(
+                    value = specValInput,
+                    onValueChange = { if (it.length <= 40) specValInput = it },
+                    label = { Text("Value") },
+                    placeholder = { Text("256GB") },
+                    singleLine = true,
+                    modifier = Modifier.weight(0.43f)
+                )
+                IconButton(
+                    onClick = {
+                        val k = specKeyInput.trim().lowercase().replace(' ', '_')
+                        val v = specValInput.trim()
+                        if (k.isNotEmpty() && v.isNotEmpty() && attributesMap.size < 8) {
+                            attributesMap[k] = v
+                            specKeyInput = ""
+                            specValInput = ""
+                        }
+                    },
+                    enabled = specKeyInput.isNotBlank() && specValInput.isNotBlank(),
+                    modifier = Modifier.testTag("add_spec_chip_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add spec chip")
+                }
+            }
+
+            if (showCarryabilityPicker) {
+                HorizontalDivider()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.LocalShipping, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                        Text("Pickup Size & Dimensions", style = MaterialTheme.typography.labelLarge)
+                    }
+                    TextButton(
+                        onClick = {
+                            val (estTier, estDims) = CarryabilityEstimator.estimate(
+                                category = category,
+                                title = title,
+                                description = description,
+                                dimensionsHint = estimatedDimensions
+                            )
+                            onCarryabilityChange(estTier)
+                            if (estimatedDimensions.isBlank() && estDims.isNotBlank()) {
+                                onEstimatedDimensionsChange(estDims)
+                            }
+                        },
+                        modifier = Modifier.testTag("auto_estimate_carryability_button")
+                    ) {
+                        Text("Auto-estimate")
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CarryabilityTier.entries.forEach { tier ->
+                        FilterChip(
+                            selected = carryability == tier,
+                            onClick = { onCarryabilityChange(tier) },
+                            label = { Text(tier.shortLabel) },
+                            modifier = Modifier.testTag("carryability_chip_${tier.name.lowercase()}")
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = estimatedDimensions,
+                    onValueChange = { if (it.length <= 60) onEstimatedDimensionsChange(it) },
+                    label = { Text("Approx. Dimensions (optional)") },
+                    placeholder = { Text("e.g. ~140 × 80 × 75 cm") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Stock Quantity & Multi-Unit Inventory
+            HorizontalDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Stock Quantity / Units Available", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (availableCount > 1) "$availableCount units in stock — stays Active until last unit sells"
+                        else "Single item (1 unit)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { if (availableCount > 1) onAvailableCountChange(availableCount - 1) },
+                        enabled = availableCount > 1,
+                        modifier = Modifier.testTag("qty_decrement_button")
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Decrease quantity")
+                    }
+                    Text(
+                        text = availableCount.toString(),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    IconButton(
+                        onClick = { if (availableCount < 999) onAvailableCountChange(availableCount + 1) },
+                        modifier = Modifier.testTag("qty_increment_button")
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Increase quantity")
+                    }
+                }
+            }
+
+            // Weekend Neighborhood Sale Linking
+            HorizontalDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Column {
+                        Text("Weekend Neighborhood Sale", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = "Group multiple items into one sale so buyers can bundle pickup",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = showGarageSaleFields,
+                    onCheckedChange = { enabled ->
+                        showGarageSaleFields = enabled
+                        if (!enabled) {
+                            onGarageSaleTagChange("")
+                            onGarageSaleWindowChange("")
+                        } else if (garageSaleTag.isBlank()) {
+                            onGarageSaleTagChange("Weekend Neighborhood Sale")
+                        }
+                    },
+                    modifier = Modifier.testTag("post_garage_sale_switch")
+                )
+            }
+            AnimatedVisibility(visible = showGarageSaleFields) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = garageSaleTag,
+                        onValueChange = { if (it.length <= 50) onGarageSaleTagChange(it) },
+                        label = { Text("Sale Event Name") },
+                        placeholder = { Text("e.g. Maple Ave Garage Sale") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_garage_sale_tag_input")
+                    )
+                    OutlinedTextField(
+                        value = garageSaleWindow,
+                        onValueChange = { if (it.length <= 40) onGarageSaleWindowChange(it) },
+                        label = { Text("Pickup Window / Hours") },
+                        placeholder = { Text("e.g. Sat–Sun 9am–2pm") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1378,6 +1666,20 @@ internal fun PostListingPlacementAndStatusSection(
                             },
                             label = { Text("Pay One-Time ($localizedTierFee)") }
                         )
+                    }
+                    if (!effectivePayOneTime) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "${BoostGuaranteePolicy.GUARANTEE_WINDOW_DAYS}-Day Inquiry Guarantee: If a credit boost gets 0 verified inquiries in ${BoostGuaranteePolicy.GUARANTEE_WINDOW_DAYS} days, +1 plan credit is refunded.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
                 }
             }

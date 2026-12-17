@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
@@ -61,12 +62,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiListingAnalysis
+import com.example.ai.ItemValuationEstimate
 import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
+import com.example.ai.SnapSplitBatchResult
 import com.example.data.local.ListingDraft
 import com.example.location.LocationHelper
 import com.example.model.AiPhotoAssistanceResult
+import com.example.model.CarryabilityEstimator
+import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
@@ -86,6 +91,7 @@ import com.example.model.VisualConditionAssessment
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFormSelector
+import com.example.ui.components.PostListingAiValuationCard
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.state.AiTaskState
@@ -93,6 +99,14 @@ import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Date
+
+data class PostListingExtras(
+    val carryability: CarryabilityTier = CarryabilityTier.NONE,
+    val estimatedDimensions: String = "",
+    val garageSaleTag: String = "",
+    val garageSaleWindow: String = "",
+    val availableCount: Int = 1
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -296,6 +310,85 @@ fun PostListingScreen(
         expiresAt: Timestamp?,
         moderationFlagDetails: String?,
         moderationReportReason: ReportReason
+    ) -> Unit)? = null,
+    itemValuationState: AiTaskState<ItemValuationEstimate> = AiTaskState.Idle,
+    onEstimateItemFairPrice: (
+        title: String,
+        description: String,
+        category: ListingCategory,
+        condition: String,
+        locationLabel: String,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String,
+        photoBitmaps: List<Bitmap>,
+        localComparableSummary: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onClearItemValuation: () -> Unit = {},
+    snapSplitState: AiTaskState<SnapSplitBatchResult> = AiTaskState.Idle,
+    onRunSnapAndSplit: (
+        photoBitmaps: List<Bitmap>,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String,
+        locationLabel: String
+    ) -> Unit = { _, _, _, _, _ -> },
+    onClearSnapSplit: () -> Unit = {},
+    onBatchPublishSnapSplit: (suspend (
+        requests: List<SnapSplitPublishRequest>,
+        locationName: String,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean
+    ) -> Result<Int>)? = null,
+    onSubmitModeratedNewWithExtras: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        promotionTier: PromotionTier,
+        payOneTime: Boolean,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?,
+        initialStatus: ListingStatus,
+        moderationFlagDetails: String?,
+        moderationReportReason: ReportReason,
+        extras: PostListingExtras
+    ) -> Unit)? = null,
+    onSubmitModeratedExistingWithExtras: ((
+        listingId: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        priceType: PriceType,
+        locationName: String,
+        attributes: Map<String, String>,
+        tags: List<String>,
+        status: ListingStatus,
+        latitude: Double?,
+        longitude: Double?,
+        region: RegionSelection,
+        photoUrls: List<String>,
+        safeZoneName: String,
+        buyerProtectionEnabled: Boolean,
+        condition: String,
+        expiresAt: Timestamp?,
+        moderationFlagDetails: String?,
+        moderationReportReason: ReportReason,
+        extras: PostListingExtras
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -418,6 +511,35 @@ fun PostListingScreen(
     var conditionOverrideNote by remember(editKey) { mutableStateOf("") }
     var lastAutoInspectedPhotoKey by remember(editKey) { mutableStateOf<String?>(null) }
     var isEvaluatingPublish by remember { mutableStateOf(false) }
+
+    var showSnapSplitDialog by remember { mutableStateOf(false) }
+    var carryability by remember(editKey) { mutableStateOf(seedListing?.carryabilityEnum ?: CarryabilityTier.NONE) }
+    var estimatedDimensions by remember(editKey) { mutableStateOf(seedListing?.estimatedDimensions ?: "") }
+    var garageSaleTag by remember(editKey) { mutableStateOf(seedListing?.garageSaleTag ?: "") }
+    var garageSaleWindow by remember(editKey) { mutableStateOf(seedListing?.garageSaleWindow ?: "") }
+    var availableCount by remember(editKey) {
+        mutableIntStateOf(seedListing?.availableCount?.coerceIn(1, 999) ?: 1)
+    }
+
+    fun applyExtraAiFields(
+        specs: Map<String, String>,
+        suggestedCarryability: CarryabilityTier,
+        dims: String
+    ) {
+        specs.forEach { (k, v) ->
+            val key = k.trim()
+            val valClean = v.trim()
+            if (key.isNotEmpty() && valClean.isNotEmpty() && attributesMap.size < 8) {
+                attributesMap[key] = valClean
+            }
+        }
+        if (suggestedCarryability != CarryabilityTier.NONE) {
+            carryability = suggestedCarryability
+        }
+        if (dims.isNotBlank() && estimatedDimensions.isBlank()) {
+            estimatedDimensions = dims.take(60)
+        }
+    }
 
     LaunchedEffect(photoUrls.toList()) {
         onRunOnDevicePhotoChecks(photoUrls.toList())
@@ -783,10 +905,31 @@ fun PostListingScreen(
             ReportReason.MISLEADING
         }
 
+        val resolvedCarryability = if (carryability != CarryabilityTier.NONE) {
+            carryability
+        } else {
+            CarryabilityEstimator.estimate(category, title, description, estimatedDimensions).first
+        }
+        val extras = PostListingExtras(
+            carryability = resolvedCarryability,
+            estimatedDimensions = estimatedDimensions.trim().take(60),
+            garageSaleTag = garageSaleTag.trim().take(50),
+            garageSaleWindow = garageSaleWindow.trim().take(40),
+            availableCount = availableCount.coerceIn(1, 999)
+        )
+
         if (existingListing != null) {
+            val submitModExistingExtras = onSubmitModeratedExistingWithExtras
             val submitModExisting = onSubmitModeratedExisting
             val submitFull = onSubmitExistingWithMeta
-            if (submitModExisting != null) {
+            if (submitModExistingExtras != null) {
+                submitModExistingExtras(
+                    existingListing.id, title, description, category, parsedPrice, priceType,
+                    locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry, flagDetails, flagReason, extras
+                )
+            } else if (submitModExisting != null) {
                 submitModExisting(
                     existingListing.id, title, description, category, parsedPrice, priceType,
                     locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
@@ -809,9 +952,17 @@ fun PostListingScreen(
             }
         } else {
             onClearDraft()
+            val submitModNewExtras = onSubmitModeratedNewWithExtras
             val submitModNew = onSubmitModeratedNew
             val submitNewFull = onSubmitNewWithMeta
-            if (submitModNew != null) {
+            if (submitModNewExtras != null) {
+                submitModNewExtras(
+                    title, description, category, parsedPrice, priceType, locationName,
+                    combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
+                    regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
+                    condition, resolvedExpiry, effectiveStatus, flagDetails, flagReason, extras
+                )
+            } else if (submitModNew != null) {
                 submitModNew(
                     title, description, category, parsedPrice, priceType, locationName,
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
@@ -867,7 +1018,8 @@ fun PostListingScreen(
 
     val previewListing = remember(
         title, description, category, categorySelection, condition, parsedPrice, priceType,
-        activeCurrencyCode, regionSelection, locationName, photoUrls.toList(), safeZoneName, buyerProtectionEnabled
+        activeCurrencyCode, regionSelection, locationName, photoUrls.toList(), safeZoneName,
+        buyerProtectionEnabled, carryability, estimatedDimensions, garageSaleTag, garageSaleWindow, availableCount
     ) {
         val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
         val previewAttrs = MarketplaceCategories.applyToAttributes(
@@ -896,6 +1048,11 @@ fun PostListingScreen(
             buyerProtectionEnabled = buyerProtectionEnabled,
             status = status.name,
             promotionTier = selectedTier.name,
+            carryability = carryability.name,
+            estimatedDimensions = estimatedDimensions,
+            garageSaleTag = garageSaleTag,
+            garageSaleWindow = garageSaleWindow,
+            availableCount = availableCount,
             createdAt = existingListing?.createdAt ?: Timestamp.now()
         )
     }
@@ -1009,6 +1166,46 @@ fun PostListingScreen(
 
             when (currentStep) {
                 0 -> {
+                    if (!isEditing && onBatchPublishSnapSplit != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Moving Out? Snap & Split (2–10 Photos)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Upload multiple household photos at once; Gemini groups them by item and runs Fair Market pricing in one batch.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = { showSnapSplitDialog = true },
+                                    modifier = Modifier.testTag("open_snap_split_button")
+                                ) {
+                                    Text("Batch")
+                                }
+                            }
+                        }
+                    }
+
                     PostListingPhotosCard(
                         photoUrls = photoUrls,
                         isEncodingPhotos = isEncodingPhotos,
@@ -1095,6 +1292,11 @@ fun PostListingScreen(
                                     confirmConditionOverride = false
                                 }
                             }
+                            applyExtraAiFields(
+                                result.extractedSpecs,
+                                result.suggestedCarryability,
+                                result.estimatedDimensions
+                            )
                         },
                         onClearAiAnalysis = onClearAiAnalysis,
                         currentTitle = title,
@@ -1121,7 +1323,8 @@ fun PostListingScreen(
                                     confirmConditionOverride = false
                                 }
                             }
-                        }
+                        },
+                        onApplyExtraAiFields = ::applyExtraAiFields
                     )
                 }
 
@@ -1250,6 +1453,39 @@ fun PostListingScreen(
                                         }
                                     )
                                 }
+                                PostListingAiValuationCard(
+                                    photoCount = photoUrls.size,
+                                    hasDetails = title.isNotBlank() || description.isNotBlank(),
+                                    currencyCode = activeCurrencyCode,
+                                    countryCode = regionSelection.countryCode,
+                                    valuationState = itemValuationState,
+                                    onEstimatePriceClick = {
+                                        scope.launch {
+                                            val decodedBitmaps = photoUrls.take(3).mapNotNull { ref ->
+                                                MediaPickerUtils.decodeBitmapFromDataUri(ref)
+                                            }
+                                            val compSummary = if (priceGuidance != null && priceGuidance.isReliable && priceGuidance.medianPrice != null) {
+                                                "Median ${MarketplaceRegions.formatCurrencyAmount(priceGuidance.medianPrice, priceGuidance.currencyCode, regionSelection.countryCode)} across ${priceGuidance.sampleCount} local listings"
+                                            } else ""
+                                            onEstimateItemFairPrice(
+                                                title,
+                                                description,
+                                                category,
+                                                condition,
+                                                locationName,
+                                                activeCountryName,
+                                                activeCurrencyCode,
+                                                activeCurrencySymbol,
+                                                decodedBitmaps,
+                                                compSummary
+                                            )
+                                        }
+                                    },
+                                    onApplySuggestedPrice = { suggested ->
+                                        priceText = formatEditablePrice(suggested)
+                                    },
+                                    onClearValuation = onClearItemValuation
+                                )
                             }
                         }
                     }
@@ -1277,7 +1513,18 @@ fun PostListingScreen(
                             attributesMap["condition"] = detected
                             confirmConditionOverride = false
                         },
-                        showValidationHighlight = showValidationErrors
+                        showValidationHighlight = showValidationErrors,
+                        description = description,
+                        carryability = carryability,
+                        onCarryabilityChange = { carryability = it },
+                        estimatedDimensions = estimatedDimensions,
+                        onEstimatedDimensionsChange = { estimatedDimensions = it },
+                        availableCount = availableCount,
+                        onAvailableCountChange = { availableCount = it.coerceIn(1, 999) },
+                        garageSaleTag = garageSaleTag,
+                        onGarageSaleTagChange = { garageSaleTag = it },
+                        garageSaleWindow = garageSaleWindow,
+                        onGarageSaleWindowChange = { garageSaleWindow = it }
                     )
                 }
 
@@ -1495,6 +1742,54 @@ fun PostListingScreen(
             onConfirm = {
                 showOneTimeCheckoutDialog = false
                 submitListing(forceOneTime = true)
+            }
+        )
+    }
+
+    if (showSnapSplitDialog && onBatchPublishSnapSplit != null) {
+        SnapSplitDeclutterDialog(
+            snapSplitState = snapSplitState,
+            activeCountryName = activeCountryName,
+            countryCode = regionSelection.countryCode,
+            activeCurrencyCode = activeCurrencyCode,
+            activeCurrencySymbol = activeCurrencySymbol,
+            locationLabel = locationName.ifBlank { regionSelection.locationName },
+            onDismiss = { showSnapSplitDialog = false },
+            onRunSnapAndSplit = onRunSnapAndSplit,
+            onClearSnapSplit = onClearSnapSplit,
+            onApplySingleDraftToForm = { req ->
+                title = req.title
+                description = req.description
+                category = req.category
+                categorySelection = CategorySelection.defaultFor(req.category)
+                condition = req.condition
+                priceType = if (req.price <= 0.0) PriceType.FREE else PriceType.NEGOTIABLE
+                priceText = if (req.price > 0.0) formatEditablePrice(req.price) else ""
+                photoUrls.clear()
+                photoUrls.addAll(req.photoUrls.take(5))
+                attributesMap.clear()
+                req.extractedSpecs.forEach { (k, v) ->
+                    if (attributesMap.size < 8) attributesMap[k] = v
+                }
+                if (req.condition.isNotBlank()) attributesMap["condition"] = req.condition
+                tagsText = req.tags.joinToString(", ")
+                carryability = req.carryability
+                estimatedDimensions = req.estimatedDimensions
+                garageSaleTag = req.garageSaleTag
+                garageSaleWindow = req.garageSaleWindow
+                currentStep = 2
+            },
+            onBatchPublishDrafts = { requests ->
+                val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
+                onBatchPublishSnapSplit(
+                    requests,
+                    locationName.ifBlank { regionSelection.locationName },
+                    capturedLat,
+                    capturedLon,
+                    regionSelection,
+                    resolvedSafeZone,
+                    buyerProtectionEnabled
+                )
             }
         )
     }

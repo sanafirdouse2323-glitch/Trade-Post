@@ -157,6 +157,115 @@ enum class PremiumPaymentMode(val label: String) {
     ONE_TIME_PAID("One-Time Paid")
 }
 
+enum class CarryabilityTier(
+    val label: String,
+    val shortLabel: String,
+    val description: String
+) {
+    NONE("Not specified", "Any size", "Standard pickup or non-physical listing"),
+    BACKPACK("Backpack / Hand-Carry", "Backpack", "Fits in a backpack, tote, or easy hand-carry"),
+    CAR_TRUNK("Car Trunk", "Car Trunk", "Fits in a standard sedan trunk or back seat"),
+    SUV_OR_VAN("SUV / Van Required", "SUV / Van", "Bulky item — bring an SUV, hatchback, van, or helper")
+}
+
+object CarryabilityEstimator {
+    private val vanKeywords = listOf(
+        "sofa", "couch", "sectional", "mattress", "bed frame", "headboard", "wardrobe",
+        "dresser", "dining table", "coffee table", "bookcase", "bookshelf", "shelving",
+        "fridge", "refrigerator", "freezer", "washer", "washing machine", "dryer",
+        "dishwasher", "oven", "stove", "treadmill", "elliptical", "piano", "organ",
+        "gazebo", "roof box", "ski rack", "kayak", "canoe", "patio set", "desk",
+        "futon", "recliner", "cabinet", "sideboard", "chest of drawers"
+    )
+    private val trunkKeywords = listOf(
+        "bike", "bicycle", "e-bike", "ebike", "scooter", "stroller", "microwave",
+        "espresso", "coffee maker", "air fryer", "toaster", "blender", "mixer",
+        "monitor", "tv", "television", "chair", "stool", "nightstand", "lamp",
+        "guitar", "amp", "amplifier", "keyboard stand", "vacuum", "lawnmower",
+        "golf", "toolbox", "crate", "luggage", "suitcase", "turntable", "speaker",
+        "printer", "sewing machine", "baby crib"
+    )
+    private val backpackKeywords = listOf(
+        "phone", "iphone", "pixel", "samsung", "galaxy", "laptop", "macbook",
+        "ipad", "tablet", "kindle", "camera", "lens", "gopro", "headphone",
+        "airpods", "earbuds", "watch", "smartwatch", "book", "novel", "vinyl",
+        "switch", "controller", "console", "mouse", "mechanical keyboard", "ssd",
+        "router", "jacket", "coat", "shoes", "sneakers", "boots", "dress",
+        "handbag", "backpack", "drill", "wrench", "charger", "jewelry", "glasses"
+    )
+
+    fun estimate(
+        category: ListingCategory,
+        title: String,
+        description: String = "",
+        dimensionsHint: String = ""
+    ): Pair<CarryabilityTier, String> {
+        val text = "${title.trim()} ${description.trim()}".lowercase(Locale.US)
+        val cleanDims = dimensionsHint.trim().take(60)
+        if (category == ListingCategory.SERVICES || category == ListingCategory.HOUSING) {
+            return CarryabilityTier.NONE to cleanDims
+        }
+        val matchedVan = vanKeywords.firstOrNull { text.contains(it) }
+        if (matchedVan != null) {
+            val defaultDim = when {
+                matchedVan in listOf("sofa", "couch", "sectional") -> "~210 × 90 × 85 cm"
+                matchedVan in listOf("mattress", "bed frame") -> "~200 × 150 × 30 cm"
+                matchedVan in listOf("fridge", "refrigerator", "wardrobe") -> "~180 × 70 × 65 cm"
+                matchedVan in listOf("washer", "washing machine", "dryer", "dishwasher") -> "~85 × 60 × 60 cm"
+                matchedVan in listOf("dining table", "desk") -> "~140 × 80 × 75 cm"
+                else -> "~130 × 70 × 70 cm"
+            }
+            return CarryabilityTier.SUV_OR_VAN to cleanDims.ifBlank { defaultDim }
+        }
+        val matchedTrunk = trunkKeywords.firstOrNull { text.contains(it) }
+        if (matchedTrunk != null) {
+            val defaultDim = when {
+                matchedTrunk in listOf("bike", "bicycle", "e-bike", "ebike") -> "~170 × 100 × 45 cm"
+                matchedTrunk in listOf("tv", "television", "monitor") -> "~95 × 60 × 18 cm"
+                matchedTrunk in listOf("chair", "stool", "nightstand") -> "~60 × 55 × 80 cm"
+                else -> "~55 × 45 × 35 cm"
+            }
+            return CarryabilityTier.CAR_TRUNK to cleanDims.ifBlank { defaultDim }
+        }
+        val matchedBackpack = backpackKeywords.firstOrNull { text.contains(it) }
+        if (matchedBackpack != null) {
+            return CarryabilityTier.BACKPACK to cleanDims.ifBlank { "~30 × 20 × 12 cm" }
+        }
+        return when (category) {
+            ListingCategory.PRODUCTS -> CarryabilityTier.CAR_TRUNK to cleanDims
+            ListingCategory.VEHICLES -> if (text.contains("car") || text.contains("suv") || text.contains("truck") || text.contains("motorcycle")) {
+                CarryabilityTier.NONE to cleanDims
+            } else {
+                CarryabilityTier.CAR_TRUNK to cleanDims
+            }
+            ListingCategory.COMMUNITY -> CarryabilityTier.BACKPACK to cleanDims
+            else -> CarryabilityTier.NONE to cleanDims
+        }
+    }
+}
+
+object BoostGuaranteePolicy {
+    const val GUARANTEE_WINDOW_DAYS: Long = 7L
+    const val GUARANTEE_WINDOW_MILLIS: Long = GUARANTEE_WINDOW_DAYS * 24L * 3600L * 1000L
+
+    fun guaranteeExpiryFrom(nowMillis: Long = System.currentTimeMillis()): Timestamp {
+        val targetMillis = nowMillis + GUARANTEE_WINDOW_MILLIS
+        return Timestamp(targetMillis / 1000L, ((targetMillis % 1000L) * 1_000_000L).toInt())
+    }
+
+    fun refundCreditsFor(boostCreditsSpent: Long): Long =
+        if (boostCreditsSpent > 0L) 1L else 0L
+
+    fun isEligibleForRefund(listing: Listing, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (listing.boostGuaranteeCredits <= 0L) return false
+        if (listing.boostGuaranteeRefunded) return false
+        if (listing.verifiedInquiryCount > 0L) return false
+        if (listing.statusEnum == ListingStatus.SOLD) return false
+        val windowEnd = listing.boostGuaranteeExpiresAtMillis ?: listing.expiresAtMillis ?: return false
+        return windowEnd <= nowMillis
+    }
+}
+
 enum class AccountType(val label: String) {
     PERSONAL("Personal Seller"),
     BUSINESS("Business Profile")
@@ -875,6 +984,7 @@ data class SellerProfile(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val showLastSeen: Boolean = true,
+    val lastGuaranteeRefundListingId: String = "",
     @ServerTimestamp val lastSeenAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -998,6 +1108,14 @@ data class Listing(
     val sellerShowLastSeen: Boolean = true,
     val sellerLastSeenAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
+    val carryability: String = CarryabilityTier.NONE.name,
+    val estimatedDimensions: String = "",
+    val garageSaleTag: String = "",
+    val garageSaleWindow: String = "",
+    val availableCount: Int = 1,
+    val boostGuaranteeCredits: Long = 0L,
+    val boostGuaranteeExpiresAt: Timestamp? = null,
+    val boostGuaranteeRefunded: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1024,6 +1142,19 @@ data class Listing(
     val promotionTierEnum: PromotionTier get() = safeEnum(promotionTier, PromotionTier.NONE)
     val premiumPaymentModeEnum: PremiumPaymentMode get() = safeEnum(premiumPaymentMode, PremiumPaymentMode.NONE)
     val statusEnum: ListingStatus get() = safeEnum(status, ListingStatus.ACTIVE)
+    val carryabilityEnum: CarryabilityTier get() = safeEnum(carryability, CarryabilityTier.NONE)
+    val hasCarryabilityBadge: Boolean get() = carryabilityEnum != CarryabilityTier.NONE
+    val hasGarageSale: Boolean get() = garageSaleTag.isNotBlank()
+    val effectiveAvailableCount: Int
+        get() = if (statusEnum == ListingStatus.SOLD) 0 else availableCount.coerceAtLeast(1)
+    val expiresAtMillis: Long?
+        get() = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+    val boostGuaranteeExpiresAtMillis: Long?
+        get() = boostGuaranteeExpiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+    val isGuaranteedCreditBoostActive: Boolean
+        get() = promoted && boostGuaranteeCredits > 0L && !boostGuaranteeRefunded
+    fun isEligibleForGuaranteeRefund(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        BoostGuaranteePolicy.isEligibleForRefund(this, nowMillis)
     fun effectiveStatusEnum(nowMillis: Long = System.currentTimeMillis()): ListingStatus {
         val base = statusEnum
         val expMs = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }

@@ -4,6 +4,7 @@ import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.CarryabilityTier
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
@@ -179,7 +180,12 @@ interface MarketplaceDataSource {
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
         expiresAt: Timestamp? = null,
-        initialStatus: ListingStatus = ListingStatus.ACTIVE
+        initialStatus: ListingStatus = ListingStatus.ACTIVE,
+        carryability: CarryabilityTier = CarryabilityTier.NONE,
+        estimatedDimensions: String = "",
+        garageSaleTag: String = "",
+        garageSaleWindow: String = "",
+        availableCount: Int = 1
     ): Result<String>
 
     suspend fun updateListing(
@@ -205,12 +211,20 @@ interface MarketplaceDataSource {
         safeZoneName: String = "",
         buyerProtectionEnabled: Boolean = true,
         condition: String = "",
-        expiresAt: Timestamp? = null
+        expiresAt: Timestamp? = null,
+        carryability: CarryabilityTier = CarryabilityTier.NONE,
+        estimatedDimensions: String = "",
+        garageSaleTag: String = "",
+        garageSaleWindow: String = "",
+        availableCount: Int = 1
     ): Result<Unit>
 
     suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit>
     suspend fun setAwayMode(pauseAll: Boolean): Result<Int> = Result.success(0)
     suspend fun updateListingPrice(listingId: String, newPrice: Double): Result<Unit> = Result.success(Unit)
+    suspend fun updateListingQuantity(listingId: String, availableCount: Int): Result<Unit> = Result.success(Unit)
+    suspend fun sellOneOrMarkSold(listingId: String): Result<Int> = markListingSold(listingId).map { 0 }
+    suspend fun claimBoostGuaranteeRefund(listingId: String): Result<Long> = Result.success(0L)
     suspend fun getListingGalleryPhotos(listingId: String): Result<List<String>> = Result.success(emptyList())
 
     suspend fun promoteListing(
