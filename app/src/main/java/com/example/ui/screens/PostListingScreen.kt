@@ -1392,6 +1392,7 @@ fun PostListingScreen(
                     PostListingPreviewAndSafetyCard(
                         previewListing = previewListing,
                         showExpirySelector = existingListing == null ||
+                            existingListing.expiresAt == null ||
                             existingListing.effectiveStatusEnum() == ListingStatus.EXPIRED,
                         expiryDays = expiryDays,
                         onSelectExpiryDays = { expiryDays = it },
