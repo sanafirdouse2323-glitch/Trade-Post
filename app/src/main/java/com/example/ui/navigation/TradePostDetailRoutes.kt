@@ -81,6 +81,8 @@ internal fun SellerStudioRoute(
     val moderationVerificationRequestsState by viewModel.moderationVerificationRequestsState.collectAsStateWithLifecycle()
     val guestSyncSummary by viewModel.guestSyncSummary.collectAsStateWithLifecycle()
     val recentlyViewedListings by viewModel.recentlyViewedListings.collectAsStateWithLifecycle()
+    val myAdvertisingCampaignsState by viewModel.myAdvertisingCampaignsState.collectAsStateWithLifecycle()
+    val adminAdvertisingCampaignsState by viewModel.adminAdvertisingCampaignsState.collectAsStateWithLifecycle()
 
     SellerStudioScreen(
         sellerProfile = mySellerProfile,
@@ -246,6 +248,14 @@ internal fun SellerStudioRoute(
             }
         },
         recentlyViewedListings = recentlyViewedListings,
+        myAdvertisingCampaignsState = myAdvertisingCampaignsState,
+        adminAdvertisingCampaignsState = adminAdvertisingCampaignsState,
+        onSubmitAdvertisingCampaign = viewModel::submitAdvertisingCampaign,
+        onQuoteAdvertisingCampaign = viewModel::quoteAdvertisingCampaign,
+        onVerifyAdvertisingCampaignPayment = viewModel::verifyAdvertisingCampaignPayment,
+        onPublishAdvertisingCampaign = viewModel::publishAdvertisingCampaign,
+        onPauseAdvertisingCampaign = viewModel::pauseAdvertisingCampaign,
+        onRejectAdvertisingCampaign = viewModel::rejectAdvertisingCampaign,
         onModerateReportedListing = viewModel::moderateReportedListing,
         onReplyToReview = { reviewId, replyText ->
             viewModel.replyToProfileReview(currentUserId, reviewId, replyText)

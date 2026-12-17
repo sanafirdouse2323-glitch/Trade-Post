@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.model.AdCampaignDraft
+import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
@@ -76,9 +78,30 @@ interface MarketplaceDataSource {
     fun observeCheckoutReceipts(userId: String): Flow<List<CheckoutReceipt>>
     fun observeEscrowOrders(userId: String): Flow<List<EscrowOrder>>
     fun observeIsAdmin(): Flow<Boolean> = flowOf(false)
+    fun observeMyAdvertisingCampaigns(userId: String): Flow<List<AdvertisingCampaign>> = flowOf(emptyList())
+    fun observeLiveAdvertisingCampaigns(): Flow<List<AdvertisingCampaign>> = flowOf(emptyList())
+    fun observeAllAdvertisingCampaigns(): Flow<List<AdvertisingCampaign>> = flowOf(emptyList())
     fun observeAllSafetyReports(): Flow<List<SafetyReport>> = flowOf(emptyList())
     fun observeAllVerificationRequests(): Flow<List<VerificationRequest>> = flowOf(emptyList())
     fun observeAllDisputedOrders(): Flow<List<EscrowOrder>> = flowOf(emptyList())
+
+    suspend fun submitAdvertisingCampaign(draft: AdCampaignDraft): Result<String> =
+        Result.failure(UnsupportedOperationException("Cloud advertising is unavailable in local guest mode."))
+
+    suspend fun quoteAdvertisingCampaign(campaignId: String, amount: Double, currencyCode: String, adminNotes: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun verifyAdvertisingCampaignPayment(campaignId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun publishAdvertisingCampaign(campaignId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun pauseAdvertisingCampaign(campaignId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun rejectAdvertisingCampaign(campaignId: String, adminNotes: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
 
     suspend fun getSellerProfileOnce(userId: String): Result<SellerProfile?>
     suspend fun getBusinessPageOnce(businessId: String): Result<BusinessPage?>

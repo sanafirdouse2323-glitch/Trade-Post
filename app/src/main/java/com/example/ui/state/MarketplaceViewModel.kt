@@ -8,6 +8,8 @@ import com.example.data.MarketplaceDataSource
 import com.example.data.local.ListingDraft
 import com.example.data.local.UserPreferencesStore
 import com.example.model.AccountType
+import com.example.model.AdCampaignDraft
+import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
@@ -289,6 +291,24 @@ class MarketplaceViewModel(
                 emit(false)
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val myAdvertisingCampaignsState: StateFlow<UiState<List<AdvertisingCampaign>>> =
+        repository.observeMyAdvertisingCampaigns(currentUserId).asUiState("Failed to load your advertising campaigns")
+
+    val liveAdvertisingCampaignsState: StateFlow<UiState<List<AdvertisingCampaign>>> =
+        repository.observeLiveAdvertisingCampaigns().asUiState("Failed to load sponsored advertisements")
+
+    val adminAdvertisingCampaignsState: StateFlow<UiState<List<AdvertisingCampaign>>> =
+        isAdmin.flatMapLatest { admin ->
+            if (!admin) flowOf(UiState.Success(emptyList()))
+            else repository.observeAllAdvertisingCampaigns()
+                .map<List<AdvertisingCampaign>, UiState<List<AdvertisingCampaign>>> { UiState.Success(it) }
+                .catch { error ->
+                    val rootError = error.unwrapFirestoreOrRethrow()
+                    Log.w(TAG, "Error observing advertising campaign queue", rootError)
+                    emit(UiState.Error(rootError.message ?: "Failed to load advertising campaigns"))
+                }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Success(emptyList()))
 
     val moderationReportsState: StateFlow<UiState<List<SafetyReport>>> =
         isAdmin.flatMapLatest { admin ->
@@ -1510,6 +1530,71 @@ class MarketplaceViewModel(
             }
         }
     }
+
+    fun submitAdvertisingCampaign(draft: AdCampaignDraft) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repository.submitAdvertisingCampaign(draft).onSuccess {
+                    _statusBanner.value = "Advertising request submitted for review."
+                }.onFailure { error ->
+                    _statusBanner.value = error.localizedMessage ?: "Could not submit advertising request."
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _statusBanner.value = error.localizedMessage ?: "Could not submit advertising request."
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private fun runAdvertisingAdminAction(successMessage: String, operation: suspend () -> Result<Unit>) {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                operation().onSuccess {
+                    _statusBanner.value = successMessage
+                }.onFailure { error ->
+                    _statusBanner.value = error.localizedMessage ?: "Advertising campaign update failed."
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _statusBanner.value = error.localizedMessage ?: "Advertising campaign update failed."
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun quoteAdvertisingCampaign(campaignId: String, amount: Double, currencyCode: String, adminNotes: String) =
+        runAdvertisingAdminAction("Campaign quote sent to advertiser.") {
+            repository.quoteAdvertisingCampaign(campaignId, amount, currencyCode, adminNotes)
+        }
+
+    fun verifyAdvertisingCampaignPayment(campaignId: String) =
+        runAdvertisingAdminAction("Campaign payment marked as verified.") {
+            repository.verifyAdvertisingCampaignPayment(campaignId)
+        }
+
+    fun publishAdvertisingCampaign(campaignId: String) =
+        runAdvertisingAdminAction("Advertising campaign published.") {
+            repository.publishAdvertisingCampaign(campaignId)
+        }
+
+    fun pauseAdvertisingCampaign(campaignId: String) =
+        runAdvertisingAdminAction("Advertising campaign paused.") {
+            repository.pauseAdvertisingCampaign(campaignId)
+        }
+
+    fun rejectAdvertisingCampaign(campaignId: String, adminNotes: String) =
+        runAdvertisingAdminAction("Advertising campaign rejected.") {
+            repository.rejectAdvertisingCampaign(campaignId, adminNotes)
+        }
 
     fun markListingSold(listingId: String) {
         toggleListingStatus(listingId, ListingStatus.SOLD)
