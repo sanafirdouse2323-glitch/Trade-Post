@@ -831,16 +831,46 @@ fun DiscoverScreen(
                         }
 
                         if (displayedListings.isEmpty()) {
-                            item(key = "empty_recent_feed") {
-                                Text(
-                                    text = "No listings were posted in the past 7 days. Check All listings for older advertisements.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            item(key = "empty_feed_results") {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 24.dp)
-                                        .testTag("recent_feed_empty_state")
-                                )
+                                        .padding(vertical = 24.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = when (activeFeedTab) {
+                                            HomeFeedTab.RECENT -> "No recent listings. Check All for older advertisements."
+                                            HomeFeedTab.POPULAR -> "No listings are available to rank yet."
+                                            HomeFeedTab.NEARBY -> "No nearby listings are available yet."
+                                            HomeFeedTab.ALL -> "No listings match this feed."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("recent_feed_empty_state")
+                                    )
+                                    if (hasMoreListings) {
+                                        OutlinedButton(
+                                            onClick = onLoadMore,
+                                            enabled = !isLoadingMore,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("load_more_listings_button_empty_feed")
+                                        ) {
+                                            if (isLoadingMore) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                            }
+                                            Text(if (isLoadingMore) "Loading more..." else "Load more listings")
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             itemsIndexed(
