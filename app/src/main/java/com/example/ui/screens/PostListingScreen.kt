@@ -402,7 +402,12 @@ fun PostListingScreen(
     var payOneTimeExtra by remember { mutableStateOf(false) }
     var showOneTimeCheckoutDialog by remember { mutableStateOf(false) }
     var expiryDays by remember(editKey) { mutableIntStateOf(30) }
-    var status by remember(editKey) { mutableStateOf(existingListing?.statusEnum ?: ListingStatus.ACTIVE) }
+    var status by remember(editKey) {
+        mutableStateOf(
+            existingListing?.statusEnum?.takeUnless { it == ListingStatus.EXPIRED }
+                ?: ListingStatus.ACTIVE
+        )
+    }
     val attributesMap = remember(editKey) {
         mutableStateMapOf<String, String>().apply {
             seedListing?.displayAttributes?.let { putAll(it) }
