@@ -1753,6 +1753,9 @@ class LocalMarketplaceRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getListingById(listingId) ?: error("Listing not found")
+            require(existing.status !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name)) {
+                "Reserved or sold listings cannot be edited."
+            }
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
             val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
             val cleanCondition = condition.trim().take(40)
@@ -1815,9 +1818,14 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val currentStatus = existing.toModel().effectiveStatusEnum()
+                require(currentStatus != ListingStatus.SOLD) { "Sold listings cannot be reactivated." }
                 require(
-                    nextStatus == ListingStatus.SOLD ||
-                        existing.toModel().effectiveStatusEnum() != ListingStatus.EXPIRED
+                    (currentStatus != ListingStatus.RESERVED || nextStatus == ListingStatus.ACTIVE) &&
+                        (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE)
+                ) { "This reservation status change is not allowed." }
+                require(
+                    nextStatus == ListingStatus.SOLD || currentStatus != ListingStatus.EXPIRED
                 ) { "This listing has expired. Edit it and set a new expiry before reactivating it." }
                 val isSold = nextStatus == ListingStatus.SOLD
                 dao.upsertListing(
@@ -1852,8 +1860,9 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
-                require(existing.toModel().effectiveStatusEnum() != ListingStatus.EXPIRED) {
-                    "This listing has expired. Set a new expiry before changing its price."
+                val currentStatus = existing.toModel().effectiveStatusEnum()
+                require(currentStatus !in listOf(ListingStatus.RESERVED, ListingStatus.SOLD, ListingStatus.EXPIRED)) {
+                    "Reserved, sold or expired listings cannot have their price changed."
                 }
                 val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
                 val nextPrev = when {
