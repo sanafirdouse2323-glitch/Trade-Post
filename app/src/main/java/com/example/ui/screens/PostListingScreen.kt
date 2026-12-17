@@ -758,10 +758,12 @@ fun PostListingScreen(
             selection = categorySelection
         )
         val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
-        val resolvedExpiry = if (existingListing != null) {
-            existingListing.expiresAt ?: Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
-        } else {
-            Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
+        val resolvedExpiry = when {
+            existingListing == null -> Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
+            existingListing.effectiveStatusEnum() == ListingStatus.EXPIRED ->
+                Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
+            else -> existingListing.expiresAt
+                ?: Timestamp(Date(System.currentTimeMillis() + expiryDays * 86_400_000L))
         }
         val isHighRisk = moderationOutcome?.requiresHumanReview == true
         val effectiveStatus = if (isHighRisk) ListingStatus.PENDING else status
@@ -1389,6 +1391,8 @@ fun PostListingScreen(
                 4 -> {
                     PostListingPreviewAndSafetyCard(
                         previewListing = previewListing,
+                        showExpirySelector = existingListing == null ||
+                            existingListing.effectiveStatusEnum() == ListingStatus.EXPIRED,
                         expiryDays = expiryDays,
                         onSelectExpiryDays = { expiryDays = it },
                         safetyState = listingSafetyState,
