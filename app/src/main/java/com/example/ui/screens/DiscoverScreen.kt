@@ -108,6 +108,7 @@ import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.PostedWithin
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
+import com.example.ui.state.rankTrendingListings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -115,7 +116,8 @@ enum class HomeFeedTab(val label: String) {
     ALL("All"),
     RECENT("Recent"),
     NEARBY("Nearby"),
-    POPULAR("Popular")
+    POPULAR("Popular"),
+    TRENDING("Trending")
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -695,6 +697,8 @@ fun DiscoverScreen(
                                     .thenByDescending { it.promoted }
                                     .thenByDescending { it.createdAt?.seconds ?: 0L }
                             )
+                            // Trending is based on recent inquiry momentum; paid promotion is deliberately excluded.
+                            HomeFeedTab.TRENDING -> rankTrendingListings(listings)
                         }
 
                         item(key = "discover_count_row") {
