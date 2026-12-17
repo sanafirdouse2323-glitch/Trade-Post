@@ -1182,29 +1182,58 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
     })
   );
 
+  const reservedRef = aliceDb.collection("listings").doc("listing_res_1");
+  const galleryRef = reservedRef.collection("media").doc("gallery");
+
+  // Full 5-photo + 8-tag gallery update is committed together while the listing is ACTIVE.
+  const galleryUpdate = aliceDb.batch();
+  galleryUpdate.update(reservedRef, {
+    photoUrls: [
+      "data:image/webp;base64,p0",
+      "data:image/webp;base64,p1",
+      "data:image/webp;base64,p2",
+      "data:image/webp;base64,p3",
+      "data:image/webp;base64,p4"
+    ],
+    tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
+    updatedAt: pastDate(3500),
+  });
+  galleryUpdate.set(galleryRef, {
+    listingId: "listing_res_1",
+    photoUrls: [
+      "data:image/webp;base64,p0",
+      "data:image/webp;base64,p1",
+      "data:image/webp;base64,p2",
+      "data:image/webp;base64,p3",
+      "data:image/webp;base64,p4"
+    ],
+    updatedAt: pastDate(3500),
+  });
+  await assertSucceeds(galleryUpdate.commit());
+
   await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").update({
+    reservedRef.update({
       status: "RESERVED",
       updatedAt: pastDate(3000),
     })
   );
 
-  // Buyers can still view a RESERVED listing
+  // Buyers can still view a RESERVED listing and its existing gallery.
   await assertSucceeds(bobDb.collection("listings").doc("listing_res_1").get());
+  await assertSucceeds(galleryRef.get());
 
-  // Listing owner can store gallery photos under /listings/{id}/media/gallery
-  await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
-      listingId: "listing_res_1",
-      photoUrls: ["data:image/webp;base64,fullres1", "data:image/webp;base64,fullres2"],
-      updatedAt: pastDate(2500),
-    })
-  );
-
-  // Signed-in buyer can read gallery media, cannot overwrite or delete it
-  await assertSucceeds(
-    bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").get()
-  );
+  // Neither the seller nor a buyer can alter gallery content while RESERVED.
+  await assertFails(galleryRef.set({
+    listingId: "listing_res_1",
+    photoUrls: ["data:image/webp;base64,tampered"],
+    updatedAt: pastDate(2000),
+  }));
+  await assertFails(galleryRef.delete());
+  await assertFails(reservedRef.update({
+    photoUrls: ["data:image/webp;base64,tampered"],
+    tags: ["changed"],
+    updatedAt: pastDate(2000),
+  }));
   await assertFails(
     bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
       listingId: "listing_res_1",
@@ -1214,21 +1243,6 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
   );
   await assertFails(
     bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").delete()
-  );
-
-  // Full 5-photo + 8-tag update stays well under expression limits and validates index[4]
-  await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").update({
-      photoUrls: [
-        "data:image/webp;base64,p0",
-        "data:image/webp;base64,p1",
-        "data:image/webp;base64,p2",
-        "data:image/webp;base64,p3",
-        "data:image/webp;base64,p4"
-      ],
-      tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
-      updatedAt: pastDate(1500),
-    })
   );
 
   await assertFails(
