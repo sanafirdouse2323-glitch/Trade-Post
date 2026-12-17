@@ -1040,7 +1040,7 @@ class ExampleUnitTest {
         reviewsCollector.cancel()
     }
     @Test
-    fun trendingRankingUsesRecentInquiryMomentumAndDoesNotBoostPaidPromotion() {
+    fun trendingRankingAgeAdjustsInquiryCountAndDoesNotBoostPaidPromotion() {
         val nowMillis = 1_800_000_000_000L
         val freshListing = Listing(
             id = "fresh",
@@ -1069,8 +1069,6 @@ class ExampleUnitTest {
             ranked.map { it.id }
         )
     }
-
-
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -1752,5 +1750,4 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         deleteMyAccountCalled = true
         return Result.success(Unit)
     }
-
 }
