@@ -2240,7 +2240,7 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     imageUrl: "https://example.com/maple-oak-banner.jpg",
     destinationUrl: "https://example.com/maple-oak",
     placements: ["HOMEPAGE_HERO", "CATEGORY_BANNER"],
-    categoryTargets: ["furniture"],
+    categoryTargets: ["home_personal"],
     countryCode: "US",
     state: "TX",
     city: "Austin",
@@ -2258,6 +2258,8 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
 
   await assertSucceeds(campaignRef.set(submittedCampaign));
   await assertFails(bobDb.collection("adCampaigns").doc("campaign_ads_1").get());
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("adCampaigns").doc("campaign_ads_1").get());
 
   // Advertiser cannot alter quote, payment status, publication status or admin notes.
   await assertFails(campaignRef.update({
@@ -2330,6 +2332,10 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     .where("paymentStatus", "==", "VERIFIED")
     .get());
   await assertSucceeds(bobDb.collection("adCampaigns").doc("campaign_ads_1").get());
+  await assertSucceeds(unauthDb.collection("adCampaigns")
+    .where("status", "==", "LIVE")
+    .where("paymentStatus", "==", "VERIFIED")
+    .get());
 
   // A second campaign cannot be published until its payment is verified.
   const unpaidRef = aliceDb.collection("adCampaigns").doc("campaign_ads_unpaid");

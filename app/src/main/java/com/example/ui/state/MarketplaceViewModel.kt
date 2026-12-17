@@ -132,7 +132,8 @@ class MarketplaceViewModel(
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val guestMigrator: GuestToCloudMigrator? = null,
     private val preferencesStore: UserPreferencesStore? = null,
-    private val searchDebounceMs: Long = 200L
+    private val searchDebounceMs: Long = 200L,
+    private val publicAdvertisingRepository: MarketplaceDataSource? = null
 ) : ViewModel() {
 
     private companion object {
@@ -296,7 +297,9 @@ class MarketplaceViewModel(
         repository.observeMyAdvertisingCampaigns(currentUserId).asUiState("Failed to load your advertising campaigns")
 
     val liveAdvertisingCampaignsState: StateFlow<UiState<List<AdvertisingCampaign>>> =
-        repository.observeLiveAdvertisingCampaigns().asUiState("Failed to load sponsored advertisements")
+        (publicAdvertisingRepository ?: repository)
+            .observeLiveAdvertisingCampaigns()
+            .asUiState("Failed to load sponsored advertisements")
 
     val adminAdvertisingCampaignsState: StateFlow<UiState<List<AdvertisingCampaign>>> =
         isAdmin.flatMapLatest { admin ->

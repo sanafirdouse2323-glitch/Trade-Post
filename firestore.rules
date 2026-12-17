@@ -757,10 +757,9 @@ service cloud.firestore {
     match /adCampaigns/{campaignId} {
       // Advertisers can read only their own requests. Other signed-in users may
       // read campaigns only after an administrator has verified payment and published them.
-      allow get, list: if isSignedIn() &&
-        (isAdmin() ||
-         resource.data.advertiserId == request.auth.uid ||
-         (resource.data.status == 'LIVE' && resource.data.paymentStatus == 'VERIFIED'));
+      allow get, list: if
+        (isSignedIn() && (isAdmin() || resource.data.advertiserId == request.auth.uid)) ||
+        (resource.data.status == 'LIVE' && resource.data.paymentStatus == 'VERIFIED');
 
       // Campaigns start as unquoted review requests. Advertisers cannot self-approve,
       // self-quote, publish, or set a payment status.
@@ -1050,6 +1049,10 @@ service cloud.firestore {
         incoming().placements is list && incoming().placements.size() >= 1 && incoming().placements.size() <= 4 &&
         incoming().placements.hasOnly(['HOMEPAGE_HERO', 'HOMEPAGE_SPONSORED', 'CATEGORY_BANNER', 'CATEGORY_FEED']) &&
         incoming().categoryTargets is list && incoming().categoryTargets.size() <= 8 &&
+        incoming().categoryTargets.hasOnly([
+          'autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies',
+          'jobs_services', 'business_to_business', 'pets', 'travel', 'everything_else'
+        ]) &&
         incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
         incoming().state is string && incoming().state.size() <= 80 &&
         incoming().city is string && incoming().city.size() <= 80 &&
@@ -1110,7 +1113,9 @@ service cloud.firestore {
              incoming().endAt is timestamp && incoming().endAt > request.time)) &&
           (incoming().status != 'PAUSED' || existing().status == 'LIVE') &&
           (incoming().status != 'REJECTED' ||
-            existing().status in ['SUBMITTED', 'PAYMENT_PENDING']) &&
+            (existing().status == 'SUBMITTED' ||
+             (existing().status == 'PAYMENT_PENDING' &&
+              existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION'))) &&
           (incoming().status != 'COMPLETED' ||
             (existing().status in ['LIVE', 'PAUSED'] && existing().endAt is timestamp &&
              existing().endAt <= request.time))

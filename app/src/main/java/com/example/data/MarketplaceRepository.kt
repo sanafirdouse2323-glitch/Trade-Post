@@ -485,7 +485,9 @@ class MarketplaceRepository(
     }
 
     override fun observeLiveAdvertisingCampaigns(): Flow<List<AdvertisingCampaign>> = flow {
-        val uid = requireUserId()
+        // Verified LIVE campaigns are intentionally readable without sign-in so
+        // guest-mode users can see marketplace advertising without cloud account sync.
+        val uid = auth.currentUser?.uid.orEmpty()
         val path = "adCampaigns"
         emitAll(
             db.collection(path)

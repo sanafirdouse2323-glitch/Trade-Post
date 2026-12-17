@@ -270,7 +270,8 @@ internal fun SellerStudioAdvertisingSection(
                             }
                             if (campaign.status != AdCampaignStatus.LIVE.name &&
                                 campaign.status != AdCampaignStatus.COMPLETED.name &&
-                                campaign.status != AdCampaignStatus.REJECTED.name) {
+                                campaign.status != AdCampaignStatus.REJECTED.name &&
+                                campaign.paymentStatus != AdPaymentStatus.VERIFIED.name) {
                                 TextButton(onClick = {
                                     onReject(campaign.id, adminNote.ifBlank { "Campaign rejected by admin." })
                                 }, enabled = !isBusy) { Text("Reject request", color = MaterialTheme.colorScheme.error) }

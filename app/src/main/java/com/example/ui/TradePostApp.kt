@@ -109,9 +109,10 @@ fun TradePostApp(
                     "APPLICATION_KEY missing from CreationExtras"
                 }
                 val dbDao = TradePostDatabase.getInstance(app).dao()
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val cloudAdvertisingRepository = MarketplaceRepository(FirebaseFirestore.getInstance(databaseId))
                 val repo: MarketplaceDataSource = if (isCloudSignedIn) {
-                    val databaseId = app.getString(R.string.firestore_database_id)
-                    MarketplaceRepository(FirebaseFirestore.getInstance(databaseId))
+                    cloudAdvertisingRepository
                 } else {
                     LocalMarketplaceRepository(dbDao)
                 }
@@ -121,7 +122,8 @@ fun TradePostApp(
                     currentUserId = currentUserId,
                     currentUserDisplayName = currentUserDisplayName,
                     guestMigrator = migrator,
-                    preferencesStore = UserPreferencesStore(app)
+                    preferencesStore = UserPreferencesStore(app),
+                    publicAdvertisingRepository = cloudAdvertisingRepository
                 )
             }
         }
