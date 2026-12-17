@@ -49,6 +49,7 @@ import com.example.model.toSeoSlug
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
+import com.example.ui.state.rankTrendingListings
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1719,4 +1720,35 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         deleteMyAccountCalled = true
         return Result.success(Unit)
     }
+    @Test
+    fun trendingRankingUsesRecentInquiryMomentumAndDoesNotBoostPaidPromotion() {
+        val nowMillis = 1_800_000_000_000L
+        val freshListing = Listing(
+            id = "fresh",
+            inquiriesCount = 8L,
+            createdAt = Timestamp(nowMillis / 1000L, 0)
+        )
+        val olderHighInquiryListing = Listing(
+            id = "older_high_inquiry",
+            inquiriesCount = 24L,
+            createdAt = Timestamp((nowMillis - 3L * 24L * 60L * 60L * 1000L) / 1000L, 0)
+        )
+        val paidPromotionOnlyListing = Listing(
+            id = "paid_promotion_only",
+            inquiriesCount = 1L,
+            promoted = true,
+            createdAt = Timestamp(nowMillis / 1000L, 0)
+        )
+
+        val ranked = rankTrendingListings(
+            listOf(olderHighInquiryListing, paidPromotionOnlyListing, freshListing),
+            nowMillis
+        )
+
+        assertEquals(
+            listOf("fresh", "older_high_inquiry", "paid_promotion_only"),
+            ranked.map { it.id }
+        )
+    }
+
 }
