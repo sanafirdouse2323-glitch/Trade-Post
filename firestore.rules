@@ -755,14 +755,13 @@ service cloud.firestore {
     }
 
     match /adCampaigns/{campaignId} {
-      // Advertisers can read only their own requests. Other signed-in users may
-      // read campaigns only after an administrator has verified payment and published them.
+      // Advertisers can read their own requests. Only live, payment-verified
+      // campaigns are readable by other users, including signed-out guests.
       allow get, list: if
         (isSignedIn() && (isAdmin() || resource.data.advertiserId == request.auth.uid)) ||
         (resource.data.status == 'LIVE' && resource.data.paymentStatus == 'VERIFIED');
 
-      // Campaigns start as unquoted review requests. Advertisers cannot self-approve,
-      // self-quote, publish, or set a payment status.
+      // New campaign requests are always unquoted and unpublished.
       allow create: if isSignedIn() &&
         isValidId(campaignId) &&
         incoming().advertiserId == request.auth.uid &&
@@ -770,363 +769,52 @@ service cloud.firestore {
         incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
         incoming().headline is string && incoming().headline.size() >= 4 && incoming().headline.size() <= 80 &&
         incoming().description is string && incoming().description.size() >= 5 && incoming().description.size() <= 300 &&
-        incoming().imageUrl is string && incoming().imageUrl.size() >= 9 && incoming().imageUrl.size() <= 2048 && incoming().imageUrl.matches('^https://[^ ]+
-      allow get: if isSignedIn() && isValidId(reportId) && (resource == null || existing().reporterId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(reportId) &&
-                       incoming().reporterId == request.auth.uid &&
-                       incoming().targetType in ['LISTING', 'SELLER', 'MESSAGE'] &&
-                       incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
-                       (!('targetLabel' in incoming()) || (incoming().targetLabel is string && incoming().targetLabel.size() <= 120)) &&
-                       incoming().reason in ['SCAM_PHISHING', 'COUNTERFEIT', 'PROHIBITED_ITEM', 'HARASSMENT', 'OFF_PLATFORM_PAYMENT', 'MISLEADING'] &&
-                       (!('details' in incoming()) || (incoming().details is string && incoming().details.size() <= 500)) &&
-                       incoming().status == 'OPEN' &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
-                       incoming().keys().hasOnly(['reporterId', 'targetType', 'targetId', 'targetLabel', 'reason', 'details', 'status', 'createdAt']);
-
-      allow update: if isAdmin() &&
-                       isValidId(reportId) &&
-                       existing().status in ['OPEN', 'UNDER_REVIEW'] &&
-                       incoming().status in ['UNDER_REVIEW', 'RESOLVED', 'DISMISSED'] &&
-                       incoming().reviewedBy == request.auth.uid &&
-                       (!('resolutionNote' in incoming()) || (incoming().resolutionNote is string && incoming().resolutionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'resolutionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /verificationRequests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (resource == null || existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(requestId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().requestedMethod in ['ID_DOCUMENT', 'BUSINESS_REGISTRY', 'COMMUNITY_VOUCH'] &&
-                       incoming().submittedNote is string && incoming().submittedNote.size() >= 4 && incoming().submittedNote.size() <= 300 &&
-                       incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
-                       incoming().status == 'PENDING_REVIEW' &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().keys().hasAll(['userId', 'requestedMethod', 'submittedNote', 'countryCode', 'status', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'requestedMethod', 'submittedNote', 'countryCode', 'status', 'createdAt']);
-
-      allow update: if isAdmin() &&
-                       isValidId(requestId) &&
-                       existing().status == 'PENDING_REVIEW' &&
-                       incoming().status in ['APPROVED', 'REJECTED'] &&
-                       incoming().reviewedBy == request.auth.uid &&
-                       (!('decisionNote' in incoming()) || (incoming().decisionNote is string && incoming().decisionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'decisionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /orders/{orderId} {
-      allow get: if isSignedIn() &&
-                    isValidId(orderId) &&
-                    (resource == null || request.auth.uid in existing().participantUids || isAdmin());
-      allow list: if isSignedIn() &&
-                     (request.auth.uid in resource.data.participantUids || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(orderId) &&
-                       incoming().buyerId == request.auth.uid &&
-                       incoming().sellerId != request.auth.uid &&
-                       incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 60 &&
-                       incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
-                       incoming().listingTitle is string && incoming().listingTitle.size() >= 1 && incoming().listingTitle.size() <= 100 &&
-                       incoming().participantUids is list && incoming().participantUids.size() == 2 &&
-                       incoming().buyerId in incoming().participantUids &&
-                       incoming().sellerId in incoming().participantUids &&
-                       incoming().amount is number && incoming().amount >= 0 && incoming().amount <= 10000000 &&
-                       incoming().currencyCode is string && incoming().currencyCode.size() >= 3 && incoming().currencyCode.size() <= 8 &&
-                       incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
-                       incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
-                       incoming().status == 'ESCROW_HELD' &&
-                       (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().keys().hasAll(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'createdAt', 'updatedAt']) &&
-                       exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('buyerProtectionEnabled', true) == true &&
-                       incoming().sellerId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId &&
-                       incoming().amount == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.price &&
-                       incoming().currencyCode == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('currencyCode', 'EUR') &&
-                       isNotBlockedPair(request.auth.uid, incoming().sellerId);
-
-      allow update: if isSignedIn() &&
-                       isValidId(orderId) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().buyerId == existing().buyerId &&
-                       incoming().sellerId == existing().sellerId &&
-                       incoming().listingId == existing().listingId &&
-                       incoming().participantUids == existing().participantUids &&
-                       incoming().currencyCode == existing().currencyCode &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       (
-                         (incoming().amount == existing().amount &&
-                          (!('disputeReason' in incoming()) || (incoming().disputeReason is string && incoming().disputeReason.size() <= 300)) &&
-                          (!('disputeReason' in incoming().diff(existing()).affectedKeys()) || incoming().status == 'DISPUTED') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'disputeReason', 'updatedAt']) &&
-                          isValidEscrowTransition(existing().status, incoming().status, request.auth.uid, existing().buyerId, existing().sellerId)) ||
-                         (existing().status == 'CANCELLED' &&
-                          incoming().status == 'ESCROW_HELD' &&
-                          request.auth.uid == existing().buyerId &&
-                          incoming().listingTitle is string && incoming().listingTitle.size() >= 1 && incoming().listingTitle.size() <= 100 &&
-                          incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 60 &&
-                          incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
-                          incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
-                          (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'updatedAt']) &&
-                          exists(/databases/$(database)/documents/listings/$(existing().listingId)) &&
-                          get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'ACTIVE' &&
-                          get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('buyerProtectionEnabled', true) == true &&
-                          incoming().amount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.price &&
-                          incoming().currencyCode == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('currencyCode', 'EUR') &&
-                          isNotBlockedPair(existing().buyerId, existing().sellerId))
-                       );
-
-      allow update: if isAdmin() &&
-                       isValidId(orderId) &&
-                       existing().status == 'DISPUTED' &&
-                       incoming().status in ['RELEASED', 'CANCELLED'] &&
-                       (!('disputeResolutionNote' in incoming()) || (incoming().disputeResolutionNote is string && incoming().disputeResolutionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disputeResolutionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-  }
-}
-) &&
-        incoming().destinationUrl is string && incoming().destinationUrl.size() >= 9 && incoming().destinationUrl.size() <= 2048 && incoming().destinationUrl.matches('^https://[^ ]+
-      allow get: if isSignedIn() && isValidId(reportId) && (resource == null || existing().reporterId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(reportId) &&
-                       incoming().reporterId == request.auth.uid &&
-                       incoming().targetType in ['LISTING', 'SELLER', 'MESSAGE'] &&
-                       incoming().targetId is string && incoming().targetId.size() >= 1 && incoming().targetId.size() <= 128 &&
-                       (!('targetLabel' in incoming()) || (incoming().targetLabel is string && incoming().targetLabel.size() <= 120)) &&
-                       incoming().reason in ['SCAM_PHISHING', 'COUNTERFEIT', 'PROHIBITED_ITEM', 'HARASSMENT', 'OFF_PLATFORM_PAYMENT', 'MISLEADING'] &&
-                       (!('details' in incoming()) || (incoming().details is string && incoming().details.size() <= 500)) &&
-                       incoming().status == 'OPEN' &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
-                       incoming().keys().hasOnly(['reporterId', 'targetType', 'targetId', 'targetLabel', 'reason', 'details', 'status', 'createdAt']);
-
-      allow update: if isAdmin() &&
-                       isValidId(reportId) &&
-                       existing().status in ['OPEN', 'UNDER_REVIEW'] &&
-                       incoming().status in ['UNDER_REVIEW', 'RESOLVED', 'DISMISSED'] &&
-                       incoming().reviewedBy == request.auth.uid &&
-                       (!('resolutionNote' in incoming()) || (incoming().resolutionNote is string && incoming().resolutionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'resolutionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /verificationRequests/{requestId} {
-      allow get: if isSignedIn() && isValidId(requestId) && (resource == null || existing().userId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(requestId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().requestedMethod in ['ID_DOCUMENT', 'BUSINESS_REGISTRY', 'COMMUNITY_VOUCH'] &&
-                       incoming().submittedNote is string && incoming().submittedNote.size() >= 4 && incoming().submittedNote.size() <= 300 &&
-                       incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
-                       incoming().status == 'PENDING_REVIEW' &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().keys().hasAll(['userId', 'requestedMethod', 'submittedNote', 'countryCode', 'status', 'createdAt']) &&
-                       incoming().keys().hasOnly(['userId', 'requestedMethod', 'submittedNote', 'countryCode', 'status', 'createdAt']);
-
-      allow update: if isAdmin() &&
-                       isValidId(requestId) &&
-                       existing().status == 'PENDING_REVIEW' &&
-                       incoming().status in ['APPROVED', 'REJECTED'] &&
-                       incoming().reviewedBy == request.auth.uid &&
-                       (!('decisionNote' in incoming()) || (incoming().decisionNote is string && incoming().decisionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'decisionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-
-    match /orders/{orderId} {
-      allow get: if isSignedIn() &&
-                    isValidId(orderId) &&
-                    (resource == null || request.auth.uid in existing().participantUids || isAdmin());
-      allow list: if isSignedIn() &&
-                     (request.auth.uid in resource.data.participantUids || isAdmin());
-
-      allow create: if isSignedIn() &&
-                       isValidId(orderId) &&
-                       incoming().buyerId == request.auth.uid &&
-                       incoming().sellerId != request.auth.uid &&
-                       incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 60 &&
-                       incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
-                       incoming().listingTitle is string && incoming().listingTitle.size() >= 1 && incoming().listingTitle.size() <= 100 &&
-                       incoming().participantUids is list && incoming().participantUids.size() == 2 &&
-                       incoming().buyerId in incoming().participantUids &&
-                       incoming().sellerId in incoming().participantUids &&
-                       incoming().amount is number && incoming().amount >= 0 && incoming().amount <= 10000000 &&
-                       incoming().currencyCode is string && incoming().currencyCode.size() >= 3 && incoming().currencyCode.size() <= 8 &&
-                       incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
-                       incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
-                       incoming().status == 'ESCROW_HELD' &&
-                       (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().keys().hasAll(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'createdAt', 'updatedAt']) &&
-                       exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('buyerProtectionEnabled', true) == true &&
-                       incoming().sellerId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId &&
-                       incoming().amount == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.price &&
-                       incoming().currencyCode == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('currencyCode', 'EUR') &&
-                       isNotBlockedPair(request.auth.uid, incoming().sellerId);
-
-      allow update: if isSignedIn() &&
-                       isValidId(orderId) &&
-                       request.auth.uid in existing().participantUids &&
-                       incoming().buyerId == existing().buyerId &&
-                       incoming().sellerId == existing().sellerId &&
-                       incoming().listingId == existing().listingId &&
-                       incoming().participantUids == existing().participantUids &&
-                       incoming().currencyCode == existing().currencyCode &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       (
-                         (incoming().amount == existing().amount &&
-                          (!('disputeReason' in incoming()) || (incoming().disputeReason is string && incoming().disputeReason.size() <= 300)) &&
-                          (!('disputeReason' in incoming().diff(existing()).affectedKeys()) || incoming().status == 'DISPUTED') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'disputeReason', 'updatedAt']) &&
-                          isValidEscrowTransition(existing().status, incoming().status, request.auth.uid, existing().buyerId, existing().sellerId)) ||
-                         (existing().status == 'CANCELLED' &&
-                          incoming().status == 'ESCROW_HELD' &&
-                          request.auth.uid == existing().buyerId &&
-                          incoming().listingTitle is string && incoming().listingTitle.size() >= 1 && incoming().listingTitle.size() <= 100 &&
-                          incoming().buyerName is string && incoming().buyerName.size() >= 1 && incoming().buyerName.size() <= 60 &&
-                          incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
-                          incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
-                          (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'updatedAt']) &&
-                          exists(/databases/$(database)/documents/listings/$(existing().listingId)) &&
-                          get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'ACTIVE' &&
-                          get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('buyerProtectionEnabled', true) == true &&
-                          incoming().amount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.price &&
-                          incoming().currencyCode == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('currencyCode', 'EUR') &&
-                          isNotBlockedPair(existing().buyerId, existing().sellerId))
-                       );
-
-      allow update: if isAdmin() &&
-                       isValidId(orderId) &&
-                       existing().status == 'DISPUTED' &&
-                       incoming().status in ['RELEASED', 'CANCELLED'] &&
-                       (!('disputeResolutionNote' in incoming()) || (incoming().disputeResolutionNote is string && incoming().disputeResolutionNote.size() <= 400)) &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'disputeResolutionNote', 'updatedAt']);
-
-      allow delete: if false;
-    }
-  }
-}
-) &&
+        incoming().imageUrl is string && incoming().imageUrl.size() >= 9 && incoming().imageUrl.size() <= 2048 && incoming().imageUrl.matches('^https://[^ ]+') &&
+        incoming().destinationUrl is string && incoming().destinationUrl.size() >= 9 && incoming().destinationUrl.size() <= 2048 && incoming().destinationUrl.matches('^https://[^ ]+') &&
         incoming().placements is list && incoming().placements.size() >= 1 && incoming().placements.size() <= 4 &&
         incoming().placements.hasOnly(['HOMEPAGE_HERO', 'HOMEPAGE_SPONSORED', 'CATEGORY_BANNER', 'CATEGORY_FEED']) &&
         incoming().categoryTargets is list && incoming().categoryTargets.size() <= 8 &&
-        incoming().categoryTargets.hasOnly([
-          'autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies',
-          'jobs_services', 'business_to_business', 'pets', 'travel', 'everything_else'
-        ]) &&
+        incoming().categoryTargets.hasOnly(['autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies', 'jobs_services', 'business_to_business', 'pets', 'travel', 'everything_else']) &&
         incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
         incoming().state is string && incoming().state.size() <= 80 &&
         incoming().city is string && incoming().city.size() <= 80 &&
         incoming().locality is string && incoming().locality.size() <= 80 &&
         incoming().requestedDurationDays in [1, 7, 30] &&
-        incoming().quotedPrice == 0 &&
-        incoming().currencyCode == '' &&
-        incoming().paymentStatus == 'UNQUOTED' &&
-        incoming().status == 'SUBMITTED' &&
-        incoming().adminNotes == '' &&
-        incoming().reviewedBy == '' &&
+        incoming().quotedPrice == 0 && incoming().currencyCode == '' &&
+        incoming().paymentStatus == 'UNQUOTED' && incoming().status == 'SUBMITTED' &&
+        incoming().adminNotes == '' && incoming().reviewedBy == '' &&
         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-        (!incoming().placements.hasAny(['CATEGORY_BANNER', 'CATEGORY_FEED']) ||
-          incoming().categoryTargets.size() > 0) &&
-        incoming().keys().hasAll([
-          'advertiserId', 'advertiserName', 'businessName', 'headline', 'description',
-          'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode',
-          'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice',
-          'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy',
-          'createdAt', 'updatedAt'
-        ]) &&
-        incoming().keys().hasOnly([
-          'advertiserId', 'advertiserName', 'businessName', 'headline', 'description',
-          'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode',
-          'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice',
-          'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy',
-          'createdAt', 'updatedAt'
-        ]);
+        (!incoming().placements.hasAny(['CATEGORY_BANNER', 'CATEGORY_FEED']) || incoming().categoryTargets.size() > 0) &&
+        incoming().keys().hasAll(['advertiserId', 'advertiserName', 'businessName', 'headline', 'description', 'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode', 'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice', 'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['advertiserId', 'advertiserName', 'businessName', 'headline', 'description', 'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode', 'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice', 'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy', 'createdAt', 'updatedAt']);
 
-      // All campaign lifecycle and payment-state changes are admin-only.
-      // In particular, publishing requires a verified payment and a valid live window.
+      // Only moderators can change billing, approval, scheduling, or publication state.
       allow update: if isAdmin() &&
         isValidId(campaignId) &&
         incoming().reviewedBy == request.auth.uid &&
         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'status', 'paymentStatus', 'quotedPrice', 'currencyCode', 'adminNotes',
-          'reviewedBy', 'startAt', 'endAt', 'updatedAt'
-        ]) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'quotedPrice', 'currencyCode', 'adminNotes', 'reviewedBy', 'startAt', 'endAt', 'updatedAt']) &&
         incoming().status in ['SUBMITTED', 'PAYMENT_PENDING', 'LIVE', 'PAUSED', 'REJECTED', 'COMPLETED'] &&
         incoming().paymentStatus in ['UNQUOTED', 'AWAITING_MANUAL_CONFIRMATION', 'VERIFIED', 'REJECTED', 'REFUNDED'] &&
         incoming().quotedPrice is number && incoming().quotedPrice >= 0 && incoming().quotedPrice <= 1000000 &&
         incoming().currencyCode is string && incoming().currencyCode.size() <= 8 &&
         incoming().adminNotes is string && incoming().adminNotes.size() <= 400 &&
-        (
-          (incoming().status != 'PAYMENT_PENDING' ||
-            (incoming().quotedPrice > 0 &&
-             incoming().paymentStatus in ['AWAITING_MANUAL_CONFIRMATION', 'VERIFIED'] &&
-             incoming().currencyCode.size() >= 3)) &&
-          (incoming().paymentStatus != 'VERIFIED' ||
-            existing().paymentStatus == 'VERIFIED' ||
-            (existing().status == 'PAYMENT_PENDING' &&
-             existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION' &&
-             existing().quotedPrice > 0)) &&
-          (incoming().status != 'LIVE' ||
-            (incoming().paymentStatus == 'VERIFIED' && incoming().quotedPrice > 0 &&
-             incoming().startAt is timestamp && incoming().startAt <= request.time &&
-             incoming().endAt is timestamp && incoming().endAt > request.time)) &&
-          (incoming().status != 'PAUSED' || existing().status == 'LIVE') &&
-          (incoming().status != 'REJECTED' ||
-            (existing().status == 'SUBMITTED' ||
-             (existing().status == 'PAYMENT_PENDING' &&
-              existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION'))) &&
-          (incoming().status != 'COMPLETED' ||
-            (existing().status in ['LIVE', 'PAUSED'] && existing().endAt is timestamp &&
-             existing().endAt <= request.time))
-        );
+        (incoming().status != 'PAYMENT_PENDING' ||
+          (incoming().quotedPrice > 0 && incoming().paymentStatus in ['AWAITING_MANUAL_CONFIRMATION', 'VERIFIED'] && incoming().currencyCode.size() >= 3)) &&
+        (incoming().paymentStatus != 'VERIFIED' || existing().paymentStatus == 'VERIFIED' ||
+          (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION' && existing().quotedPrice > 0)) &&
+        (incoming().status != 'LIVE' ||
+          (incoming().paymentStatus == 'VERIFIED' && incoming().quotedPrice > 0 && incoming().startAt is timestamp && incoming().startAt <= request.time && incoming().endAt is timestamp && incoming().endAt > request.time)) &&
+        (incoming().status != 'PAUSED' || existing().status == 'LIVE') &&
+        (incoming().status != 'REJECTED' || existing().status == 'SUBMITTED' ||
+          (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION')) &&
+        (incoming().status != 'COMPLETED' ||
+          (existing().status in ['LIVE', 'PAUSED'] && existing().endAt is timestamp && existing().endAt <= request.time));
 
       allow delete: if isAdmin() ||
-        (isSignedIn() && existing().advertiserId == request.auth.uid &&
-         existing().status in ['SUBMITTED', 'REJECTED']);
+        (isSignedIn() && existing().advertiserId == request.auth.uid && existing().status in ['SUBMITTED', 'REJECTED']);
     }
-
     match /reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && (resource == null || existing().reporterId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());
