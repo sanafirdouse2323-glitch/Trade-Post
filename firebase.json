@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-tradepos-9e085f5c-7089-400a-9184-fdd558158598",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {

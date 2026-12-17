@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.location.MapsLauncher
+import com.example.model.AdCampaignDraft
+import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.CheckoutReceipt
@@ -110,7 +112,15 @@ internal fun SellerStudioBizPlanTab(
     onModerateReportedListing: (listingId: String, nextStatus: ListingStatus, reportId: String, note: String) -> Unit = { _, _, _, _ -> },
     moderationDisputedOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
     onResolveDisputedOrder: (EscrowOrder, EscrowStatus, String) -> Unit = { _, _, _ -> },
-    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
+    myAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
+    adminAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
+    onSubmitAdvertisingCampaign: (AdCampaignDraft) -> Unit = {},
+    onQuoteAdvertisingCampaign: (String, Double, String, String) -> Unit = { _, _, _, _ -> },
+    onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
+    onPublishAdvertisingCampaign: (String) -> Unit = {},
+    onPauseAdvertisingCampaign: (String) -> Unit = {},
+    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> }
 ) {
     val studioContext = LocalContext.current
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
@@ -390,6 +400,23 @@ internal fun SellerStudioBizPlanTab(
                 }
             }
         }
+
+        SellerStudioAdvertisingSection(
+            profile = profile,
+            activeCurrency = activeCurrency,
+            activeCountry = activeCountry,
+            isCloudSignedIn = isCloudSignedIn,
+            isAdmin = isAdmin,
+            isBusy = isBusy,
+            myCampaignsState = myAdvertisingCampaignsState,
+            adminCampaignsState = adminAdvertisingCampaignsState,
+            onSubmit = onSubmitAdvertisingCampaign,
+            onQuote = onQuoteAdvertisingCampaign,
+            onVerifyPayment = onVerifyAdvertisingCampaignPayment,
+            onPublish = onPublishAdvertisingCampaign,
+            onPause = onPauseAdvertisingCampaign,
+            onReject = onRejectAdvertisingCampaign
+        )
 
         // Safe-Meetup Orders Tracker
         if (escrowList.isNotEmpty()) {

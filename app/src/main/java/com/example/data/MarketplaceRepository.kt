@@ -3,6 +3,10 @@ package com.example.data
 import android.content.Context
 import com.example.R
 import com.example.model.AccountType
+import com.example.model.AdCampaignDraft
+import com.example.model.AdCampaignStatus
+import com.example.model.AdPaymentStatus
+import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.CategorySelection
@@ -459,6 +463,268 @@ class MarketplaceRepository(
                 .map { snap -> snap.exists() }
                 .catch { emit(false) }
         )
+    }
+
+    override fun observeMyAdvertisingCampaigns(userId: String): Flow<List<AdvertisingCampaign>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Refusing cross-user advertising campaigns stream." }
+        val path = "adCampaigns"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("advertiserId", uid)
+                .limit(50L)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AdvertisingCampaign::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .wrapStreamErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    override fun observeLiveAdvertisingCampaigns(): Flow<List<AdvertisingCampaign>> = flow {
+        // Verified LIVE campaigns are intentionally readable without sign-in so
+        // guest-mode users can see marketplace advertising without cloud account sync.
+        val uid = auth.currentUser?.uid.orEmpty()
+        val path = "adCampaigns"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("status", AdCampaignStatus.LIVE.name)
+                .whereEqualTo("paymentStatus", AdPaymentStatus.VERIFIED.name)
+                .limit(100L)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AdvertisingCampaign::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .wrapStreamErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    override fun observeAllAdvertisingCampaigns(): Flow<List<AdvertisingCampaign>> = flow {
+        val uid = requireUserId()
+        val path = "adCampaigns"
+        emitAll(
+            db.collection(path)
+                .limit(100L)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        AdvertisingCampaign::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .wrapStreamErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    override suspend fun submitAdvertisingCampaign(draft: AdCampaignDraft): Result<String> {
+        return try {
+            val uid = requireUserId()
+            val cleanBusiness = draft.businessName.trim().take(80)
+            val cleanHeadline = draft.headline.trim().take(80)
+            val cleanDescription = draft.description.trim().take(300)
+            val cleanImage = draft.imageUrl.trim().take(2048)
+            val cleanDestination = draft.destinationUrl.trim().take(2048)
+            val validPlacements = draft.placements.distinct().filter { value ->
+                com.example.model.AdPlacement.entries.any { it.name == value }
+            }
+            val validCategories = MarketplaceCategories.categories.map { it.id }.toSet()
+            val categoryTargets = draft.categoryTargets.distinct().filter { it in validCategories }.take(8)
+            require(cleanBusiness.length >= 2) { "Business name is required." }
+            require(cleanHeadline.length >= 4) { "Headline must contain at least 4 characters." }
+            require(cleanDescription.length >= 5) { "Description must contain at least 5 characters." }
+            require(cleanImage.startsWith("https://", ignoreCase = true) && !cleanImage.contains(" ")) {
+                "Banner image must be a valid HTTPS URL."
+            }
+            require(cleanDestination.startsWith("https://", ignoreCase = true) && !cleanDestination.contains(" ")) {
+                "Destination must be a valid HTTPS URL."
+            }
+            require(validPlacements.isNotEmpty()) { "Select at least one advertising placement." }
+            require(validPlacements.size <= 4) { "Too many placements selected." }
+            require(
+                validPlacements.none {
+                    it == com.example.model.AdPlacement.CATEGORY_BANNER.name ||
+                        it == com.example.model.AdPlacement.CATEGORY_FEED.name
+                } || categoryTargets.isNotEmpty()
+            ) { "Select at least one category for category advertising." }
+            require(draft.requestedDurationDays in listOf(1, 7, 30)) { "Choose a supported campaign duration." }
+
+            val doc = db.collection("adCampaigns").document()
+            val sellerName = auth.currentUser?.displayName?.trim().orEmpty().take(60).ifBlank { cleanBusiness }
+            doc.set(
+                mapOf(
+                    "advertiserId" to uid,
+                    "advertiserName" to sellerName,
+                    "businessName" to cleanBusiness,
+                    "headline" to cleanHeadline,
+                    "description" to cleanDescription,
+                    "imageUrl" to cleanImage,
+                    "destinationUrl" to cleanDestination,
+                    "placements" to validPlacements,
+                    "categoryTargets" to categoryTargets,
+                    "countryCode" to draft.countryCode.trim().uppercase().take(8),
+                    "state" to draft.state.trim().take(80),
+                    "city" to draft.city.trim().take(80),
+                    "locality" to draft.locality.trim().take(80),
+                    "requestedDurationDays" to draft.requestedDurationDays,
+                    "quotedPrice" to 0.0,
+                    "currencyCode" to "",
+                    "paymentStatus" to AdPaymentStatus.UNQUOTED.name,
+                    "status" to AdCampaignStatus.SUBMITTED.name,
+                    "adminNotes" to "",
+                    "reviewedBy" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(doc.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun requireAdvertisingAdmin(): String {
+        val uid = requireUserId()
+        val adminDoc = db.collection("admins").document(uid).get().await()
+        check(adminDoc.exists()) { "Administrator privileges required." }
+        return uid
+    }
+
+    override suspend fun quoteAdvertisingCampaign(
+        campaignId: String,
+        amount: Double,
+        currencyCode: String,
+        adminNotes: String
+    ): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        require(campaignId.isNotBlank()) { "Campaign id is required." }
+        require(amount.isFinite() && amount > 0.0 && amount <= 1_000_000.0) { "Enter a valid campaign quote." }
+        val currency = currencyCode.trim().uppercase()
+        require(currency.length in 3..8) { "Enter a valid currency code." }
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        require(snapshot.exists() && snapshot.getString("status") == AdCampaignStatus.SUBMITTED.name) {
+            "Only newly submitted campaigns can be quoted."
+        }
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.PAYMENT_PENDING.name,
+                "paymentStatus" to AdPaymentStatus.AWAITING_MANUAL_CONFIRMATION.name,
+                "quotedPrice" to amount,
+                "currencyCode" to currency,
+                "adminNotes" to adminNotes.trim().take(400),
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun verifyAdvertisingCampaignPayment(campaignId: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        require(snapshot.exists() &&
+            snapshot.getString("status") == AdCampaignStatus.PAYMENT_PENDING.name &&
+            snapshot.getString("paymentStatus") == AdPaymentStatus.AWAITING_MANUAL_CONFIRMATION.name &&
+            (snapshot.getDouble("quotedPrice") ?: 0.0) > 0.0
+        ) { "Campaign is not awaiting payment verification." }
+        doc.update(
+            mapOf(
+                "paymentStatus" to AdPaymentStatus.VERIFIED.name,
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun publishAdvertisingCampaign(campaignId: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        require(snapshot.exists() &&
+            snapshot.getString("status") == AdCampaignStatus.PAYMENT_PENDING.name &&
+            snapshot.getString("paymentStatus") == AdPaymentStatus.VERIFIED.name &&
+            (snapshot.getDouble("quotedPrice") ?: 0.0) > 0.0
+        ) { "Verify payment before publishing this campaign." }
+        val days = (snapshot.getLong("requestedDurationDays") ?: 7L).toInt().coerceIn(1, 30)
+        val start = Timestamp.now()
+        val end = Timestamp(Date(start.toDate().time + days.toLong() * 24L * 60L * 60L * 1000L))
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.LIVE.name,
+                // Remove the private payment instructions/admin note before the document becomes publicly readable.
+                "adminNotes" to "",
+                "startAt" to start,
+                "endAt" to end,
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun pauseAdvertisingCampaign(campaignId: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        require(snapshot.exists() && snapshot.getString("status") == AdCampaignStatus.LIVE.name) {
+            "Only live campaigns can be paused."
+        }
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.PAUSED.name,
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun rejectAdvertisingCampaign(campaignId: String, adminNotes: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        require(snapshot.exists() &&
+            snapshot.getString("status") in listOf(AdCampaignStatus.SUBMITTED.name, AdCampaignStatus.PAYMENT_PENDING.name)
+        ) { "This campaign can no longer be rejected." }
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.REJECTED.name,
+                "adminNotes" to adminNotes.trim().take(400),
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     override fun observeAllSafetyReports(): Flow<List<SafetyReport>> = flow {

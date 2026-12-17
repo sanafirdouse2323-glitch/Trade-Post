@@ -754,6 +754,67 @@ service cloud.firestore {
       }
     }
 
+    match /adCampaigns/{campaignId} {
+      // Advertisers can read their own requests. Only live, payment-verified
+      // campaigns are readable by other users, including signed-out guests.
+      allow get, list: if
+        (isSignedIn() && (isAdmin() || resource.data.advertiserId == request.auth.uid)) ||
+        (resource.data.status == 'LIVE' && resource.data.paymentStatus == 'VERIFIED');
+
+      // New campaign requests are always unquoted and unpublished.
+      allow create: if isSignedIn() &&
+        isValidId(campaignId) &&
+        incoming().advertiserId == request.auth.uid &&
+        incoming().advertiserName is string && incoming().advertiserName.size() >= 1 && incoming().advertiserName.size() <= 60 &&
+        incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
+        incoming().headline is string && incoming().headline.size() >= 4 && incoming().headline.size() <= 80 &&
+        incoming().description is string && incoming().description.size() >= 5 && incoming().description.size() <= 300 &&
+        incoming().imageUrl is string && incoming().imageUrl.size() >= 9 && incoming().imageUrl.size() <= 2048 && incoming().imageUrl.matches('^https://[^ ]+') &&
+        incoming().destinationUrl is string && incoming().destinationUrl.size() >= 9 && incoming().destinationUrl.size() <= 2048 && incoming().destinationUrl.matches('^https://[^ ]+') &&
+        incoming().placements is list && incoming().placements.size() >= 1 && incoming().placements.size() <= 4 &&
+        incoming().placements.hasOnly(['HOMEPAGE_HERO', 'HOMEPAGE_SPONSORED', 'CATEGORY_BANNER', 'CATEGORY_FEED']) &&
+        incoming().categoryTargets is list && incoming().categoryTargets.size() <= 8 &&
+        incoming().categoryTargets.hasOnly(['autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies', 'jobs_services', 'business_to_business', 'pets', 'travel', 'everything_else']) &&
+        incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
+        incoming().state is string && incoming().state.size() <= 80 &&
+        incoming().city is string && incoming().city.size() <= 80 &&
+        incoming().locality is string && incoming().locality.size() <= 80 &&
+        incoming().requestedDurationDays in [1, 7, 30] &&
+        incoming().quotedPrice == 0 && incoming().currencyCode == '' &&
+        incoming().paymentStatus == 'UNQUOTED' && incoming().status == 'SUBMITTED' &&
+        incoming().adminNotes == '' && incoming().reviewedBy == '' &&
+        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        (!incoming().placements.hasAny(['CATEGORY_BANNER', 'CATEGORY_FEED']) || incoming().categoryTargets.size() > 0) &&
+        incoming().keys().hasAll(['advertiserId', 'advertiserName', 'businessName', 'headline', 'description', 'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode', 'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice', 'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['advertiserId', 'advertiserName', 'businessName', 'headline', 'description', 'imageUrl', 'destinationUrl', 'placements', 'categoryTargets', 'countryCode', 'state', 'city', 'locality', 'requestedDurationDays', 'quotedPrice', 'currencyCode', 'paymentStatus', 'status', 'adminNotes', 'reviewedBy', 'createdAt', 'updatedAt']);
+
+      // Only moderators can change billing, approval, scheduling, or publication state.
+      allow update: if isAdmin() &&
+        isValidId(campaignId) &&
+        incoming().reviewedBy == request.auth.uid &&
+        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'quotedPrice', 'currencyCode', 'adminNotes', 'reviewedBy', 'startAt', 'endAt', 'updatedAt']) &&
+        incoming().status in ['SUBMITTED', 'PAYMENT_PENDING', 'LIVE', 'PAUSED', 'REJECTED', 'COMPLETED'] &&
+        incoming().paymentStatus in ['UNQUOTED', 'AWAITING_MANUAL_CONFIRMATION', 'VERIFIED', 'REJECTED', 'REFUNDED'] &&
+        incoming().quotedPrice is number && incoming().quotedPrice >= 0 && incoming().quotedPrice <= 1000000 &&
+        incoming().currencyCode is string && incoming().currencyCode.size() <= 8 &&
+        incoming().adminNotes is string && incoming().adminNotes.size() <= 400 &&
+        (incoming().status != 'PAYMENT_PENDING' ||
+          (incoming().quotedPrice > 0 && incoming().paymentStatus in ['AWAITING_MANUAL_CONFIRMATION', 'VERIFIED'] && incoming().currencyCode.size() >= 3)) &&
+        (incoming().paymentStatus != 'VERIFIED' || existing().paymentStatus == 'VERIFIED' ||
+          (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION' && existing().quotedPrice > 0)) &&
+        (incoming().status != 'LIVE' ||
+          (incoming().paymentStatus == 'VERIFIED' && incoming().quotedPrice > 0 && incoming().startAt is timestamp && incoming().startAt <= request.time && incoming().endAt is timestamp && incoming().endAt > request.time)) &&
+        (incoming().status != 'PAUSED' || existing().status == 'LIVE') &&
+        (incoming().status != 'REJECTED' || existing().status == 'SUBMITTED' ||
+          (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION')) &&
+        (incoming().status != 'COMPLETED' ||
+          (existing().status in ['LIVE', 'PAUSED'] && existing().endAt is timestamp && existing().endAt <= request.time));
+
+      allow delete: if isAdmin() ||
+        (isSignedIn() && existing().advertiserId == request.auth.uid && existing().status in ['SUBMITTED', 'REJECTED']);
+    }
     match /reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && (resource == null || existing().reporterId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.reporterId == request.auth.uid || isAdmin());

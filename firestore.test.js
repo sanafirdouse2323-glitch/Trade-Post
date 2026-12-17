@@ -2216,3 +2216,148 @@ test("2-way buyer/seller review parity, privacy/business fields, and admin DISPU
 
 
 
+
+
+// --- Advertising campaigns: advertiser ownership, admin-only billing lifecycle, and public live ads ---
+
+test("Advertising campaigns: advertisers cannot self-quote or publish; only admins can verify and publish", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const ts = pastDate(5000);
+  const campaignRef = aliceDb.collection("adCampaigns").doc("campaign_ads_1");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ADMIN_UID).set({ role: "MODERATOR" });
+  });
+
+  const submittedCampaign = {
+    advertiserId: ALICE_UID,
+    advertiserName: "Alice",
+    businessName: "Maple Oak Studio",
+    headline: "Custom solid-oak furniture",
+    description: "Visit our local workshop for handmade tables and shelves.",
+    imageUrl: "https://example.com/maple-oak-banner.jpg",
+    destinationUrl: "https://example.com/maple-oak",
+    placements: ["HOMEPAGE_HERO", "CATEGORY_BANNER"],
+    categoryTargets: ["home_personal"],
+    countryCode: "US",
+    state: "TX",
+    city: "Austin",
+    locality: "North Loop",
+    requestedDurationDays: 7,
+    quotedPrice: 0,
+    currencyCode: "",
+    paymentStatus: "UNQUOTED",
+    status: "SUBMITTED",
+    adminNotes: "",
+    reviewedBy: "",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(campaignRef.set(submittedCampaign));
+  await assertFails(bobDb.collection("adCampaigns").doc("campaign_ads_1").get());
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("adCampaigns").doc("campaign_ads_1").get());
+
+  // Advertiser cannot alter quote, payment status, publication status or admin notes.
+  await assertFails(campaignRef.update({
+    status: "LIVE",
+    paymentStatus: "VERIFIED",
+    quotedPrice: 1,
+    updatedAt: pastDate(4000),
+  }));
+  await assertFails(campaignRef.update({
+    quotedPrice: 99,
+    currencyCode: "USD",
+    updatedAt: pastDate(3900),
+  }));
+
+  // Advertisers cannot create a pre-approved or pre-paid campaign.
+  await assertFails(
+    aliceDb.collection("adCampaigns").doc("campaign_ads_forged").set({
+      ...submittedCampaign,
+      status: "LIVE",
+      paymentStatus: "VERIFIED",
+      quotedPrice: 99,
+      currencyCode: "USD",
+    })
+  );
+
+  // Admin quotes the request and provides payment instructions.
+  await assertSucceeds(campaignRef.update({
+    status: "PAYMENT_PENDING",
+    paymentStatus: "AWAITING_MANUAL_CONFIRMATION",
+    quotedPrice: 75,
+    currencyCode: "USD",
+    adminNotes: "Pay using the verified business payment instructions.",
+    reviewedBy: ADMIN_UID,
+    updatedAt: pastDate(3000),
+  }));
+
+  // A non-admin cannot confirm payment or approve campaign publication.
+  await assertFails(campaignRef.update({
+    paymentStatus: "VERIFIED",
+    reviewedBy: ALICE_UID,
+    updatedAt: pastDate(2500),
+  }));
+  await assertFails(campaignRef.update({
+    status: "LIVE",
+    startAt: pastDate(2000),
+    endAt: new Date(Date.now() + 7 * 86400000),
+    reviewedBy: ALICE_UID,
+    updatedAt: pastDate(2000),
+  }));
+
+  // Payment verification is a separate admin action.
+  await assertSucceeds(campaignRef.update({
+    paymentStatus: "VERIFIED",
+    reviewedBy: ADMIN_UID,
+    updatedAt: pastDate(1800),
+  }));
+
+  // Publishing still requires a verified payment and a valid active window.
+  await assertSucceeds(campaignRef.update({
+    status: "LIVE",
+    startAt: pastDate(1500),
+    endAt: new Date(Date.now() + 7 * 86400000),
+    reviewedBy: ADMIN_UID,
+    updatedAt: pastDate(1400),
+  }));
+
+  // Published, verified adverts are visible to other signed-in marketplace users.
+  await assertSucceeds(bobDb.collection("adCampaigns")
+    .where("status", "==", "LIVE")
+    .where("paymentStatus", "==", "VERIFIED")
+    .get());
+  await assertSucceeds(bobDb.collection("adCampaigns").doc("campaign_ads_1").get());
+  await assertSucceeds(unauthDb.collection("adCampaigns")
+    .where("status", "==", "LIVE")
+    .where("paymentStatus", "==", "VERIFIED")
+    .get());
+
+  // A second campaign cannot be published until its payment is verified.
+  const unpaidRef = aliceDb.collection("adCampaigns").doc("campaign_ads_unpaid");
+  await assertSucceeds(unpaidRef.set({
+    ...submittedCampaign,
+    createdAt: pastDate(1300),
+    updatedAt: pastDate(1300),
+  }));
+  await assertSucceeds(unpaidRef.update({
+    status: "PAYMENT_PENDING",
+    paymentStatus: "AWAITING_MANUAL_CONFIRMATION",
+    quotedPrice: 50,
+    currencyCode: "USD",
+    adminNotes: "Awaiting payment.",
+    reviewedBy: ADMIN_UID,
+    updatedAt: pastDate(1200),
+  }));
+  await assertFails(unpaidRef.update({
+    status: "LIVE",
+    startAt: pastDate(1000),
+    endAt: new Date(Date.now() + 7 * 86400000),
+    reviewedBy: ADMIN_UID,
+    updatedAt: pastDate(900),
+  }));
+});

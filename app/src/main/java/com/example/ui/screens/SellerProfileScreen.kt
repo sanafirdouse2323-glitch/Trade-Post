@@ -43,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AccountType
+import com.example.model.AdCampaignDraft
+import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.CheckoutReceipt
@@ -134,7 +136,15 @@ fun SellerStudioScreen(
     onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit = { _, _, _, _, _, _ -> },
     moderationDisputedOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
     onResolveDisputedOrder: (EscrowOrder, EscrowStatus, String) -> Unit = { _, _, _ -> },
-    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
+    myAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
+    adminAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
+    onSubmitAdvertisingCampaign: (AdCampaignDraft) -> Unit = {},
+    onQuoteAdvertisingCampaign: (String, Double, String, String) -> Unit = { _, _, _, _ -> },
+    onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
+    onPublishAdvertisingCampaign: (String) -> Unit = {},
+    onPauseAdvertisingCampaign: (String) -> Unit = {},
+    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> }
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -396,7 +406,15 @@ fun SellerStudioScreen(
                 onModerateReportedListing = onModerateReportedListing,
                 moderationDisputedOrdersState = moderationDisputedOrdersState,
                 onResolveDisputedOrder = onResolveDisputedOrder,
-                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails,
+                myAdvertisingCampaignsState = myAdvertisingCampaignsState,
+                adminAdvertisingCampaignsState = adminAdvertisingCampaignsState,
+                onSubmitAdvertisingCampaign = onSubmitAdvertisingCampaign,
+                onQuoteAdvertisingCampaign = onQuoteAdvertisingCampaign,
+                onVerifyAdvertisingCampaignPayment = onVerifyAdvertisingCampaignPayment,
+                onPublishAdvertisingCampaign = onPublishAdvertisingCampaign,
+                onPauseAdvertisingCampaign = onPauseAdvertisingCampaign,
+                onRejectAdvertisingCampaign = onRejectAdvertisingCampaign
             )
         }
     }

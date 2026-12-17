@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -91,10 +94,13 @@ import com.example.location.LocationHelper
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import com.example.model.AdPlacement
+import com.example.model.AdvertisingCampaign
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
 import com.example.model.haversineDistanceKm
@@ -162,13 +168,73 @@ fun DiscoverScreen(
     },
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
     isLoadingMore: Boolean = false,
-    allActiveListings: List<Listing> = emptyList()
+    allActiveListings: List<Listing> = emptyList(),
+    advertisingCampaigns: List<AdvertisingCampaign> = emptyList(),
+    viewerProfile: SellerProfile? = null
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
     var activeFeedTab by rememberSaveable { mutableStateOf(HomeFeedTab.ALL) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    val currentlyLiveCampaigns = remember(advertisingCampaigns) {
+        advertisingCampaigns.filter { it.isCurrentlyLive() }
+    }
+    val selectedCategoryId = remember(filterState.selectedCategoryL1, filterState.selectedCategory) {
+        val selected = filterState.selectedCategoryL1.orEmpty()
+        MarketplaceCategories.categories.firstOrNull {
+            it.id.equals(selected, ignoreCase = true) || it.name.equals(selected, ignoreCase = true)
+        }?.id ?: filterState.selectedCategory?.let { legacy ->
+            MarketplaceCategories.categories.firstOrNull { it.legacyCategory == legacy }?.id
+        }
+    }
+    fun campaignMatchesArea(campaign: AdvertisingCampaign): Boolean {
+        val country = filterState.selectedCountryCode
+            ?: viewerProfile?.countryCode?.takeIf { it.isNotBlank() }
+            ?: MarketplaceRegions.defaultCountryCode()
+        val state = filterState.selectedState ?: viewerProfile?.state
+        val city = filterState.selectedCity ?: viewerProfile?.city
+        val locality = filterState.selectedLocality ?: viewerProfile?.locality
+        if (campaign.countryCode.isNotBlank() && !campaign.countryCode.equals(country, ignoreCase = true)) return false
+        if (campaign.state.isNotBlank() &&
+            (state.isNullOrBlank() || !campaign.state.equals(state, ignoreCase = true))
+        ) return false
+        if (campaign.city.isNotBlank() &&
+            (city.isNullOrBlank() || !campaign.city.equals(city, ignoreCase = true))
+        ) return false
+        if (campaign.locality.isNotBlank() &&
+            (locality.isNullOrBlank() || !campaign.locality.equals(locality, ignoreCase = true))
+        ) return false
+        return true
+    }
+    val homepageHeroCampaign = remember(currentlyLiveCampaigns, filterState, viewerProfile) {
+        currentlyLiveCampaigns.firstOrNull {
+            AdPlacement.HOMEPAGE_HERO.name in it.placements && campaignMatchesArea(it)
+        }
+    }
+    val homepageSponsoredCampaign = remember(currentlyLiveCampaigns, filterState, viewerProfile) {
+        currentlyLiveCampaigns.firstOrNull {
+            AdPlacement.HOMEPAGE_SPONSORED.name in it.placements && campaignMatchesArea(it)
+        }
+    }
+    val categoryBannerCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId, viewerProfile) {
+        if (selectedCategoryId.isNullOrBlank()) null else currentlyLiveCampaigns.firstOrNull {
+            AdPlacement.CATEGORY_BANNER.name in it.placements &&
+                selectedCategoryId in it.categoryTargets && campaignMatchesArea(it)
+        }
+    }
+    val categoryFeedCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId, viewerProfile) {
+        if (selectedCategoryId.isNullOrBlank()) null else currentlyLiveCampaigns.firstOrNull {
+            AdPlacement.CATEGORY_FEED.name in it.placements &&
+                selectedCategoryId in it.categoryTargets && campaignMatchesArea(it)
+        }
+    }
+    fun openAdvertisingDestination(campaign: AdvertisingCampaign) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(campaign.destinationUrl)))
+        }
+    }
 
     fun fetchGpsNow() {
         if (isLocatingGps) return
@@ -526,6 +592,25 @@ fun DiscoverScreen(
                 )
             }
 
+            if (selectedCategoryId != null) {
+                categoryBannerCampaign?.let { campaign ->
+                    item(key = "category_ad_banner_" + campaign.id) {
+                        AdvertisingCampaignBanner(campaign, onClick = { openAdvertisingDestination(campaign) })
+                    }
+                }
+            } else {
+                homepageHeroCampaign?.let { campaign ->
+                    item(key = "homepage_hero_ad_" + campaign.id) {
+                        AdvertisingCampaignBanner(campaign, onClick = { openAdvertisingDestination(campaign) })
+                    }
+                }
+                homepageSponsoredCampaign?.let { campaign ->
+                    item(key = "homepage_sponsored_ad_" + campaign.id) {
+                        AdvertisingCampaignBanner(campaign, compact = true, onClick = { openAdvertisingDestination(campaign) })
+                    }
+                }
+            }
+
             when (listingsState) {
                 is UiState.Loading -> {
                     items(3, key = { "discover_skeleton_$it" }) {
@@ -721,29 +806,40 @@ fun DiscoverScreen(
                             }
                         }
 
-                        items(
+                        itemsIndexed(
                             items = displayedListings,
-                            key = { it.id },
-                            contentType = { "listing_card" }
-                        ) { listing ->
-                            val itemDistance = remember(
-                                filterState.userLatitude,
-                                filterState.userLongitude,
-                                filterState.selectedCountryCode,
-                                listing.id,
-                                listing.latitude,
-                                listing.longitude
-                            ) { distanceLabelFor(listing) }
-                            ListingCard(
-                                listing = listing,
-                                isSaved = listing.id in savedIds,
-                                isOwnListing = listing.sellerId == currentUserId,
-                                sellerProfile = sellersById[listing.sellerId],
-                                distanceLabel = itemDistance,
-                                onClick = { onListingClick(listing) },
-                                onToggleSave = { onToggleSave(listing) },
-                                modifier = Modifier.testTag("listing_card_${listing.id}")
-                            )
+                            key = { _, listing -> listing.id },
+                            contentType = { _, _ -> "listing_card" }
+                        ) { index, listing ->
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val itemDistance = remember(
+                                    filterState.userLatitude,
+                                    filterState.userLongitude,
+                                    filterState.selectedCountryCode,
+                                    listing.id,
+                                    listing.latitude,
+                                    listing.longitude
+                                ) { distanceLabelFor(listing) }
+                                ListingCard(
+                                    listing = listing,
+                                    isSaved = listing.id in savedIds,
+                                    isOwnListing = listing.sellerId == currentUserId,
+                                    sellerProfile = sellersById[listing.sellerId],
+                                    distanceLabel = itemDistance,
+                                    onClick = { onListingClick(listing) },
+                                    onToggleSave = { onToggleSave(listing) },
+                                    modifier = Modifier.testTag("listing_card_" + listing.id)
+                                )
+                                if (categoryFeedCampaign != null &&
+                                    (index == 3 || (index == displayedListings.lastIndex && displayedListings.size < 4))
+                                ) {
+                                    AdvertisingCampaignBanner(
+                                        campaign = categoryFeedCampaign,
+                                        compact = true,
+                                        onClick = { openAdvertisingDestination(categoryFeedCampaign) }
+                                    )
+                                }
+                            }
                         }
 
                         if (hasMoreListings) {
