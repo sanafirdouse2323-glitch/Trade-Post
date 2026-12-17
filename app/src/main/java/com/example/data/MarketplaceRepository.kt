@@ -1526,7 +1526,7 @@ class MarketplaceRepository(
                 "Expired listings must be renewed before they can be reactivated."
             }
             require(
-                (currentStatus != ListingStatus.RESERVED.name || nextStatus == ListingStatus.ACTIVE.name) &&
+                (currentStatus != ListingStatus.RESERVED.name || nextStatus == ListingStatus.ACTIVE) &&
                     (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE.name)
             ) { "This reservation status change is not allowed." }
             require(!isExpiredActiveOrPaused || nextStatus == ListingStatus.SOLD) {
