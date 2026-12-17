@@ -2523,3 +2523,153 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     updatedAt: pastDate(900),
   }));
 });
+
+test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", async () => {
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+  const expiredAt = pastDate(1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_expired_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Expired Camera",
+      description: "Camera listing whose expiry has passed.",
+      category: "PRODUCTS",
+      price: 50,
+      priceType: "FIXED",
+      currencyCode: "USD",
+      locationName: "Austin",
+      attributes: {},
+      tags: ["camera"],
+      photoUrls: [],
+      seoSlug: "expired-camera",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      verifiedInquiryCount: 0,
+      buyerProtectionEnabled: true,
+      expiresAt: expiredAt,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const conversationId = "listing_expired_1_" + BOB_UID;
+  const inquiryBatch = bobDb.batch();
+  inquiryBatch.set(bobDb.collection("conversations").doc(conversationId), {
+    listingId: "listing_expired_1",
+    listingTitle: "Expired Camera",
+    listingPriceLabel: "$50",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Is this still available?",
+    lastSenderId: BOB_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  inquiryBatch.set(
+    bobDb.collection("conversations").doc(conversationId).collection("messages").doc("initial"),
+    {
+      conversationId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Is this still available?",
+      participantUids: [BOB_UID, ALICE_UID],
+      createdAt: ts,
+    }
+  );
+  inquiryBatch.update(bobDb.collection("listings").doc("listing_expired_1"), {
+    verifiedInquiryCount: 1,
+    updatedAt: ts,
+  });
+  await assertFails(inquiryBatch.commit());
+
+  await assertFails(
+    bobDb.collection("orders").doc("listing_expired_1_" + BOB_UID).set({
+      listingId: "listing_expired_1",
+      listingTitle: "Expired Camera",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 50,
+      currencyCode: "USD",
+      formattedAmount: "$50",
+      safeZoneName: "Public Meetup Point",
+      status: "ESCROW_HELD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Listing creation and gallery creation can succeed in one atomic batch", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(2000);
+  const listingRef = aliceDb.collection("listings").doc("listing_gallery_atomic");
+  const galleryRef = listingRef.collection("media").doc("gallery");
+  const batch = aliceDb.batch();
+
+  batch.set(listingRef, {
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    sellerAccountType: "PERSONAL",
+    title: "Atomic Gallery Listing",
+    description: "A listing and its gallery are saved together.",
+    category: "PRODUCTS",
+    price: 25,
+    priceType: "FIXED",
+    currencyCode: "USD",
+    locationName: "Austin",
+    attributes: {},
+    tags: ["gallery"],
+    photoUrls: ["data:image/webp;base64,cover"],
+    seoSlug: "atomic-gallery-listing",
+    promotionTier: "NONE",
+    promoted: false,
+    status: "ACTIVE",
+    inquiriesCount: 0,
+    verifiedInquiryCount: 0,
+    expiresAt: new Date(Date.now() + 86400000),
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(galleryRef, {
+    listingId: "listing_gallery_atomic",
+    photoUrls: [
+      "data:image/webp;base64,cover",
+      "data:image/webp;base64,detail"
+    ],
+    updatedAt: ts,
+  });
+
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(bobDb.collection("listings").doc("listing_gallery_atomic").get());
+  await assertSucceeds(bobDb.collection("listings").doc("listing_gallery_atomic").collection("media").doc("gallery").get());
+
+  // A rejected gallery write must also reject the paired listing update.
+  const rejectedBatch = aliceDb.batch();
+  rejectedBatch.update(listingRef, {
+    title: "This update must roll back",
+    updatedAt: pastDate(1000),
+  });
+  rejectedBatch.set(galleryRef, {
+    listingId: "listing_gallery_atomic",
+    photoUrls: ["x".repeat(140005)],
+    updatedAt: pastDate(1000),
+  });
+  await assertFails(rejectedBatch.commit());
+  const finalListing = await listingRef.get();
+  assert.equal(finalListing.data().title, "Atomic Gallery Listing");
+});
