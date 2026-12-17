@@ -515,7 +515,9 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
-                       ((resource.data.status == 'ACTIVE' && request.resource.data.status == 'RESERVED') ||
+                       ((resource.data.status == 'ACTIVE' &&
+                         request.resource.data.status == 'RESERVED' &&
+                         isListingUnexpired(resource.data)) ||
                         (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE')) &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        request.resource.data.updatedAt is timestamp &&
