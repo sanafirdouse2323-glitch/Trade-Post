@@ -2525,6 +2525,7 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
 });
 
 test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = pastDate(5000);
   const expiredAt = pastDate(1000);
@@ -2611,6 +2612,54 @@ test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", as
       updatedAt: ts,
     })
   );
+
+  // An expired listing cannot be edited without assigning a future expiry.
+  const expiredListingRef = aliceDb.collection("listings").doc("listing_expired_1");
+  await assertFails(expiredListingRef.update({
+    title: "Attempted edit without renewal",
+    updatedAt: pastDate(900),
+  }));
+  await assertSucceeds(expiredListingRef.update({
+    title: "Renewed Camera",
+    expiresAt: new Date(Date.now() + 7 * 86400000),
+    updatedAt: pastDate(800),
+  }));
+
+  // Once renewed, the same first-time inquiry transaction becomes valid.
+  const renewedInquiryBatch = bobDb.batch();
+  renewedInquiryBatch.set(bobDb.collection("conversations").doc(conversationId), {
+    listingId: "listing_expired_1",
+    listingTitle: "Renewed Camera",
+    listingPriceLabel: "$50",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Is this still available?",
+    lastSenderId: BOB_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  renewedInquiryBatch.set(
+    bobDb.collection("conversations").doc(conversationId).collection("messages").doc("initial"),
+    {
+      conversationId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Is this still available?",
+      participantUids: [BOB_UID, ALICE_UID],
+      createdAt: ts,
+    }
+  );
+  renewedInquiryBatch.update(expiredListingRef, {
+    verifiedInquiryCount: 1,
+    updatedAt: pastDate(700),
+  });
+  await assertSucceeds(renewedInquiryBatch.commit());
 });
 
 test("Listing creation and gallery creation can succeed in one atomic batch", async () => {
