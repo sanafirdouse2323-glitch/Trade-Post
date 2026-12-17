@@ -172,6 +172,7 @@ internal fun ListingDraftBanner(
 @Composable
 internal fun PostListingPreviewAndSafetyCard(
     previewListing: Listing,
+    showExpirySelector: Boolean = true,
     expiryDays: Int,
     onSelectExpiryDays: (Int) -> Unit,
     safetyState: AiTaskState<ListingSafetyCheckResult>,
@@ -211,18 +212,26 @@ internal fun PostListingPreviewAndSafetyCard(
                     onToggleSave = {}
                 )
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("Listing Duration", style = MaterialTheme.typography.labelLarge)
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(30 to "30 Days", 60 to "60 Days", 90 to "90 Days").forEach { (days, label) ->
-                        FilterChip(
-                            selected = expiryDays == days,
-                            onClick = { onSelectExpiryDays(days) },
-                            label = { Text(label) }
-                        )
+                if (showExpirySelector) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(if (previewListing.id == "preview") "Listing Duration" else "Renew Listing For", style = MaterialTheme.typography.labelLarge)
                     }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(30 to "30 Days", 60 to "60 Days", 90 to "90 Days").forEach { (days, label) ->
+                            FilterChip(
+                                selected = expiryDays == days,
+                                onClick = { onSelectExpiryDays(days) },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        "The current expiry date is kept when you edit this listing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
