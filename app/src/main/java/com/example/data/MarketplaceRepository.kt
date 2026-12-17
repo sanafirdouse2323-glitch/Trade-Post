@@ -1554,7 +1554,15 @@ class MarketplaceRepository(
                 .whereEqualTo("sellerId", uid)
                 .get()
                 .await()
-            val targets = snap.documents.filter { it.getString("status") == fromStatus }
+            val nowMillis = System.currentTimeMillis()
+            val targets = snap.documents.filter { doc ->
+                if (doc.getString("status") != fromStatus) {
+                    false
+                } else {
+                    val expiresAt = doc.getTimestamp("expiresAt")
+                    expiresAt == null || expiresAt.toDate().time > nowMillis
+                }
+            }
             for (chunk in targets.chunked(400)) {
                 val batch = db.batch()
                 chunk.forEach { doc ->
