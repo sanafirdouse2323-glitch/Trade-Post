@@ -1964,10 +1964,7 @@ class LocalMarketplaceRepository(
             require(activeOrderCount == 0) {
                 "Cannot delete listing while a Safe-Meetup order is active or disputed."
             }
-            dao.deleteListingMedia(listingId)
-            dao.deleteCommentsForListing(listingId)
-            dao.deleteSavedListingsByListingId(listingId)
-            dao.deleteListingById(listingId)
+            dao.deleteListingWithRelatedData(listingId)
         }
     }
 
