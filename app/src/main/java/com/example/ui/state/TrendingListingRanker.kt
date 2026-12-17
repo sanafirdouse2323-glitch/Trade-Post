@@ -14,14 +14,14 @@ internal fun rankTrendingListings(
     listings: List<Listing>,
     nowMillis: Long = System.currentTimeMillis()
 ): List<Listing> {
-    const val MILLIS_PER_HOUR = 60L * 60L * 1000L
-    const val UNKNOWN_AGE_HOURS = 30L * 24L
+    val millisPerHour = 60L * 60L * 1000L
+    val unknownAgeHours = 30L * 24L
 
     fun momentumScore(listing: Listing): Double {
         val postedAtMillis = listing.createdAt?.seconds?.times(1000L)
         val ageHours = postedAtMillis?.let { posted ->
-            ((nowMillis - posted).coerceAtLeast(0L) / MILLIS_PER_HOUR).toDouble()
-        } ?: UNKNOWN_AGE_HOURS.toDouble()
+            ((nowMillis - posted).coerceAtLeast(0L) / millisPerHour).toDouble()
+        } ?: unknownAgeHours.toDouble()
 
         return listing.inquiriesCount.coerceAtLeast(0L).toDouble() /
             (1.0 + ageHours / 24.0)
