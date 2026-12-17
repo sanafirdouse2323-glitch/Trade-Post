@@ -2722,3 +2722,39 @@ test("Listing creation and gallery creation can succeed in one atomic batch", as
   const finalListing = await listingRef.get();
   assert.equal(finalListing.data().title, "Atomic Gallery Listing");
 });
+
+test("Owner can delete a sold listing and its gallery in one atomic batch", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const listingRef = aliceDb.collection("listings").doc("listing_delete_gallery_atomic");
+  const galleryRef = listingRef.collection("media").doc("gallery");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_delete_gallery_atomic").set({
+      sellerId: ALICE_UID,
+      status: "SOLD",
+    });
+    await ctx.firestore().collection("listings").doc("listing_delete_gallery_atomic")
+      .collection("media").doc("gallery").set({
+        listingId: "listing_delete_gallery_atomic",
+        photoUrls: ["data:image/webp;base64,cover"],
+        updatedAt: pastDate(500),
+      });
+  });
+
+  const batch = aliceDb.batch();
+  batch.delete(galleryRef);
+  batch.delete(listingRef);
+  await assertSucceeds(batch.commit());
+
+  const remaining = await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const [listing, gallery] = await Promise.all([
+      db.collection("listings").doc("listing_delete_gallery_atomic").get(),
+      db.collection("listings").doc("listing_delete_gallery_atomic")
+        .collection("media").doc("gallery").get(),
+    ]);
+    return { listingExists: listing.exists, galleryExists: gallery.exists };
+  });
+  assert.equal(remaining.listingExists, false);
+  assert.equal(remaining.galleryExists, false);
+});
