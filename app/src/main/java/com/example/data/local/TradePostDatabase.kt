@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.BlockedUser
@@ -237,6 +238,7 @@ data class ListingEntity(
     val sellerShowLastSeen: Boolean = true,
     val sellerLastSeenAtMillis: Long = 0L,
     val expiresAtMillis: Long? = null,
+    val verifiedInquiryCount: Long = 0L,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -272,6 +274,7 @@ data class ListingEntity(
         oneTimePaidAmount = oneTimePaidAmount,
         status = status,
         inquiriesCount = inquiriesCount,
+        verifiedInquiryCount = verifiedInquiryCount,
         latitude = latitude,
         longitude = longitude,
         sellerVerified = sellerVerified,
@@ -629,6 +632,42 @@ interface TradePostDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertListings(listings: List<ListingEntity>)
 
+    @Transaction
+    suspend fun upsertListingWithGallery(listing: ListingEntity, gallery: ListingMediaEntity?) {
+        upsertListing(listing)
+        if (gallery == null) {
+            deleteListingMedia(listing.id)
+        } else {
+            upsertListingMedia(gallery)
+        }
+    }
+
+    @Query("UPDATE listings SET verifiedInquiryCount = verifiedInquiryCount + 1, updatedAtMillis = :updatedAtMillis WHERE id = :listingId")
+    suspend fun incrementVerifiedInquiryCount(listingId: String, updatedAtMillis: Long): Int
+
+    @Transaction
+    suspend fun saveInquiryAndCount(
+        conversation: ConversationEntity,
+        message: ChatMessageEntity,
+        listingId: String,
+        updatedAtMillis: Long
+    ): Boolean {
+        val existing = getConversationById(conversation.id)
+        upsertConversation(
+            conversation.copy(
+                offerAmount = conversation.offerAmount ?: existing?.offerAmount,
+                sellerUnreadCount = (existing?.sellerUnreadCount ?: 0) + 1,
+                createdAtMillis = existing?.createdAtMillis ?: conversation.createdAtMillis
+            )
+        )
+        insertMessage(message)
+        if (existing != null) return false
+        check(incrementVerifiedInquiryCount(listingId, updatedAtMillis) == 1) {
+            "Listing no longer exists."
+        }
+        return true
+    }
+
     @Query("DELETE FROM listings WHERE id = :listingId")
     suspend fun deleteListingById(listingId: String)
 
@@ -830,7 +869,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1007,6 +1046,12 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "listings", "verifiedInquiryCount", "INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1015,7 +1060,8 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_5_6,
             MIGRATION_6_7,
             MIGRATION_7_8,
-            MIGRATION_8_9
+            MIGRATION_8_9,
+            MIGRATION_9_10
         )
 
         fun getInstance(context: Context): TradePostDatabase {
