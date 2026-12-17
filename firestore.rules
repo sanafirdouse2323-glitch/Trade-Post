@@ -1104,6 +1104,7 @@ service cloud.firestore {
              incoming().paymentStatus in ['AWAITING_MANUAL_CONFIRMATION', 'VERIFIED'] &&
              incoming().currencyCode.size() >= 3)) &&
           (incoming().paymentStatus != 'VERIFIED' ||
+            existing().paymentStatus == 'VERIFIED' ||
             (existing().status == 'PAYMENT_PENDING' &&
              existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION' &&
              existing().quotedPrice > 0)) &&
