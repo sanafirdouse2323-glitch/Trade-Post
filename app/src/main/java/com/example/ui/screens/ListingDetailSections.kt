@@ -720,7 +720,7 @@ fun EscrowProtectionCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (!isOwnListing && listing.buyerProtectionEnabled && listing.price > 0.0 && listing.statusEnum == ListingStatus.ACTIVE) {
+                if (!isOwnListing && listing.buyerProtectionEnabled && listing.price > 0.0 && listing.effectiveStatusEnum() == ListingStatus.ACTIVE) {
                     Button(
                         onClick = { onRequestEscrow(defaultSafeZone) },
                         enabled = !isBusy,
