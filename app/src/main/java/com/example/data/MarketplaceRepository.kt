@@ -1521,9 +1521,12 @@ class MarketplaceRepository(
                 currentStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) &&
                     expiresAt != null &&
                     expiresAt.toDate().time <= System.currentTimeMillis()
-            require(currentStatus != ListingStatus.SOLD) { "Sold listings cannot be reactivated." }
+            require(currentStatus != ListingStatus.SOLD.name) { "Sold listings cannot be reactivated." }
+            require(currentStatus != ListingStatus.EXPIRED.name || nextStatus == ListingStatus.SOLD) {
+                "Expired listings must be renewed before they can be reactivated."
+            }
             require(
-                (currentStatus != ListingStatus.RESERVED || nextStatus == ListingStatus.ACTIVE.name) &&
+                (currentStatus != ListingStatus.RESERVED.name || nextStatus == ListingStatus.ACTIVE.name) &&
                     (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE.name)
             ) { "This reservation status change is not allowed." }
             require(!isExpiredActiveOrPaused || nextStatus == ListingStatus.SOLD) {
@@ -1600,8 +1603,12 @@ class MarketplaceRepository(
             val existingSnap = docRef.get().await()
             val currentStatus = existingSnap.getString("status") ?: ListingStatus.ACTIVE.name
             val expiresAt = existingSnap.getTimestamp("expiresAt")
-            require(currentStatus !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name)) {
-                "Reserved or sold listings cannot have their price changed."
+            require(currentStatus !in listOf(
+                ListingStatus.RESERVED.name,
+                ListingStatus.SOLD.name,
+                ListingStatus.EXPIRED.name
+            )) {
+                "Reserved, sold or expired listings cannot have their price changed."
             }
             require(
                 currentStatus !in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) ||
