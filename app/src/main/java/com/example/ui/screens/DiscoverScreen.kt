@@ -111,6 +111,7 @@ import com.example.ui.components.ListingCardSkeleton
 import com.example.ui.components.PromotedSpotlightCard
 import com.example.ui.components.RegionFilterBar
 import com.example.ui.state.DiscoverFilterState
+import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.PostedWithin
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
@@ -639,19 +640,42 @@ fun DiscoverScreen(
                     val listings = listingsState.data
                     if (listings.isEmpty()) {
                         item(key = "empty_discover_state", contentType = "empty_state") {
-                            EmptyDiscoverState(
-                                hasActiveFilters = filterState.query.isNotBlank() ||
-                                    filterState.selectedCategory != null ||
-                                    filterState.hasCategoryHierarchyFilter ||
-                                    filterState.hasLocationFilter ||
-                                    activeFilterCount > 0,
-                                hasRegionFilter = filterState.hasLocationFilter,
-                                isBusy = isBusy,
-                                onWidenRegion = onClearLocation,
-                                onClearFilters = onClearFilters,
-                                onPostListingClick = onPostListingClick,
-                                onSeedStarterClick = onSeedStarterClick
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                EmptyDiscoverState(
+                                    hasActiveFilters = filterState.query.isNotBlank() ||
+                                        filterState.selectedCategory != null ||
+                                        filterState.hasCategoryHierarchyFilter ||
+                                        filterState.hasLocationFilter ||
+                                        activeFilterCount > 0,
+                                    hasRegionFilter = filterState.hasLocationFilter,
+                                    isBusy = isBusy,
+                                    onWidenRegion = onClearLocation,
+                                    onClearFilters = onClearFilters,
+                                    onPostListingClick = onPostListingClick,
+                                    onSeedStarterClick = onSeedStarterClick
+                                )
+                                if (hasMoreListings) {
+                                    OutlinedButton(
+                                        onClick = onLoadMore,
+                                        enabled = !isLoadingMore,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("load_more_listings_button_empty")
+                                    ) {
+                                        if (isLoadingMore) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                        }
+                                        Text(if (isLoadingMore) "Loading more..." else "Load more results")
+                                    }
+                                }
+                            }
                         }
                     } else {
                         val hasNarrowingFilter = filterState.minPrice != null ||
@@ -757,7 +781,7 @@ fun DiscoverScreen(
 
                         val displayedListings = when (activeFeedTab) {
                             HomeFeedTab.ALL -> listings
-                            HomeFeedTab.RECENT -> listings.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                            HomeFeedTab.RECENT -> MarketplaceFeedPolicy.recentListings(listings)
                             HomeFeedTab.NEARBY -> {
                                 val uLat = filterState.userLatitude
                                 val uLon = filterState.userLongitude
@@ -775,11 +799,7 @@ fun DiscoverScreen(
                                     listings
                                 }
                             }
-                            HomeFeedTab.POPULAR -> listings.sortedWith(
-                                compareByDescending<Listing> { it.inquiriesCount }
-                                    .thenByDescending { it.promoted }
-                                    .thenByDescending { it.createdAt?.seconds ?: 0L }
-                            )
+                            HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(listings)
                         }
 
                         item(key = "discover_count_row") {
@@ -806,43 +826,57 @@ fun DiscoverScreen(
                             }
                         }
 
-                        itemsIndexed(
-                            items = displayedListings,
-                            key = { _, listing -> listing.id },
-                            contentType = { _, _ -> "listing_card" }
-                        ) { index, listing ->
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                val itemDistance = remember(
-                                    filterState.userLatitude,
-                                    filterState.userLongitude,
-                                    filterState.selectedCountryCode,
-                                    listing.id,
-                                    listing.latitude,
-                                    listing.longitude
-                                ) { distanceLabelFor(listing) }
-                                ListingCard(
-                                    listing = listing,
-                                    isSaved = listing.id in savedIds,
-                                    isOwnListing = listing.sellerId == currentUserId,
-                                    sellerProfile = sellersById[listing.sellerId],
-                                    distanceLabel = itemDistance,
-                                    onClick = { onListingClick(listing) },
-                                    onToggleSave = { onToggleSave(listing) },
-                                    modifier = Modifier.testTag("listing_card_" + listing.id)
+                        if (displayedListings.isEmpty()) {
+                            item(key = "empty_recent_feed") {
+                                Text(
+                                    text = "No listings were posted in the past 7 days. Check All listings for older advertisements.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp)
+                                        .testTag("recent_feed_empty_state")
                                 )
-                                if (categoryFeedCampaign != null &&
-                                    (index == 3 || (index == displayedListings.lastIndex && displayedListings.size < 4))
-                                ) {
-                                    AdvertisingCampaignBanner(
-                                        campaign = categoryFeedCampaign,
-                                        compact = true,
-                                        onClick = { openAdvertisingDestination(categoryFeedCampaign) }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = displayedListings,
+                                key = { _, listing -> listing.id },
+                                contentType = { _, _ -> "listing_card" }
+                            ) { index, listing ->
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    val itemDistance = remember(
+                                        filterState.userLatitude,
+                                        filterState.userLongitude,
+                                        filterState.selectedCountryCode,
+                                        listing.id,
+                                        listing.latitude,
+                                        listing.longitude
+                                    ) { distanceLabelFor(listing) }
+                                    ListingCard(
+                                        listing = listing,
+                                        isSaved = listing.id in savedIds,
+                                        isOwnListing = listing.sellerId == currentUserId,
+                                        sellerProfile = sellersById[listing.sellerId],
+                                        distanceLabel = itemDistance,
+                                        onClick = { onListingClick(listing) },
+                                        onToggleSave = { onToggleSave(listing) },
+                                        modifier = Modifier.testTag("listing_card_" + listing.id)
                                     )
+                                    if (categoryFeedCampaign != null &&
+                                        (index == 3 || (index == displayedListings.lastIndex && displayedListings.size < 4))
+                                    ) {
+                                        AdvertisingCampaignBanner(
+                                            campaign = categoryFeedCampaign,
+                                            compact = true,
+                                            onClick = { openAdvertisingDestination(categoryFeedCampaign) }
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (hasMoreListings) {
+                        if (hasMoreListings && displayedListings.isNotEmpty()) {
                             item(key = "load_more_footer", contentType = "load_more") {
                                 OutlinedButton(
                                     onClick = onLoadMore,

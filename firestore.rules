@@ -460,19 +460,22 @@ service cloud.firestore {
                        isValidId(listingId) &&
                        incoming().sellerId == request.auth.uid &&
                        incoming().inquiriesCount == 0 &&
+                       (!('verifiedInquiryCount' in incoming()) || incoming().verifiedInquiryCount == 0) &&
                        (!('sellerVerified' in incoming()) || incoming().sellerVerified == false) &&
                        (!('sellerRating' in incoming()) || incoming().sellerRating == 0) &&
                        (!('sellerReviewCount' in incoming()) || incoming().sellerReviewCount == 0) &&
                        isValidListingSellerBusinessBinding(incoming(), request.auth.uid) &&
                        isValidClientListingPromotion(incoming(), request.auth.uid) &&
                        incoming().keys().hasAll(['sellerId', 'sellerName', 'sellerAccountType', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'status', 'inquiriesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
                        resource.data.status != 'SOLD' &&
+                       resource.data.status != 'RESERVED' &&
+                       request.resource.data.status != 'RESERVED' &&
                        request.resource.data.sellerId == resource.data.sellerId &&
                        request.resource.data.createdAt == resource.data.createdAt &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
@@ -491,6 +494,18 @@ service cloud.firestore {
                           (promotionFieldsUnchanged(request.resource.data, resource.data) ||
                            isValidClientListingPromotion(request.resource.data, request.auth.uid)))
                        );
+
+      // Seller may manually mark an ACTIVE listing reserved, or release that
+      // manual reservation. No listing content, price, photo, or promotion
+      // fields can be changed while a listing is RESERVED.
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       resource.data.sellerId == request.auth.uid &&
+                       ((resource.data.status == 'ACTIVE' && request.resource.data.status == 'RESERVED') ||
+                        (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE')) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       request.resource.data.updatedAt is timestamp &&
+                       request.resource.data.updatedAt <= request.time;
 
       // Atomic buyer transaction sync paired with /orders/{listingId}_{buyerId}
       allow update: if isSignedIn() &&
@@ -523,14 +538,26 @@ service cloud.firestore {
                           getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'CANCELLED')
                        );
 
+      // A count increment must be committed in the same atomic write as a new
+      // conversation for this buyer/listing pair. A buyer can count once per listing.
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
-                       resource.data.status in ['ACTIVE', 'RESERVED'] &&
+                       resource.data.status == 'ACTIVE' &&
                        resource.data.sellerId != request.auth.uid &&
-                       request.resource.data.inquiriesCount == resource.data.inquiriesCount + 1 &&
+                       request.resource.data.verifiedInquiryCount is int &&
+                       request.resource.data.verifiedInquiryCount <= 1000000 &&
+                       request.resource.data.verifiedInquiryCount == resource.data.get('verifiedInquiryCount', 0) + 1 &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['inquiriesCount', 'updatedAt']);
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
+                       !exists(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
+                       existsAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.listingId == listingId &&
+                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.buyerId == request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.sellerId == resource.data.sellerId &&
+                       existsAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial) &&
+                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial).data.conversationId == listingId + '_' + request.auth.uid &&
+                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial).data.senderId == request.auth.uid;
 
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&

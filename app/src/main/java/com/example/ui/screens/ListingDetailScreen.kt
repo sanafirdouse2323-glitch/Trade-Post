@@ -243,7 +243,14 @@ fun ListingDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isOwnListing) {
-                        if (listing.statusEnum != ListingStatus.SOLD) {
+                        if (listing.statusEnum == ListingStatus.RESERVED) {
+                            Text(
+                                "Reserved — editing, price changes and promotion are unavailable until the reservation is resolved.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else if (listing.statusEnum != ListingStatus.SOLD) {
                             OutlinedButton(
                                 onClick = { showPromoteDialog = true },
                                 enabled = !isBusy,
@@ -497,8 +504,8 @@ fun ListingDetailScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.testTag("seller_inquiry_insight")
                                 ) {
-                                    val inquiryText = "${listing.inquiriesCount} neighbor ${if (listing.inquiriesCount == 1L) "inquiry" else "inquiries"}"
-                                    val hintText = if (listing.inquiriesCount == 0L) {
+                                    val inquiryText = "${listing.verifiedInquiryCount} neighbor ${if (listing.verifiedInquiryCount == 1L) "inquiry" else "inquiries"}"
+                                    val hintText = if (listing.verifiedInquiryCount == 0L) {
                                         "$inquiryText · Tip: Add brighter photos or drop price 10% to boost interest"
                                     } else {
                                         "$inquiryText received so far"
