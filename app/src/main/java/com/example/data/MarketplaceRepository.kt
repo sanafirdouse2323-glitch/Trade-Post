@@ -1330,6 +1330,7 @@ class MarketplaceRepository(
                 "oneTimePaidAmount" to 0.0,
                 "status" to if (initialStatus == ListingStatus.PENDING) ListingStatus.PENDING.name else ListingStatus.ACTIVE.name,
                 "inquiriesCount" to 0L,
+                "verifiedInquiryCount" to 0L,
                 "sellerVerified" to false,
                 "sellerRating" to 0.0,
                 "sellerReviewCount" to 0L,
@@ -2003,6 +2004,9 @@ class MarketplaceRepository(
         val convPath = "conversations/$conversationId"
         return try {
             require(listing.sellerId != buyerId) { "Cannot message yourself on your own listing." }
+            require(listing.statusEnum == ListingStatus.ACTIVE) {
+                "This listing is not accepting new inquiries."
+            }
             val cleanText = initialMessage.trim().take(500)
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanBuyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" }
@@ -2013,7 +2017,12 @@ class MarketplaceRepository(
             val existingConv = convRef.get().await()
             val isNewConversation = !existingConv.exists()
 
-            val msgRef = convRef.collection("messages").document()
+            val messagesRef = convRef.collection("messages")
+            val msgRef = if (isNewConversation) {
+                messagesRef.document("initial")
+            } else {
+                messagesRef.document()
+            }
             val msgPayload = mutableMapOf<String, Any>(
                 "conversationId" to conversationId,
                 "senderId" to buyerId,
@@ -2063,20 +2072,19 @@ class MarketplaceRepository(
                 batch.update(convRef, convUpdates)
             }
             batch.set(msgRef, msgPayload)
-            batch.commit().await()
-
-            if (isNewConversation) {
-                try {
-                    db.collection("listings").document(listing.id)
-                        .update(
-                            mapOf(
-                                "inquiriesCount" to FieldValue.increment(1L),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                } catch (_: Exception) {
-                }
+            if (isNewConversation && listing.statusEnum == ListingStatus.ACTIVE) {
+                // Count a first-time buyer inquiry atomically with the new conversation
+                // and its first message. Firestore rules verify the matching conversation
+                // is created in this same batch and that this buyer has not started one before.
+                batch.update(
+                    db.collection("listings").document(listing.id),
+                    mapOf(
+                        "verifiedInquiryCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
             }
+            batch.commit().await()
 
             Result.success(conversationId)
         } catch (e: CancellationException) {
@@ -2826,6 +2834,7 @@ class MarketplaceRepository(
                     "oneTimePaidAmount" to 0.0,
                     "status" to ListingStatus.ACTIVE.name,
                     "inquiriesCount" to 0L,
+                    "verifiedInquiryCount" to 0L,
                     "sellerVerified" to false,
                     "sellerRating" to 0.0,
                     "sellerReviewCount" to 0L,

@@ -519,11 +519,18 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
     })
   );
 
-  // Buyer increments inquiriesCount by +1 only
-  await assertSucceeds(
+  // Legacy inquiry counts and the new verified counter cannot be changed
+  // independently of a newly-created first inquiry conversation.
+  await assertFails(
     bobDb.collection("listings").doc("listing_1").update({
       inquiriesCount: 1,
       updatedAt: pastDate(2500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("listings").doc("listing_1").update({
+      verifiedInquiryCount: 1,
+      updatedAt: pastDate(2450),
     })
   );
 
@@ -1700,6 +1707,7 @@ test("Conversations & Account Deletion: validates listing sellerId/status, atomi
 test("Conversations unread counts & mark-read; Listings condition/expiresAt/PENDING/EXPIRED and admin moderation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
   const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
   const ts = pastDate(8000);
   const futureExpiry = new Date(Date.now() + 30 * 86400 * 1000);
@@ -1730,33 +1738,119 @@ test("Conversations unread counts & mark-read; Listings condition/expiresAt/PEND
       promoted: false,
       status: "ACTIVE",
       inquiriesCount: 0,
+      verifiedInquiryCount: 0,
       expiresAt: futureExpiry,
       createdAt: ts,
       updatedAt: ts,
     })
   );
 
-  // Buyer starts conversation setting sellerUnreadCount: 1, buyerUnreadCount: 0
+  // Buyer creates the conversation, first message and one inquiry count together.
   const convId = `listing_mod_1_${BOB_UID}`;
-  await assertSucceeds(
-    bobDb.collection("conversations").doc(convId).set({
-      listingId: "listing_mod_1",
-      listingTitle: "Road Bike 54cm",
-      listingPriceLabel: "$480",
-      listingCategory: "VEHICLES",
-      sellerId: ALICE_UID,
-      sellerName: "Alice",
-      buyerId: BOB_UID,
-      buyerName: "Bob",
+  const firstInquiryBatch = bobDb.batch();
+  firstInquiryBatch.set(bobDb.collection("conversations").doc(convId), {
+    listingId: "listing_mod_1",
+    listingTitle: "Road Bike 54cm",
+    listingPriceLabel: "$480",
+    listingCategory: "VEHICLES",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Is it still available?",
+    lastSenderId: BOB_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  firstInquiryBatch.set(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("initial"),
+    {
+      conversationId: convId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Is it still available?",
       participantUids: [BOB_UID, ALICE_UID],
-      lastMessageText: "Is it still available?",
-      lastSenderId: BOB_UID,
-      buyerUnreadCount: 0,
-      sellerUnreadCount: 1,
       createdAt: ts,
-      updatedAt: ts,
+    }
+  );
+  firstInquiryBatch.update(bobDb.collection("listings").doc("listing_mod_1"), {
+    verifiedInquiryCount: 1,
+    updatedAt: pastDate(7000),
+  });
+  await assertSucceeds(firstInquiryBatch.commit());
+
+  // The same buyer cannot increment a listing again without a new conversation.
+  await assertFails(
+    bobDb.collection("listings").doc("listing_mod_1").update({
+      verifiedInquiryCount: 2,
+      updatedAt: pastDate(6500),
     })
   );
+
+  // A conversation without its first message cannot increase Popular ranking.
+  const charlieConvId = `listing_mod_1_${CHARLIE_UID}`;
+  const emptyConversationBatch = charlieDb.batch();
+  emptyConversationBatch.set(charlieDb.collection("conversations").doc(charlieConvId), {
+    listingId: "listing_mod_1",
+    listingTitle: "Road Bike 54cm",
+    listingPriceLabel: "$480",
+    listingCategory: "VEHICLES",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: CHARLIE_UID,
+    buyerName: "Charlie",
+    participantUids: [CHARLIE_UID, ALICE_UID],
+    lastMessageText: "Can I view the bike?",
+    lastSenderId: CHARLIE_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  emptyConversationBatch.update(charlieDb.collection("listings").doc("listing_mod_1"), {
+    verifiedInquiryCount: 2,
+    updatedAt: pastDate(6200),
+  });
+  await assertFails(emptyConversationBatch.commit());
+
+  // A different buyer may add one additional genuine first-time inquiry.
+  const secondInquiryBatch = charlieDb.batch();
+  secondInquiryBatch.set(charlieDb.collection("conversations").doc(charlieConvId), {
+    listingId: "listing_mod_1",
+    listingTitle: "Road Bike 54cm",
+    listingPriceLabel: "$480",
+    listingCategory: "VEHICLES",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: CHARLIE_UID,
+    buyerName: "Charlie",
+    participantUids: [CHARLIE_UID, ALICE_UID],
+    lastMessageText: "Can I view the bike?",
+    lastSenderId: CHARLIE_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  secondInquiryBatch.set(
+    charlieDb.collection("conversations").doc(charlieConvId).collection("messages").doc("initial"),
+    {
+      conversationId: charlieConvId,
+      senderId: CHARLIE_UID,
+      senderName: "Charlie",
+      text: "Can I view the bike?",
+      participantUids: [CHARLIE_UID, ALICE_UID],
+      createdAt: ts,
+    }
+  );
+  secondInquiryBatch.update(charlieDb.collection("listings").doc("listing_mod_1"), {
+    verifiedInquiryCount: 2,
+    updatedAt: pastDate(6000),
+  });
+  await assertSucceeds(secondInquiryBatch.commit());
 
   // Seller cannot tamper with buyer's unread count via mark-read
   await assertFails(
@@ -1971,8 +2065,62 @@ test("Bidirectional block enforcement blocks chat & orders; RESERVED listing can
     });
   });
 
-  // Seller CANNOT delete a RESERVED listing
-  await assertFails(aliceDb.collection("listings").doc("listing_reserved_1").delete());
+  // Seller CANNOT delete or edit a RESERVED listing, or mark it sold outside
+  // the buyer/order completion transition.
+  const reservedRef = aliceDb.collection("listings").doc("listing_reserved_1");
+  await assertFails(reservedRef.delete());
+  await assertFails(reservedRef.update({
+    title: "Changed while reserved",
+    updatedAt: pastDate(8500),
+  }));
+  await assertFails(reservedRef.update({
+    status: "SOLD",
+    promoted: false,
+    promotionTier: "NONE",
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(8400),
+  }));
+  // Buyers cannot start a new conversation once an advertisement is reserved.
+  await assertFails(
+    bobDb.collection("conversations").doc(`listing_reserved_1_${BOB_UID}`).set({
+      listingId: "listing_reserved_1",
+      listingTitle: "Reserved Table",
+      listingPriceLabel: "€80",
+      listingCategory: "PRODUCTS",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, ALICE_UID],
+      lastMessageText: "Can I make an offer?",
+      lastSenderId: BOB_UID,
+      buyerUnreadCount: 0,
+      sellerUnreadCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  // A manual reservation may be released, but only through a status-only update.
+  await assertSucceeds(reservedRef.update({
+    status: "ACTIVE",
+    updatedAt: pastDate(8300),
+  }));
+
+  // Seller reservation controls still work, but only change status.
+  const manualReserveRef = aliceDb.collection("listings").doc("listing_blk_1");
+  await assertSucceeds(manualReserveRef.update({
+    status: "RESERVED",
+    updatedAt: pastDate(8200),
+  }));
+  await assertFails(manualReserveRef.update({
+    price: 30,
+    updatedAt: pastDate(8100),
+  }));
+  await assertSucceeds(manualReserveRef.update({
+    status: "ACTIVE",
+    updatedAt: pastDate(8000),
+  }));
 
   // Alice blocks Bob
   await assertSucceeds(

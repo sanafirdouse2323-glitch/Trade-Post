@@ -986,7 +986,10 @@ data class Listing(
     val premiumPaymentMode: String = PremiumPaymentMode.NONE.name,
     val oneTimePaidAmount: Double = 0.0,
     val status: String = ListingStatus.ACTIVE.name,
+    // Legacy inquiry counter retained for old documents; do not use it for popularity ranking.
     val inquiriesCount: Long = 0L,
+    // Incremented only atomically with creation of a buyer's first conversation for this listing.
+    val verifiedInquiryCount: Long = 0L,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val sellerVerified: Boolean = false,

@@ -293,7 +293,7 @@ private fun SellerAdManagementItem(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Status: ${item.statusEnum.label} · ${item.inquiriesCount} inquiries",
+                        text = "Status: ${item.statusEnum.label} · ${item.verifiedInquiryCount} inquiries",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -309,17 +309,19 @@ private fun SellerAdManagementItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedButton(
-                        onClick = onEditListing,
-                        enabled = !isBusy,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Edit", style = MaterialTheme.typography.labelSmall)
+                    if (item.statusEnum != ListingStatus.RESERVED) {
+                        OutlinedButton(
+                            onClick = onEditListing,
+                            enabled = !isBusy,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Edit", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
-                    if (item.statusEnum != ListingStatus.SOLD) {
+                    if (item.statusEnum != ListingStatus.SOLD && item.statusEnum != ListingStatus.RESERVED) {
                         OutlinedButton(
                             onClick = onBoostClick,
                             enabled = !isBusy,
@@ -358,7 +360,7 @@ private fun SellerAdManagementItem(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            if (item.statusEnum != ListingStatus.SOLD) {
+                            if (item.statusEnum != ListingStatus.SOLD && item.statusEnum != ListingStatus.RESERVED) {
                                 val nextStatus = if (item.statusEnum == ListingStatus.ACTIVE) {
                                     ListingStatus.PAUSED
                                 } else {
@@ -392,7 +394,10 @@ private fun SellerAdManagementItem(
                                     modifier = Modifier.testTag("studio_reserve_button_${item.id}")
                                 )
                             }
-                            if (item.price > 0.0 && item.statusEnum != ListingStatus.SOLD) {
+                            if (item.price > 0.0 &&
+                                item.statusEnum != ListingStatus.SOLD &&
+                                item.statusEnum != ListingStatus.RESERVED
+                            ) {
                                 DropdownMenuItem(
                                     text = { Text("Drop Price -10%") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.TrendingDown, contentDescription = null) },
@@ -412,20 +417,22 @@ private fun SellerAdManagementItem(
                                 },
                                 modifier = Modifier.testTag("studio_duplicate_button_${item.id}")
                             )
-                            DropdownMenuItem(
-                                text = { Text("Delete Ad", color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onDeleteClick()
-                                }
-                            )
+                            if (item.statusEnum != ListingStatus.RESERVED) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete Ad", color = MaterialTheme.colorScheme.error) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDeleteClick()
+                                    }
+                                )
+                            }
                         }
                     }
                 }

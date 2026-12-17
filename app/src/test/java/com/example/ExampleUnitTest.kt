@@ -46,6 +46,7 @@ import com.example.model.formatListingPrice
 import com.example.model.haversineDistanceKm
 import com.example.model.sanitizeDecimalInput
 import com.example.model.toSeoSlug
+import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
@@ -86,6 +87,55 @@ class ExampleUnitTest {
     @After
     fun tearDownDispatcher() {
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun recentFeed_includesOnlyListingsWithinTheRollingSevenDayWindow() {
+        val nowMillis = 1_700_000_000_000L
+        val cutoffSeconds = (nowMillis - MarketplaceFeedPolicy.RECENT_WINDOW_MILLIS) / 1000L
+        val nowSeconds = nowMillis / 1000L
+        val listings = listOf(
+            Listing(id = "today", createdAt = Timestamp(nowSeconds, 0)),
+            Listing(id = "at_cutoff", createdAt = Timestamp(cutoffSeconds, 0)),
+            Listing(id = "too_old", createdAt = Timestamp(cutoffSeconds - 1, 0)),
+            Listing(id = "future", createdAt = Timestamp(nowSeconds + 1, 0)),
+            Listing(id = "missing_timestamp")
+        )
+
+        val result = MarketplaceFeedPolicy.recentListings(listings, nowMillis)
+
+        assertEquals(listOf("today", "at_cutoff"), result.map { it.id })
+    }
+
+    @Test
+    fun popularFeed_usesFirstInquiryCountThenDateButNeverPaidPromotion() {
+        val olderPromoted = Listing(
+            id = "older_promoted",
+            verifiedInquiryCount = 5,
+            promoted = true,
+            createdAt = Timestamp(1_699_999_000L, 0)
+        )
+        val newerOrganic = Listing(
+            id = "newer_organic",
+            verifiedInquiryCount = 5,
+            promoted = false,
+            createdAt = Timestamp(1_699_999_500L, 0)
+        )
+        val mostContacted = Listing(
+            id = "most_contacted",
+            verifiedInquiryCount = 9,
+            promoted = false,
+            createdAt = Timestamp(1_699_998_000L, 0)
+        )
+
+        val result = MarketplaceFeedPolicy.popularListings(
+            listOf(olderPromoted, mostContacted, newerOrganic)
+        )
+
+        assertEquals(
+            listOf("most_contacted", "newer_organic", "older_promoted"),
+            result.map { it.id }
+        )
     }
 
     @Test
