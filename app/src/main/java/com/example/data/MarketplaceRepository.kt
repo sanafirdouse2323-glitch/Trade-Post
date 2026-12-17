@@ -1752,8 +1752,8 @@ class MarketplaceRepository(
             }
 
             val listingRef = db.collection("listings").document(listingId)
-            // Cascade-delete media & comments BEFORE deleting parent listing so subcollection rules can verify sellerId
-            runCatching { listingRef.collection("media").document("gallery").delete().await() }
+            // Keep gallery cleanup and parent deletion atomic so a failed media delete
+            // cannot be silently reported as a successful listing deletion.
             runCatching {
                 val commentsSnap = listingRef.collection("comments").get().await()
                 commentsSnap.documents.forEach { doc ->
@@ -1763,7 +1763,10 @@ class MarketplaceRepository(
             runCatching {
                 db.collection("users").document(uid).collection("saved").document(listingId).delete().await()
             }
-            listingRef.delete().await()
+            val deleteBatch = db.batch()
+            deleteBatch.delete(listingRef.collection("media").document("gallery"))
+            deleteBatch.delete(listingRef)
+            deleteBatch.commit().await()
             listingSnapshotCache.remove(listingId)
             Result.success(Unit)
         } catch (e: CancellationException) {
