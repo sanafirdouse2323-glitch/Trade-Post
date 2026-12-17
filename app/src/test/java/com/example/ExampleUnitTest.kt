@@ -32,6 +32,7 @@ import com.example.model.PromotionTier
 import com.example.model.ReportReason
 import com.example.model.ReportTargetType
 import com.example.model.ReviewReasonTag
+import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SafetyReport
 import com.example.model.SavedListing
@@ -1315,7 +1316,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         countryName: String,
         state: String,
         city: String,
-        locality: String
+        locality: String,
+        showLastSeen: Boolean
     ): Result<Unit> {
         sellers.update { list ->
             list.map {
@@ -1373,7 +1375,9 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         city: String,
         locality: String,
         bannerUrl: String,
-        logoUrl: String
+        logoUrl: String,
+        returnPolicy: String,
+        invoiceAvailable: Boolean
     ): Result<Unit> {
         val page = BusinessPage(
             id = uid,
@@ -1592,7 +1596,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         sentiment: ReviewSentiment,
         comment: String,
         listingTitle: String,
-        reasonTag: String
+        reasonTag: String,
+        reviewRole: ReviewRole
     ): Result<Unit> {
         if (throwOnReview) throw IllegalStateException("Unexpected review failure")
         val order = escrowOrders.value.firstOrNull { it.id == orderId }
@@ -1786,7 +1791,13 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         }
     }
 
-    override suspend fun advanceEscrowOrder(order: EscrowOrder, nextStatus: EscrowStatus, safeZoneName: String?): Result<Unit> {
+    override suspend fun advanceEscrowOrder(
+        order: EscrowOrder,
+        nextStatus: EscrowStatus,
+        safeZoneName: String?,
+        enteredPin: String?,
+        disputeReason: String
+    ): Result<Unit> {
         if (nextStatus == EscrowStatus.RELEASED && order.statusEnum != EscrowStatus.DELIVERED_CONFIRMED) {
             return Result.failure(IllegalStateException("Handover must be confirmed before completion"))
         }
