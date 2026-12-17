@@ -291,6 +291,25 @@ fun ListingDetailScreen(
                                 Text("Remove Sold Listing")
                             }
                         }
+                    } else if (listing.statusEnum == ListingStatus.RESERVED) {
+                        if (existingConversationId != null) {
+                            Button(
+                                onClick = { onOpenExistingChat(existingConversationId) },
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Open Existing Chat")
+                            }
+                        } else {
+                            Text(
+                                "Reserved — this advertisement is not accepting new offers or inquiries.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            )
+                        }
                     } else {
                         OutlinedButton(
                             onClick = {
@@ -347,7 +366,7 @@ fun ListingDetailScreen(
                 onRequestPhotosInChat = {
                     if (existingConversationId != null) {
                         onOpenExistingChat(existingConversationId)
-                    } else if (!isOwnListing) {
+                    } else if (!isOwnListing && listing.statusEnum == ListingStatus.ACTIVE) {
                         includeOfferInitially = false
                         showInquiryDialog = true
                     }

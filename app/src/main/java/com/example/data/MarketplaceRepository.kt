@@ -2004,6 +2004,9 @@ class MarketplaceRepository(
         val convPath = "conversations/$conversationId"
         return try {
             require(listing.sellerId != buyerId) { "Cannot message yourself on your own listing." }
+            require(listing.statusEnum == ListingStatus.ACTIVE) {
+                "This listing is not accepting new inquiries."
+            }
             val cleanText = initialMessage.trim().take(500)
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanBuyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" }
@@ -2831,7 +2834,7 @@ class MarketplaceRepository(
                     "oneTimePaidAmount" to 0.0,
                     "status" to ListingStatus.ACTIVE.name,
                     "inquiriesCount" to 0L,
-                "verifiedInquiryCount" to 0L,
+                    "verifiedInquiryCount" to 0L,
                     "sellerVerified" to false,
                     "sellerRating" to 0.0,
                     "sellerReviewCount" to 0L,

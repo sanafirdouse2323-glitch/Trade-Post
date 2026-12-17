@@ -2081,6 +2081,26 @@ test("Bidirectional block enforcement blocks chat & orders; RESERVED listing can
     oneTimePaidAmount: 0,
     updatedAt: pastDate(8400),
   }));
+  // Buyers cannot start a new conversation once an advertisement is reserved.
+  await assertFails(
+    bobDb.collection("conversations").doc(`listing_reserved_1_${BOB_UID}`).set({
+      listingId: "listing_reserved_1",
+      listingTitle: "Reserved Table",
+      listingPriceLabel: "€80",
+      listingCategory: "PRODUCTS",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      participantUids: [BOB_UID, ALICE_UID],
+      lastMessageText: "Can I make an offer?",
+      lastSenderId: BOB_UID,
+      buyerUnreadCount: 0,
+      sellerUnreadCount: 1,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
   // A manual reservation may be released, but only through a status-only update.
   await assertSucceeds(reservedRef.update({
     status: "ACTIVE",

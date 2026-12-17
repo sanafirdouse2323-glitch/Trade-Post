@@ -721,7 +721,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['listingId', 'listingTitle', 'listingPriceLabel', 'listingCategory', 'sellerId', 'sellerName', 'buyerId', 'buyerName', 'participantUids', 'lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status in ['ACTIVE', 'RESERVED'] &&
+                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
                        isNotBlockedPair(request.auth.uid, incoming().sellerId);
 
       allow update: if isSignedIn() &&
