@@ -1028,7 +1028,7 @@ data class Listing(
         val base = statusEnum
         val expMs = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
         return if (
-            base in listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED) &&
+            (base == ListingStatus.ACTIVE || base == ListingStatus.PAUSED) &&
             expMs != null &&
             expMs <= nowMillis
         ) {
