@@ -108,6 +108,8 @@ import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.PostedWithin
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
+import com.example.ui.state.filterRecentListings
+import com.example.ui.state.rankPopularListings
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -667,12 +669,22 @@ fun DiscoverScreen(
                                         }
                                     }
                                 }
+                                Text(
+                                    text = when (activeFeedTab) {
+                                        HomeFeedTab.ALL -> "Browse all active listings."
+                                        HomeFeedTab.RECENT -> "Listings posted in the last 7 days."
+                                        HomeFeedTab.NEARBY -> "Closest listings first when your location is available."
+                                        HomeFeedTab.POPULAR -> "Sorted by recorded buyer inquiries; sponsored placement does not affect this order."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
 
                         val displayedListings = when (activeFeedTab) {
                             HomeFeedTab.ALL -> listings
-                            HomeFeedTab.RECENT -> listings.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                            HomeFeedTab.RECENT -> filterRecentListings(listings, System.currentTimeMillis())
                             HomeFeedTab.NEARBY -> {
                                 val uLat = filterState.userLatitude
                                 val uLon = filterState.userLongitude
@@ -690,11 +702,9 @@ fun DiscoverScreen(
                                     listings
                                 }
                             }
-                            HomeFeedTab.POPULAR -> listings.sortedWith(
-                                compareByDescending<Listing> { it.inquiriesCount }
-                                    .thenByDescending { it.promoted }
-                                    .thenByDescending { it.createdAt?.seconds ?: 0L }
-                            )
+                            // Popular is an organic inquiry-count ranking; paid promotion is surfaced separately.
+                            // This ranks the listings currently loaded by the paginated feed, not the whole catalogue.
+                            HomeFeedTab.POPULAR -> rankPopularListings(listings)
                         }
 
                         item(key = "discover_count_row") {
@@ -721,29 +731,62 @@ fun DiscoverScreen(
                             }
                         }
 
-                        items(
-                            items = displayedListings,
-                            key = { it.id },
-                            contentType = { "listing_card" }
-                        ) { listing ->
-                            val itemDistance = remember(
-                                filterState.userLatitude,
-                                filterState.userLongitude,
-                                filterState.selectedCountryCode,
-                                listing.id,
-                                listing.latitude,
-                                listing.longitude
-                            ) { distanceLabelFor(listing) }
-                            ListingCard(
-                                listing = listing,
-                                isSaved = listing.id in savedIds,
-                                isOwnListing = listing.sellerId == currentUserId,
-                                sellerProfile = sellersById[listing.sellerId],
-                                distanceLabel = itemDistance,
-                                onClick = { onListingClick(listing) },
-                                onToggleSave = { onToggleSave(listing) },
-                                modifier = Modifier.testTag("listing_card_${listing.id}")
-                            )
+                        if (displayedListings.isEmpty()) {
+                            item(key = "empty_feed_tab", contentType = "empty_state") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (activeFeedTab == HomeFeedTab.RECENT) {
+                                            "No listings posted in the last 7 days."
+                                        } else {
+                                            "No listings match this feed yet."
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Try another feed or adjust your filters.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(onClick = {
+                                        activeFeedTab = HomeFeedTab.ALL
+                                        onClearFilters()
+                                    }) {
+                                        Text("Show all listings")
+                                    }
+                                }
+                            }
+                        } else {
+                            items(
+                                items = displayedListings,
+                                key = { it.id },
+                                contentType = { "listing_card" }
+                            ) { listing ->
+                                val itemDistance = remember(
+                                    filterState.userLatitude,
+                                    filterState.userLongitude,
+                                    filterState.selectedCountryCode,
+                                    listing.id,
+                                    listing.latitude,
+                                    listing.longitude
+                                ) { distanceLabelFor(listing) }
+                                ListingCard(
+                                    listing = listing,
+                                    isSaved = listing.id in savedIds,
+                                    isOwnListing = listing.sellerId == currentUserId,
+                                    sellerProfile = sellersById[listing.sellerId],
+                                    distanceLabel = itemDistance,
+                                    onClick = { onListingClick(listing) },
+                                    onToggleSave = { onToggleSave(listing) },
+                                    modifier = Modifier.testTag("listing_card_${listing.id}")
+                                )
+                            }
                         }
 
                         if (hasMoreListings) {
