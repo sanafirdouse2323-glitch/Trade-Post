@@ -652,6 +652,11 @@ interface TradePostDao {
         listingId: String,
         updatedAtMillis: Long
     ): Boolean {
+        val listing = getListingById(listingId) ?: error("Listing no longer exists.")
+        check(
+            listing.status == ListingStatus.ACTIVE.name &&
+                (listing.expiresAtMillis == null || listing.expiresAtMillis > updatedAtMillis)
+        ) { "This listing is not accepting new inquiries." }
         val existing = getConversationById(conversation.id)
         upsertConversation(
             conversation.copy(
