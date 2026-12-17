@@ -22,6 +22,7 @@ import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.Listing
+import com.example.model.ListingStatus
 import com.example.model.ListingComment
 import com.example.model.ProfileReview
 import com.example.model.SafetyReport
