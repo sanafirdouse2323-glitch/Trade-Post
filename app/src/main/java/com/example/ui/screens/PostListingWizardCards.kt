@@ -215,7 +215,7 @@ internal fun PostListingPreviewAndSafetyCard(
                 if (showExpirySelector) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text(if (previewListing.id == "preview") "Listing Duration" else "Renew Listing For", style = MaterialTheme.typography.labelLarge)
+                        Text("Listing Duration", style = MaterialTheme.typography.labelLarge)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(30 to "30 Days", 60 to "60 Days", 90 to "90 Days").forEach { (days, label) ->
