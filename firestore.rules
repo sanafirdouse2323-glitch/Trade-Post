@@ -635,7 +635,7 @@ service cloud.firestore {
                          isValidId(mediaId) &&
                          exists(/databases/$(database)/documents/listings/$(listingId)) &&
                          get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid &&
-                         get(/databases/$(database)/documents/listings/$(listingId)).data.status not in ['RESERVED', 'SOLD'];
+                         get(/databases/$(database)/documents/listings/$(listingId)).data.status != 'RESERVED';
       }
     }
 
