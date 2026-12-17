@@ -1835,12 +1835,14 @@ class LocalMarketplaceRepository(
 
     override suspend fun setAwayMode(pauseAll: Boolean): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val fromStatus = if (pauseAll) ListingStatus.ACTIVE.name else ListingStatus.PAUSED.name
-            val toStatus = if (pauseAll) ListingStatus.PAUSED.name else ListingStatus.ACTIVE.name
-            val own = dao.getListingsBySeller(localUserId).filter { it.status == fromStatus }
+            val fromStatus = if (pauseAll) ListingStatus.ACTIVE else ListingStatus.PAUSED
+            val toStatus = if (pauseAll) ListingStatus.PAUSED else ListingStatus.ACTIVE
+            val own = dao.getListingsBySeller(localUserId).filter {
+                it.status == fromStatus.name && it.toModel().effectiveStatusEnum() == fromStatus
+            }
             val now = System.currentTimeMillis()
             if (own.isNotEmpty()) {
-                dao.upsertListings(own.map { it.copy(status = toStatus, updatedAtMillis = now) })
+                dao.upsertListings(own.map { it.copy(status = toStatus.name, updatedAtMillis = now) })
             }
             own.size
         }
@@ -1899,9 +1901,8 @@ class LocalMarketplaceRepository(
             val now = System.currentTimeMillis()
             val existing = dao.getListingById(listingId) ?: error("Listing not found")
             require(
-                existing.status !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name) &&
-                    existing.toModel().effectiveStatusEnum() != ListingStatus.EXPIRED
-            ) { "Only non-expired listings can be promoted." }
+                existing.toModel().effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED)
+            ) { "Only non-expired active or paused listings can be promoted." }
 
             if (payOneTime) {
                 val paid = tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry)
