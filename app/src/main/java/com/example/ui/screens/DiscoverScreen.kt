@@ -99,6 +99,7 @@ import com.example.model.AdvertisingCampaign
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
+import com.example.model.ListingStatus
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
@@ -638,7 +639,10 @@ fun DiscoverScreen(
 
                 is UiState.Success -> {
                     val listings = listingsState.data
-                    if (listings.isEmpty()) {
+                    val marketplaceListings = listings.filter {
+                        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+                    }
+                    if (marketplaceListings.isEmpty()) {
                         item(key = "empty_discover_state", contentType = "empty_state") {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -686,7 +690,7 @@ fun DiscoverScreen(
                             filterState.onlySaved ||
                             filterState.maxDistanceKm != null ||
                             filterState.attributeFilters.isNotEmpty()
-                        val promoted = listings.filter { it.promoted }
+                        val promoted = marketplaceListings.filter { it.promoted }
                         val showFeaturedStrip = filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
                             !filterState.hasCategoryHierarchyFilter &&
@@ -780,26 +784,26 @@ fun DiscoverScreen(
                         }
 
                         val displayedListings = when (activeFeedTab) {
-                            HomeFeedTab.ALL -> listings
-                            HomeFeedTab.RECENT -> MarketplaceFeedPolicy.recentListings(listings)
+                            HomeFeedTab.ALL -> marketplaceListings
+                            HomeFeedTab.RECENT -> MarketplaceFeedPolicy.recentListings(marketplaceListings)
                             HomeFeedTab.NEARBY -> {
                                 val uLat = filterState.userLatitude
                                 val uLon = filterState.userLongitude
                                 if (uLat != null && uLon != null) {
-                                    val withCoords = listings.filter { it.latitude != null && it.longitude != null }
+                                    val withCoords = marketplaceListings.filter { it.latitude != null && it.longitude != null }
                                         .sortedBy { haversineDistanceKm(uLat, uLon, it.latitude!!, it.longitude!!) }
-                                    val withoutCoords = listings.filter { it.latitude == null || it.longitude == null }
+                                    val withoutCoords = marketplaceListings.filter { it.latitude == null || it.longitude == null }
                                     withCoords + withoutCoords
                                 } else if (!filterState.selectedCity.isNullOrBlank()) {
-                                    listings.sortedByDescending {
+                                    marketplaceListings.sortedByDescending {
                                         it.city.equals(filterState.selectedCity, ignoreCase = true) ||
                                             it.locationName.contains(filterState.selectedCity, ignoreCase = true)
                                     }
                                 } else {
-                                    listings
+                                    marketplaceListings
                                 }
                             }
-                            HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(listings)
+                            HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(marketplaceListings)
                         }
 
                         item(key = "discover_count_row") {
@@ -827,16 +831,46 @@ fun DiscoverScreen(
                         }
 
                         if (displayedListings.isEmpty()) {
-                            item(key = "empty_recent_feed") {
-                                Text(
-                                    text = "No listings were posted in the past 7 days. Check All listings for older advertisements.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            item(key = "empty_feed_results") {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 24.dp)
-                                        .testTag("recent_feed_empty_state")
-                                )
+                                        .padding(vertical = 24.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = when (activeFeedTab) {
+                                            HomeFeedTab.RECENT -> "No recent listings. Check All for older advertisements."
+                                            HomeFeedTab.POPULAR -> "No listings are available to rank yet."
+                                            HomeFeedTab.NEARBY -> "No nearby listings are available yet."
+                                            HomeFeedTab.ALL -> "No listings match this feed."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("recent_feed_empty_state")
+                                    )
+                                    if (hasMoreListings) {
+                                        OutlinedButton(
+                                            onClick = onLoadMore,
+                                            enabled = !isLoadingMore,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("load_more_listings_button_empty_feed")
+                                        ) {
+                                            if (isLoadingMore) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp
+                                                )
+                                                Spacer(Modifier.width(8.dp))
+                                            }
+                                            Text(if (isLoadingMore) "Loading more..." else "Load more listings")
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             itemsIndexed(

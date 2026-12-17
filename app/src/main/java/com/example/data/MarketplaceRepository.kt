@@ -1356,6 +1356,14 @@ class MarketplaceRepository(
 
             val batch = db.batch()
             batch.set(docRef, payload)
+            batch.set(
+                docRef.collection("media").document("gallery"),
+                mapOf(
+                    "listingId" to docRef.id,
+                    "photoUrls" to cleanPhotos,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
             val sellerUpdates = mutableMapOf<String, Any>(
                 "lastSeenAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1383,17 +1391,6 @@ class MarketplaceRepository(
                 )
             }
             batch.commit().await()
-            if (cleanPhotos.isNotEmpty()) {
-                runCatching {
-                    docRef.collection("media").document("gallery").set(
-                        mapOf(
-                            "listingId" to docRef.id,
-                            "photoUrls" to cleanPhotos,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                }
-            }
             savePrivateExactLocation(uid, latitude, longitude)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -1490,21 +1487,18 @@ class MarketplaceRepository(
                 updates["longitude"] = pubLon
             }
             val listingRef = db.collection("listings").document(listingId)
-            listingRef.update(updates).await()
             val mediaRef = listingRef.collection("media").document("gallery")
-            runCatching {
-                if (cleanPhotos.isNotEmpty()) {
-                    mediaRef.set(
-                        mapOf(
-                            "listingId" to listingId,
-                            "photoUrls" to cleanPhotos,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                } else {
-                    mediaRef.delete().await()
-                }
-            }
+            val batch = db.batch()
+            batch.update(listingRef, updates)
+            batch.set(
+                mediaRef,
+                mapOf(
+                    "listingId" to listingId,
+                    "photoUrls" to cleanPhotos,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1519,6 +1513,25 @@ class MarketplaceRepository(
         return try {
             requireUserId()
             require(listingId.isNotBlank()) { "Listing ID required" }
+            val listingSnapshot = db.collection("listings").document(listingId).get().await()
+            require(listingSnapshot.exists()) { "Listing not found." }
+            val currentStatus = listingSnapshot.getString("status") ?: ListingStatus.ACTIVE.name
+            val expiresAt = listingSnapshot.getTimestamp("expiresAt")
+            val isExpiredActiveOrPaused =
+                currentStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) &&
+                    expiresAt != null &&
+                    expiresAt.toDate().time <= System.currentTimeMillis()
+            require(currentStatus != ListingStatus.SOLD.name) { "Sold listings cannot be reactivated." }
+            require(currentStatus != ListingStatus.EXPIRED.name || nextStatus == ListingStatus.SOLD) {
+                "Expired listings must be renewed before they can be reactivated."
+            }
+            require(
+                (currentStatus != ListingStatus.RESERVED.name || nextStatus == ListingStatus.ACTIVE.name) &&
+                    (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE.name)
+            ) { "This reservation status change is not allowed." }
+            require(!isExpiredActiveOrPaused || nextStatus == ListingStatus.SOLD) {
+                "This listing has expired. Edit it and set a new expiry before changing its status."
+            }
             val updates = mutableMapOf<String, Any>(
                 "status" to nextStatus.name,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1549,7 +1562,15 @@ class MarketplaceRepository(
                 .whereEqualTo("sellerId", uid)
                 .get()
                 .await()
-            val targets = snap.documents.filter { it.getString("status") == fromStatus }
+            val nowMillis = System.currentTimeMillis()
+            val targets = snap.documents.filter { doc ->
+                if (doc.getString("status") != fromStatus) {
+                    false
+                } else {
+                    val expiresAt = doc.getTimestamp("expiresAt")
+                    expiresAt == null || expiresAt.toDate().time > nowMillis
+                }
+            }
             for (chunk in targets.chunked(400)) {
                 val batch = db.batch()
                 chunk.forEach { doc ->
@@ -1580,6 +1601,20 @@ class MarketplaceRepository(
             val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
             val docRef = db.collection("listings").document(listingId)
             val existingSnap = docRef.get().await()
+            val currentStatus = existingSnap.getString("status") ?: ListingStatus.ACTIVE.name
+            val expiresAt = existingSnap.getTimestamp("expiresAt")
+            require(currentStatus !in listOf(
+                ListingStatus.RESERVED.name,
+                ListingStatus.SOLD.name,
+                ListingStatus.EXPIRED.name
+            )) {
+                "Reserved, sold or expired listings cannot have their price changed."
+            }
+            require(
+                currentStatus !in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) ||
+                    expiresAt == null ||
+                    expiresAt.toDate().time > System.currentTimeMillis()
+            ) { "This listing has expired. Set a new expiry before changing its price." }
             val oldPrice = existingSnap.getDouble("price")
             val oldPrev = existingSnap.getDouble("previousPrice")
             val updates = mutableMapOf<String, Any>(
@@ -1638,6 +1673,14 @@ class MarketplaceRepository(
         val path = "listings/$listingId"
         return try {
             require(tier != PromotionTier.NONE) { "Select a promotion tier" }
+            val listingSnap = db.collection("listings").document(listingId).get().await()
+            require(listingSnap.exists()) { "Listing not found." }
+            val listingStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
+            val listingExpiresAt = listingSnap.getTimestamp("expiresAt")
+            require(
+                listingStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) &&
+                    (listingExpiresAt == null || listingExpiresAt.toDate().time > System.currentTimeMillis())
+            ) { "Only non-expired active or paused listings can be promoted." }
             val resolvedCountry = countryCode.trim().uppercase().ifBlank {
                 sellerProfile.countryCode.ifBlank { MarketplaceRegions.defaultCountryCode() }
             }
@@ -1724,8 +1767,8 @@ class MarketplaceRepository(
             }
 
             val listingRef = db.collection("listings").document(listingId)
-            // Cascade-delete media & comments BEFORE deleting parent listing so subcollection rules can verify sellerId
-            runCatching { listingRef.collection("media").document("gallery").delete().await() }
+            // Keep gallery cleanup and parent deletion atomic so a failed media delete
+            // cannot be silently reported as a successful listing deletion.
             runCatching {
                 val commentsSnap = listingRef.collection("comments").get().await()
                 commentsSnap.documents.forEach { doc ->
@@ -1735,7 +1778,10 @@ class MarketplaceRepository(
             runCatching {
                 db.collection("users").document(uid).collection("saved").document(listingId).delete().await()
             }
-            listingRef.delete().await()
+            val deleteBatch = db.batch()
+            deleteBatch.delete(listingRef.collection("media").document("gallery"))
+            deleteBatch.delete(listingRef)
+            deleteBatch.commit().await()
             listingSnapshotCache.remove(listingId)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2004,7 +2050,7 @@ class MarketplaceRepository(
         val convPath = "conversations/$conversationId"
         return try {
             require(listing.sellerId != buyerId) { "Cannot message yourself on your own listing." }
-            require(listing.statusEnum == ListingStatus.ACTIVE) {
+            require(listing.effectiveStatusEnum() == ListingStatus.ACTIVE) {
                 "This listing is not accepting new inquiries."
             }
             val cleanText = initialMessage.trim().take(500)
@@ -2272,6 +2318,10 @@ class MarketplaceRepository(
                 val currentStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
                 require(currentStatus == ListingStatus.ACTIVE.name) {
                     "This listing is already reserved or sold."
+                }
+                val expiresAt = listingSnap.getTimestamp("expiresAt")
+                require(expiresAt == null || expiresAt.toDate().time > System.currentTimeMillis()) {
+                    "This listing has expired."
                 }
                 val buyerProtection = listingSnap.getBoolean("buyerProtectionEnabled") ?: true
                 require(buyerProtection) {

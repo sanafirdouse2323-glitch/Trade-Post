@@ -1640,8 +1640,7 @@ class LocalMarketplaceRepository(
             val resolvedExpiresAtMillis = expiresAt?.let { it.seconds * 1000L }
                 ?: (now + 30L * 24L * 3600L * 1000L)
             val showLastSeen = profile.showLastSeen
-            dao.upsertListing(
-                ListingEntity(
+            val createdListing = ListingEntity(
                     id = newId,
                     sellerId = localUserId,
                     sellerName = sellerName,
@@ -1672,6 +1671,7 @@ class LocalMarketplaceRepository(
                     oneTimePaidAmount = 0.0,
                     status = if (initialStatus == ListingStatus.PENDING) ListingStatus.PENDING.name else ListingStatus.ACTIVE.name,
                     inquiriesCount = 0L,
+                    verifiedInquiryCount = 0L,
                     latitude = obfuscated?.first ?: profile.latitude,
                     longitude = obfuscated?.second ?: profile.longitude,
                     sellerVerified = false,
@@ -1683,16 +1683,16 @@ class LocalMarketplaceRepository(
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )
-            )
-            if (cleanPhotos.isNotEmpty()) {
-                dao.upsertListingMedia(
+            dao.upsertListingWithGallery(
+                createdListing,
+                cleanPhotos.takeIf { it.isNotEmpty() }?.let {
                     ListingMediaEntity(
                         listingId = newId,
-                        photoUrls = cleanPhotos,
+                        photoUrls = it,
                         updatedAtMillis = now
                     )
-                )
-            }
+                }
+            )
 
             dao.upsertSellerProfile(
                 profile.copy(
@@ -1753,6 +1753,9 @@ class LocalMarketplaceRepository(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getListingById(listingId) ?: error("Listing not found")
+            require(existing.status !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name)) {
+                "Reserved or sold listings cannot be edited."
+            }
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
             val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
             val cleanCondition = condition.trim().take(40)
@@ -1770,8 +1773,7 @@ class LocalMarketplaceRepository(
             val profile = dao.getSellerProfile(localUserId)
             val showLastSeen = profile?.showLastSeen ?: true
             val now = System.currentTimeMillis()
-            dao.upsertListing(
-                existing.copy(
+            val updatedListing = existing.copy(
                     title = clean.title,
                     description = clean.description,
                     category = category.name,
@@ -1799,18 +1801,16 @@ class LocalMarketplaceRepository(
                     sellerLastSeenAtMillis = if (showLastSeen) now else 0L,
                     updatedAtMillis = now
                 )
-            )
-            if (cleanPhotos.isNotEmpty()) {
-                dao.upsertListingMedia(
+            dao.upsertListingWithGallery(
+                updatedListing,
+                cleanPhotos.takeIf { it.isNotEmpty() }?.let {
                     ListingMediaEntity(
                         listingId = listingId,
-                        photoUrls = cleanPhotos,
+                        photoUrls = it,
                         updatedAtMillis = now
                     )
-                )
-            } else {
-                dao.deleteListingMedia(listingId)
-            }
+                }
+            )
         }
     }
 
@@ -1818,6 +1818,15 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val currentStatus = existing.toModel().effectiveStatusEnum()
+                require(currentStatus != ListingStatus.SOLD) { "Sold listings cannot be reactivated." }
+                require(
+                    (currentStatus != ListingStatus.RESERVED || nextStatus == ListingStatus.ACTIVE) &&
+                        (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE)
+                ) { "This reservation status change is not allowed." }
+                require(
+                    nextStatus == ListingStatus.SOLD || currentStatus != ListingStatus.EXPIRED
+                ) { "This listing has expired. Edit it and set a new expiry before reactivating it." }
                 val isSold = nextStatus == ListingStatus.SOLD
                 dao.upsertListing(
                     existing.copy(
@@ -1834,12 +1843,14 @@ class LocalMarketplaceRepository(
 
     override suspend fun setAwayMode(pauseAll: Boolean): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val fromStatus = if (pauseAll) ListingStatus.ACTIVE.name else ListingStatus.PAUSED.name
-            val toStatus = if (pauseAll) ListingStatus.PAUSED.name else ListingStatus.ACTIVE.name
-            val own = dao.getListingsBySeller(localUserId).filter { it.status == fromStatus }
+            val fromStatus = if (pauseAll) ListingStatus.ACTIVE else ListingStatus.PAUSED
+            val toStatus = if (pauseAll) ListingStatus.PAUSED else ListingStatus.ACTIVE
+            val own = dao.getListingsBySeller(localUserId).filter {
+                it.status == fromStatus.name && it.toModel().effectiveStatusEnum() == fromStatus
+            }
             val now = System.currentTimeMillis()
             if (own.isNotEmpty()) {
-                dao.upsertListings(own.map { it.copy(status = toStatus, updatedAtMillis = now) })
+                dao.upsertListings(own.map { it.copy(status = toStatus.name, updatedAtMillis = now) })
             }
             own.size
         }
@@ -1849,6 +1860,10 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
+                val currentStatus = existing.toModel().effectiveStatusEnum()
+                require(currentStatus !in listOf(ListingStatus.RESERVED, ListingStatus.SOLD, ListingStatus.EXPIRED)) {
+                    "Reserved, sold or expired listings cannot have their price changed."
+                }
                 val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
                 val nextPrev = when {
                     cleanPrice < existing.price && existing.price > 0.0 -> existing.price
@@ -1893,6 +1908,10 @@ class LocalMarketplaceRepository(
                 MarketplaceRegions.currencyCodeForCountry(resolvedCountry)
             }
             val now = System.currentTimeMillis()
+            val existing = dao.getListingById(listingId) ?: error("Listing not found")
+            require(
+                existing.toModel().effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED)
+            ) { "Only non-expired active or paused listings can be promoted." }
 
             if (payOneTime) {
                 val paid = tier.localizedOneTimeAmount(resolvedCurrency, resolvedCountry)
@@ -1917,7 +1936,6 @@ class LocalMarketplaceRepository(
             require(profile.promoCredits >= tier.creditCost) {
                 "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
             }
-            val existing = dao.getListingById(listingId) ?: error("Listing not found")
             dao.upsertListing(
                 existing.copy(
                     promotionTier = tier.name,
@@ -1946,10 +1964,7 @@ class LocalMarketplaceRepository(
             require(activeOrderCount == 0) {
                 "Cannot delete listing while a Safe-Meetup order is active or disputed."
             }
-            dao.deleteListingMedia(listingId)
-            dao.deleteCommentsForListing(listingId)
-            dao.deleteSavedListingsByListingId(listingId)
-            dao.deleteListingById(listingId)
+            dao.deleteListingWithRelatedData(listingId)
         }
     }
 
@@ -2162,10 +2177,12 @@ class LocalMarketplaceRepository(
             val convId = "${listing.id}_$localUserId"
             val now = System.currentTimeMillis()
             val participants = listOf(localUserId, listing.sellerId)
-            val existingConv = dao.getConversationById(convId)
+            val storedListing = dao.getListingById(listing.id) ?: error("Listing no longer exists.")
+            require(storedListing.toModel().effectiveStatusEnum() == ListingStatus.ACTIVE) {
+                "This listing is not accepting new inquiries."
+            }
 
-            dao.upsertConversation(
-                ConversationEntity(
+            val conversation = ConversationEntity(
                     id = convId,
                     listingId = listing.id,
                     listingTitle = listing.title.take(100),
@@ -2178,16 +2195,14 @@ class LocalMarketplaceRepository(
                     participantUids = participants,
                     lastMessageText = cleanText,
                     lastSenderId = localUserId,
-                    offerAmount = cleanOffer ?: existingConv?.offerAmount,
+                    offerAmount = cleanOffer,
                     buyerUnreadCount = 0,
-                    sellerUnreadCount = (existingConv?.sellerUnreadCount ?: 0) + 1,
-                    createdAtMillis = existingConv?.createdAtMillis ?: now,
+                    sellerUnreadCount = 1,
+                    createdAtMillis = now,
                     updatedAtMillis = now
                 )
-            )
 
-            dao.insertMessage(
-                ChatMessageEntity(
+            val message = ChatMessageEntity(
                     id = "msg_${UUID.randomUUID().toString().take(12)}",
                     conversationId = convId,
                     senderId = localUserId,
@@ -2197,7 +2212,7 @@ class LocalMarketplaceRepository(
                     participantUids = participants,
                     createdAtMillis = now
                 )
-            )
+            dao.saveInquiryAndCount(conversation, message, listing.id, now)
             convId
         }
     }
@@ -2314,8 +2329,8 @@ class LocalMarketplaceRepository(
         runCatching {
             require(listing.sellerId != localUserId) { "Sellers cannot start buyer protection on their own listing." }
             val liveListing = dao.getListingById(listing.id) ?: error("Listing no longer exists.")
-            require(liveListing.status == ListingStatus.ACTIVE.name) {
-                "This listing is already reserved or sold."
+            require(liveListing.toModel().effectiveStatusEnum() == ListingStatus.ACTIVE) {
+                "This listing is unavailable or has expired."
             }
             require(liveListing.buyerProtectionEnabled) {
                 "Safe-Meetup Order Tracker is disabled by the seller for this listing."

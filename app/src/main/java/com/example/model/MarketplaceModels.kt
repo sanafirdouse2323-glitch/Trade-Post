@@ -1026,8 +1026,12 @@ data class Listing(
     val statusEnum: ListingStatus get() = safeEnum(status, ListingStatus.ACTIVE)
     fun effectiveStatusEnum(nowMillis: Long = System.currentTimeMillis()): ListingStatus {
         val base = statusEnum
-        val expMs = expiresAt?.let { it.seconds * 1000L }
-        return if (base == ListingStatus.ACTIVE && expMs != null && expMs < nowMillis) {
+        val expMs = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+        return if (
+            (base == ListingStatus.ACTIVE || base == ListingStatus.PAUSED) &&
+            expMs != null &&
+            expMs <= nowMillis
+        ) {
             ListingStatus.EXPIRED
         } else {
             base

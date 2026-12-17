@@ -31,6 +31,7 @@ import com.example.auth.signOut
 import com.example.location.LocationHelper
 import com.example.model.EscrowStatus
 import com.example.model.ListingCategory
+import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ReportTargetType
@@ -318,12 +319,17 @@ internal fun ListingDetailRoute(
         ?.firstOrNull { it.listingId == listing.id && it.buyerId == currentUserId }
         ?.id
     val otherSellerListings = remember(activeList, listing) {
-        activeList.filter { it.sellerId == listing.sellerId && it.id != listing.id }
+        activeList.filter {
+            it.id != listing.id &&
+                it.sellerId == listing.sellerId &&
+                it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+        }
     }
     val relatedListings = remember(activeList, listing, blockedIds) {
         activeList.filter {
             it.id != listing.id &&
                 it.sellerId !in blockedIds &&
+                it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED) &&
                 (it.categoryEnum == listing.categoryEnum || it.countryCode == listing.countryCode)
         }.take(6)
     }
@@ -467,7 +473,9 @@ internal fun PostListingRoute(
     val onDevicePhotoReports by aiViewModel.onDevicePhotoReportsState.collectAsStateWithLifecycle()
     val photoAssistanceState by aiViewModel.photoAssistanceState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
+        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+    }
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
     val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
     val duplicateFrom = if (existing == null && duplicateId != null) myList.firstOrNull { it.id == duplicateId } else null
@@ -799,7 +807,9 @@ internal fun StorefrontRoute(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val aiSellerTrustState by aiViewModel.sellerTrustState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
+        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+    }
     val sellerListings = remember(allActive, sellerId) {
         allActive.filter { it.sellerId == sellerId }
     }
@@ -1044,7 +1054,9 @@ internal fun AiStudioRoute(
     val aiMeetupAgentState by aiViewModel.meetupAgentState.collectAsStateWithLifecycle()
     val aiSvgFlyerState by aiViewModel.svgFlyerState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
+        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+    }
     val activeCountryCode = filterState.selectedCountryCode
         ?: mySellerProfile?.countryCode?.ifBlank { null }
         ?: MarketplaceRegions.defaultCountryCode()

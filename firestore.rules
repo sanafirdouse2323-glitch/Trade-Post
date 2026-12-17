@@ -161,6 +161,8 @@ service cloud.firestore {
              (!('oneTimePaidAmount' in data) || (data.oneTimePaidAmount is number && data.oneTimePaidAmount >= 0 && data.oneTimePaidAmount <= 100000)) &&
              data.status in ['ACTIVE', 'RESERVED', 'PAUSED', 'PENDING', 'SOLD', 'EXPIRED'] &&
              data.inquiriesCount is int && data.inquiriesCount >= 0 && data.inquiriesCount <= 1000000 &&
+             (!('verifiedInquiryCount' in data) ||
+              (data.verifiedInquiryCount is int && data.verifiedInquiryCount >= 0 && data.verifiedInquiryCount <= 1000000)) &&
              (!('latitude' in data) || isValidLat(data.latitude)) &&
              (!('longitude' in data) || isValidLon(data.longitude)) &&
              (!('sellerVerified' in data) || data.sellerVerified is bool) &&
@@ -333,6 +335,15 @@ service cloud.firestore {
              inc.get('oneTimePaidAmount', 0) == ext.get('oneTimePaidAmount', 0);
     }
 
+    function isListingUnexpired(data) {
+      return !('expiresAt' in data) ||
+             (data.expiresAt is timestamp && data.expiresAt > request.time);
+    }
+
+    function isListingCurrentlyActive(data) {
+      return data.status == 'ACTIVE' && isListingUnexpired(data);
+    }
+
     // --- Collection Rules ---
 
     match /admins/{adminId} {
@@ -459,6 +470,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(listingId) &&
                        incoming().sellerId == request.auth.uid &&
+                       isListingUnexpired(incoming()) &&
                        incoming().inquiriesCount == 0 &&
                        (!('verifiedInquiryCount' in incoming()) || incoming().verifiedInquiryCount == 0) &&
                        (!('sellerVerified' in incoming()) || incoming().sellerVerified == false) &&
@@ -491,8 +503,10 @@ service cloud.firestore {
                           request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
                           request.resource.data.get('oneTimePaidAmount', 0) == 0) ||
                          (request.resource.data.status != 'SOLD' &&
+                          isListingUnexpired(request.resource.data) &&
                           (promotionFieldsUnchanged(request.resource.data, resource.data) ||
-                           isValidClientListingPromotion(request.resource.data, request.auth.uid)))
+                           (isListingUnexpired(resource.data) &&
+                            isValidClientListingPromotion(request.resource.data, request.auth.uid))))
                        );
 
       // Seller may manually mark an ACTIVE listing reserved, or release that
@@ -501,7 +515,9 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
-                       ((resource.data.status == 'ACTIVE' && request.resource.data.status == 'RESERVED') ||
+                       ((resource.data.status == 'ACTIVE' &&
+                         request.resource.data.status == 'RESERVED' &&
+                         isListingUnexpired(resource.data)) ||
                         (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE')) &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        request.resource.data.updatedAt is timestamp &&
@@ -542,7 +558,7 @@ service cloud.firestore {
       // conversation for this buyer/listing pair. A buyer can count once per listing.
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
-                       resource.data.status == 'ACTIVE' &&
+                       isListingCurrentlyActive(resource.data) &&
                        resource.data.sellerId != request.auth.uid &&
                        request.resource.data.verifiedInquiryCount is int &&
                        request.resource.data.verifiedInquiryCount <= 1000000 &&
@@ -606,8 +622,10 @@ service cloud.firestore {
         allow create, update: if isSignedIn() &&
                                  isValidId(listingId) &&
                                  isValidId(mediaId) &&
-                                 exists(/databases/$(database)/documents/listings/$(listingId)) &&
-                                 get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid &&
+                                 existsAfter(/databases/$(database)/documents/listings/$(listingId)) &&
+                                 getAfter(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid &&
+                                 getAfter(/databases/$(database)/documents/listings/$(listingId)).data.status not in ['RESERVED', 'SOLD'] &&
+                                 isListingUnexpired(getAfter(/databases/$(database)/documents/listings/$(listingId)).data) &&
                                  incoming().listingId == listingId &&
                                  isValidPhotoList(incoming().photoUrls, 140000) &&
                                  incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
@@ -618,7 +636,8 @@ service cloud.firestore {
                          isValidId(listingId) &&
                          isValidId(mediaId) &&
                          exists(/databases/$(database)/documents/listings/$(listingId)) &&
-                         get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid;
+                         get(/databases/$(database)/documents/listings/$(listingId)).data.sellerId == request.auth.uid &&
+                         get(/databases/$(database)/documents/listings/$(listingId)).data.status != 'RESERVED';
       }
     }
 
@@ -721,7 +740,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['listingId', 'listingTitle', 'listingPriceLabel', 'listingCategory', 'sellerId', 'sellerName', 'buyerId', 'buyerName', 'participantUids', 'lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId == incoming().sellerId &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
+                       isListingCurrentlyActive(get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) &&
                        isNotBlockedPair(request.auth.uid, incoming().sellerId);
 
       allow update: if isSignedIn() &&
@@ -926,7 +945,7 @@ service cloud.firestore {
                        incoming().keys().hasAll(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
-                       get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'ACTIVE' &&
+                       isListingCurrentlyActive(get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('buyerProtectionEnabled', true) == true &&
                        incoming().sellerId == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.sellerId &&
                        incoming().amount == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.price &&
@@ -960,7 +979,7 @@ service cloud.firestore {
                           (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'updatedAt']) &&
                           exists(/databases/$(database)/documents/listings/$(existing().listingId)) &&
-                          get(/databases/$(database)/documents/listings/$(existing().listingId)).data.status == 'ACTIVE' &&
+                          isListingCurrentlyActive(get(/databases/$(database)/documents/listings/$(existing().listingId)).data) &&
                           get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('buyerProtectionEnabled', true) == true &&
                           incoming().amount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.price &&
                           incoming().currencyCode == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('currencyCode', 'EUR') &&

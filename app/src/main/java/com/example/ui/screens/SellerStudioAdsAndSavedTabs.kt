@@ -293,7 +293,7 @@ private fun SellerAdManagementItem(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Status: ${item.statusEnum.label} · ${item.verifiedInquiryCount} inquiries",
+                        text = "Status: ${item.effectiveStatusEnum().label} · ${item.verifiedInquiryCount} inquiries",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -309,7 +309,7 @@ private fun SellerAdManagementItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (item.statusEnum != ListingStatus.RESERVED) {
+                    if (item.effectiveStatusEnum() !in listOf(ListingStatus.RESERVED, ListingStatus.SOLD)) {
                         OutlinedButton(
                             onClick = onEditListing,
                             enabled = !isBusy,
@@ -321,7 +321,7 @@ private fun SellerAdManagementItem(
                             Text("Edit", style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    if (item.statusEnum != ListingStatus.SOLD && item.statusEnum != ListingStatus.RESERVED) {
+                    if (item.effectiveStatusEnum() !in listOf(ListingStatus.SOLD, ListingStatus.RESERVED, ListingStatus.EXPIRED)) {
                         OutlinedButton(
                             onClick = onBoostClick,
                             enabled = !isBusy,
@@ -360,17 +360,17 @@ private fun SellerAdManagementItem(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            if (item.statusEnum != ListingStatus.SOLD && item.statusEnum != ListingStatus.RESERVED) {
-                                val nextStatus = if (item.statusEnum == ListingStatus.ACTIVE) {
+                            if (item.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED)) {
+                                val nextStatus = if (item.effectiveStatusEnum() == ListingStatus.ACTIVE) {
                                     ListingStatus.PAUSED
                                 } else {
                                     ListingStatus.ACTIVE
                                 }
                                 DropdownMenuItem(
-                                    text = { Text(if (item.statusEnum == ListingStatus.ACTIVE) "Pause Ad" else "Resume Ad") },
+                                    text = { Text(if (item.effectiveStatusEnum() == ListingStatus.ACTIVE) "Pause Ad" else "Resume Ad") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (item.statusEnum == ListingStatus.ACTIVE) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                            imageVector = if (item.effectiveStatusEnum() == ListingStatus.ACTIVE) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                             contentDescription = null
                                         )
                                     },
@@ -380,8 +380,8 @@ private fun SellerAdManagementItem(
                                     }
                                 )
                             }
-                            if (item.statusEnum == ListingStatus.ACTIVE || item.statusEnum == ListingStatus.RESERVED) {
-                                val isReserved = item.statusEnum == ListingStatus.RESERVED
+                            if (item.effectiveStatusEnum() == ListingStatus.ACTIVE || item.effectiveStatusEnum() == ListingStatus.RESERVED) {
+                                val isReserved = item.effectiveStatusEnum() == ListingStatus.RESERVED
                                 DropdownMenuItem(
                                     text = { Text(if (isReserved) "Release Reservation" else "Mark Reserved") },
                                     leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
@@ -395,8 +395,7 @@ private fun SellerAdManagementItem(
                                 )
                             }
                             if (item.price > 0.0 &&
-                                item.statusEnum != ListingStatus.SOLD &&
-                                item.statusEnum != ListingStatus.RESERVED
+                                item.effectiveStatusEnum() !in listOf(ListingStatus.SOLD, ListingStatus.RESERVED, ListingStatus.EXPIRED)
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Drop Price -10%") },
@@ -417,7 +416,7 @@ private fun SellerAdManagementItem(
                                 },
                                 modifier = Modifier.testTag("studio_duplicate_button_${item.id}")
                             )
-                            if (item.statusEnum != ListingStatus.RESERVED) {
+                            if (item.effectiveStatusEnum() != ListingStatus.RESERVED) {
                                 DropdownMenuItem(
                                     text = { Text("Delete Ad", color = MaterialTheme.colorScheme.error) },
                                     leadingIcon = {

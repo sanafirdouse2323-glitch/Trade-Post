@@ -140,7 +140,7 @@ internal fun ChatListingContextStrip(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (listing?.statusEnum == ListingStatus.SOLD) {
+                    if (listing?.effectiveStatusEnum() == ListingStatus.SOLD) {
                         Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(6.dp)) {
                             Text(
                                 text = "SOLD",
@@ -150,12 +150,22 @@ internal fun ChatListingContextStrip(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
-                    } else if (listing?.statusEnum == ListingStatus.RESERVED) {
+                    } else if (listing?.effectiveStatusEnum() == ListingStatus.RESERVED) {
                         Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
                             Text(
                                 text = "RESERVED",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    } else if (listing?.effectiveStatusEnum() == ListingStatus.EXPIRED) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                text = "EXPIRED",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
@@ -733,7 +743,9 @@ internal fun ChatMessageBubbleItem(
             }
         }
 
-        if (!isBuyer && !isMine && offerVal != null && listing?.statusEnum != ListingStatus.SOLD) {
+        if (!isBuyer && !isMine && offerVal != null &&
+            listing?.effectiveStatusEnum() == ListingStatus.ACTIVE
+        ) {
             val formattedOfferAction = MarketplaceRegions.formatCurrencyAmount(
                 amount = offerVal,
                 currencyCode = resolvedCurrencyCode,
@@ -828,7 +840,9 @@ internal fun ChatComposerBar(
                 }
             }
 
-            if (isBuyer && listing != null && listing.price > 0.0 && listing.statusEnum != ListingStatus.SOLD) {
+            if (isBuyer && listing != null && listing.price > 0.0 &&
+                listing.effectiveStatusEnum() == ListingStatus.ACTIVE
+            ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -849,34 +863,45 @@ internal fun ChatComposerBar(
                         )
                     }
                 }
-            } else if (!isBuyer && listing != null && listing.statusEnum != ListingStatus.SOLD) {
+            } else if (
+                !isBuyer &&
+                listing != null &&
+                listing.effectiveStatusEnum() in listOf(
+                    ListingStatus.ACTIVE,
+                    ListingStatus.PAUSED,
+                    ListingStatus.EXPIRED
+                )
+            ) {
+                val effectiveListingStatus = listing.effectiveStatusEnum()
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    conversationOfferAmount?.let { activeOffer ->
-                        val formattedOffer = MarketplaceRegions.formatCurrencyAmount(
-                            amount = activeOffer,
-                            currencyCode = resolvedCurrencyCode,
-                            countryCode = listing.countryCode
-                        )
-                        item(key = "seller_accept_offer") {
-                            SuggestionChip(
-                                onClick = {
-                                    onAcceptConversationOffer("I accept your offer of $formattedOffer! Let's meet up.", activeOffer)
-                                },
-                                enabled = !isSending,
-                                icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                label = { Text("Accept $formattedOffer", style = MaterialTheme.typography.labelSmall) }
+                    if (effectiveListingStatus == ListingStatus.ACTIVE) {
+                        conversationOfferAmount?.let { activeOffer ->
+                            val formattedOffer = MarketplaceRegions.formatCurrencyAmount(
+                                amount = activeOffer,
+                                currencyCode = resolvedCurrencyCode,
+                                countryCode = listing.countryCode
                             )
-                        }
-                        item(key = "seller_counter_offer") {
-                            SuggestionChip(
-                                onClick = { onCounterConversationOffer(activeOffer) },
-                                enabled = !isSending,
-                                label = { Text("Counter Offer", style = MaterialTheme.typography.labelSmall) }
-                            )
+                            item(key = "seller_accept_offer") {
+                                SuggestionChip(
+                                    onClick = {
+                                        onAcceptConversationOffer("I accept your offer of $formattedOffer! Let's meet up.", activeOffer)
+                                    },
+                                    enabled = !isSending,
+                                    icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Accept $formattedOffer", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                            item(key = "seller_counter_offer") {
+                                SuggestionChip(
+                                    onClick = { onCounterConversationOffer(activeOffer) },
+                                    enabled = !isSending,
+                                    label = { Text("Counter Offer", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
                         }
                     }
                     if (onUpdateListingStatus != null) {
-                        if (listing.statusEnum != ListingStatus.RESERVED) {
+                        if (effectiveListingStatus == ListingStatus.ACTIVE) {
                             item(key = "seller_mark_reserved") {
                                 SuggestionChip(
                                     onClick = { onUpdateListingStatus(ListingStatus.RESERVED) },

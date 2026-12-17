@@ -108,6 +108,43 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun effectiveListingStatus_expiresActiveAndPausedListingsAtTheExpiryBoundary() {
+        val nowMillis = 1_700_000_000_000L
+        val nowSeconds = nowMillis / 1_000L
+
+        val expiredActive = Listing(
+            id = "expired_active",
+            status = ListingStatus.ACTIVE.name,
+            expiresAt = Timestamp(nowSeconds, 0)
+        )
+        val expiredPaused = Listing(
+            id = "expired_paused",
+            status = ListingStatus.PAUSED.name,
+            expiresAt = Timestamp(nowSeconds - 60L, 0)
+        )
+        val unexpiredActive = Listing(
+            id = "unexpired_active",
+            status = ListingStatus.ACTIVE.name,
+            expiresAt = Timestamp(nowSeconds + 60L, 0)
+        )
+        val activeWithoutExpiry = Listing(
+            id = "active_without_expiry",
+            status = ListingStatus.ACTIVE.name
+        )
+        val reservedPastExpiry = Listing(
+            id = "reserved_past_expiry",
+            status = ListingStatus.RESERVED.name,
+            expiresAt = Timestamp(nowSeconds - 60L, 0)
+        )
+
+        assertEquals(ListingStatus.EXPIRED, expiredActive.effectiveStatusEnum(nowMillis))
+        assertEquals(ListingStatus.EXPIRED, expiredPaused.effectiveStatusEnum(nowMillis))
+        assertEquals(ListingStatus.ACTIVE, unexpiredActive.effectiveStatusEnum(nowMillis))
+        assertEquals(ListingStatus.ACTIVE, activeWithoutExpiry.effectiveStatusEnum(nowMillis))
+        assertEquals(ListingStatus.RESERVED, reservedPastExpiry.effectiveStatusEnum(nowMillis))
+    }
+
+    @Test
     fun popularFeed_usesFirstInquiryCountThenDateButNeverPaidPromotion() {
         val olderPromoted = Listing(
             id = "older_promoted",

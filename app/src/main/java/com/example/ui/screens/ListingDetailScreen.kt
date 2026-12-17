@@ -154,6 +154,7 @@ fun ListingDetailScreen(
     var showBlockDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val listingStatus = listing.effectiveStatusEnum()
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
@@ -243,14 +244,30 @@ fun ListingDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isOwnListing) {
-                        if (listing.statusEnum == ListingStatus.RESERVED) {
+                        if (listingStatus == ListingStatus.RESERVED) {
                             Text(
                                 "Reserved — editing, price changes and promotion are unavailable until the reservation is resolved.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
-                        } else if (listing.statusEnum != ListingStatus.SOLD) {
+                        } else if (listingStatus == ListingStatus.EXPIRED) {
+                            Text(
+                                "Expired — edit this listing and set a new expiry to relist it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onEditListing,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Edit")
+                            }
+                        } else if (listingStatus != ListingStatus.SOLD) {
                             OutlinedButton(
                                 onClick = { showPromoteDialog = true },
                                 enabled = !isBusy,
@@ -291,7 +308,7 @@ fun ListingDetailScreen(
                                 Text("Remove Sold Listing")
                             }
                         }
-                    } else if (listing.statusEnum == ListingStatus.RESERVED) {
+                    } else if (listingStatus == ListingStatus.RESERVED) {
                         if (existingConversationId != null) {
                             Button(
                                 onClick = { onOpenExistingChat(existingConversationId) },
@@ -305,6 +322,25 @@ fun ListingDetailScreen(
                         } else {
                             Text(
                                 "Reserved — this advertisement is not accepting new offers or inquiries.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            )
+                        }
+                    } else if (listingStatus != ListingStatus.ACTIVE) {
+                        if (existingConversationId != null) {
+                            Button(
+                                onClick = { onOpenExistingChat(existingConversationId) },
+                                enabled = !isBusy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Open Existing Chat")
+                            }
+                        } else {
+                            Text(
+                                "${listingStatus.label} — this listing is not accepting new offers or inquiries.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
@@ -366,7 +402,7 @@ fun ListingDetailScreen(
                 onRequestPhotosInChat = {
                     if (existingConversationId != null) {
                         onOpenExistingChat(existingConversationId)
-                    } else if (!isOwnListing && listing.statusEnum == ListingStatus.ACTIVE) {
+                    } else if (!isOwnListing && listingStatus == ListingStatus.ACTIVE) {
                         includeOfferInitially = false
                         showInquiryDialog = true
                     }
@@ -434,10 +470,10 @@ fun ListingDetailScreen(
                                 )
                             }
                         }
-                        if (listing.statusEnum != ListingStatus.ACTIVE) {
+                        if (listingStatus != ListingStatus.ACTIVE) {
                             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(50)) {
                                 Text(
-                                    text = listing.statusEnum.label,
+                                    text = listingStatus.label,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

@@ -1182,29 +1182,58 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
     })
   );
 
+  const reservedRef = aliceDb.collection("listings").doc("listing_res_1");
+  const galleryRef = reservedRef.collection("media").doc("gallery");
+
+  // Full 5-photo + 8-tag gallery update is committed together while the listing is ACTIVE.
+  const galleryUpdate = aliceDb.batch();
+  galleryUpdate.update(reservedRef, {
+    photoUrls: [
+      "data:image/webp;base64,p0",
+      "data:image/webp;base64,p1",
+      "data:image/webp;base64,p2",
+      "data:image/webp;base64,p3",
+      "data:image/webp;base64,p4"
+    ],
+    tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
+    updatedAt: pastDate(3500),
+  });
+  galleryUpdate.set(galleryRef, {
+    listingId: "listing_res_1",
+    photoUrls: [
+      "data:image/webp;base64,p0",
+      "data:image/webp;base64,p1",
+      "data:image/webp;base64,p2",
+      "data:image/webp;base64,p3",
+      "data:image/webp;base64,p4"
+    ],
+    updatedAt: pastDate(3500),
+  });
+  await assertSucceeds(galleryUpdate.commit());
+
   await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").update({
+    reservedRef.update({
       status: "RESERVED",
       updatedAt: pastDate(3000),
     })
   );
 
-  // Buyers can still view a RESERVED listing
+  // Buyers can still view a RESERVED listing and its existing gallery.
   await assertSucceeds(bobDb.collection("listings").doc("listing_res_1").get());
+  await assertSucceeds(galleryRef.get());
 
-  // Listing owner can store gallery photos under /listings/{id}/media/gallery
-  await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
-      listingId: "listing_res_1",
-      photoUrls: ["data:image/webp;base64,fullres1", "data:image/webp;base64,fullres2"],
-      updatedAt: pastDate(2500),
-    })
-  );
-
-  // Signed-in buyer can read gallery media, cannot overwrite or delete it
-  await assertSucceeds(
-    bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").get()
-  );
+  // Neither the seller nor a buyer can alter gallery content while RESERVED.
+  await assertFails(galleryRef.set({
+    listingId: "listing_res_1",
+    photoUrls: ["data:image/webp;base64,tampered"],
+    updatedAt: pastDate(2000),
+  }));
+  await assertFails(galleryRef.delete());
+  await assertFails(reservedRef.update({
+    photoUrls: ["data:image/webp;base64,tampered"],
+    tags: ["changed"],
+    updatedAt: pastDate(2000),
+  }));
   await assertFails(
     bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").set({
       listingId: "listing_res_1",
@@ -1214,21 +1243,6 @@ test("Array validation checks indices 1..4/7, RESERVED listing transitions work,
   );
   await assertFails(
     bobDb.collection("listings").doc("listing_res_1").collection("media").doc("gallery").delete()
-  );
-
-  // Full 5-photo + 8-tag update stays well under expression limits and validates index[4]
-  await assertSucceeds(
-    aliceDb.collection("listings").doc("listing_res_1").update({
-      photoUrls: [
-        "data:image/webp;base64,p0",
-        "data:image/webp;base64,p1",
-        "data:image/webp;base64,p2",
-        "data:image/webp;base64,p3",
-        "data:image/webp;base64,p4"
-      ],
-      tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"],
-      updatedAt: pastDate(1500),
-    })
   );
 
   await assertFails(
@@ -2508,4 +2522,239 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     reviewedBy: ADMIN_UID,
     updatedAt: pastDate(900),
   }));
+});
+
+test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+  const expiredAt = pastDate(1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_expired_1").set({
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      sellerAccountType: "PERSONAL",
+      title: "Expired Camera",
+      description: "Camera listing whose expiry has passed.",
+      category: "PRODUCTS",
+      price: 50,
+      priceType: "FIXED",
+      currencyCode: "USD",
+      locationName: "Austin",
+      attributes: {},
+      tags: ["camera"],
+      photoUrls: [],
+      seoSlug: "expired-camera",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      verifiedInquiryCount: 0,
+      buyerProtectionEnabled: true,
+      expiresAt: expiredAt,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const conversationId = "listing_expired_1_" + BOB_UID;
+  const inquiryBatch = bobDb.batch();
+  inquiryBatch.set(bobDb.collection("conversations").doc(conversationId), {
+    listingId: "listing_expired_1",
+    listingTitle: "Expired Camera",
+    listingPriceLabel: "$50",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Is this still available?",
+    lastSenderId: BOB_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  inquiryBatch.set(
+    bobDb.collection("conversations").doc(conversationId).collection("messages").doc("initial"),
+    {
+      conversationId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Is this still available?",
+      participantUids: [BOB_UID, ALICE_UID],
+      createdAt: ts,
+    }
+  );
+  inquiryBatch.update(bobDb.collection("listings").doc("listing_expired_1"), {
+    verifiedInquiryCount: 1,
+    updatedAt: ts,
+  });
+  await assertFails(inquiryBatch.commit());
+
+  await assertFails(
+    bobDb.collection("orders").doc("listing_expired_1_" + BOB_UID).set({
+      listingId: "listing_expired_1",
+      listingTitle: "Expired Camera",
+      buyerId: BOB_UID,
+      buyerName: "Bob",
+      sellerId: ALICE_UID,
+      sellerName: "Alice",
+      participantUids: [BOB_UID, ALICE_UID],
+      amount: 50,
+      currencyCode: "USD",
+      formattedAmount: "$50",
+      safeZoneName: "Public Meetup Point",
+      status: "ESCROW_HELD",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // An expired listing cannot be edited without assigning a future expiry.
+  const expiredListingRef = aliceDb.collection("listings").doc("listing_expired_1");
+  await assertFails(expiredListingRef.update({
+    title: "Attempted edit without renewal",
+    updatedAt: pastDate(900),
+  }));
+  await assertSucceeds(expiredListingRef.update({
+    title: "Renewed Camera",
+    expiresAt: new Date(Date.now() + 7 * 86400000),
+    updatedAt: pastDate(800),
+  }));
+
+  // Once renewed, the same first-time inquiry transaction becomes valid.
+  const renewedInquiryBatch = bobDb.batch();
+  renewedInquiryBatch.set(bobDb.collection("conversations").doc(conversationId), {
+    listingId: "listing_expired_1",
+    listingTitle: "Renewed Camera",
+    listingPriceLabel: "$50",
+    listingCategory: "PRODUCTS",
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    buyerId: BOB_UID,
+    buyerName: "Bob",
+    participantUids: [BOB_UID, ALICE_UID],
+    lastMessageText: "Is this still available?",
+    lastSenderId: BOB_UID,
+    buyerUnreadCount: 0,
+    sellerUnreadCount: 1,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  renewedInquiryBatch.set(
+    bobDb.collection("conversations").doc(conversationId).collection("messages").doc("initial"),
+    {
+      conversationId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Is this still available?",
+      participantUids: [BOB_UID, ALICE_UID],
+      createdAt: ts,
+    }
+  );
+  renewedInquiryBatch.update(expiredListingRef, {
+    verifiedInquiryCount: 1,
+    updatedAt: pastDate(700),
+  });
+  await assertSucceeds(renewedInquiryBatch.commit());
+});
+
+test("Listing creation and gallery creation can succeed in one atomic batch", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(2000);
+  const listingRef = aliceDb.collection("listings").doc("listing_gallery_atomic");
+  const galleryRef = listingRef.collection("media").doc("gallery");
+  const batch = aliceDb.batch();
+
+  batch.set(listingRef, {
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    sellerAccountType: "PERSONAL",
+    title: "Atomic Gallery Listing",
+    description: "A listing and its gallery are saved together.",
+    category: "PRODUCTS",
+    price: 25,
+    priceType: "FIXED",
+    currencyCode: "USD",
+    locationName: "Austin",
+    attributes: {},
+    tags: ["gallery"],
+    photoUrls: ["data:image/webp;base64,cover"],
+    seoSlug: "atomic-gallery-listing",
+    promotionTier: "NONE",
+    promoted: false,
+    status: "ACTIVE",
+    inquiriesCount: 0,
+    verifiedInquiryCount: 0,
+    expiresAt: new Date(Date.now() + 86400000),
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  batch.set(galleryRef, {
+    listingId: "listing_gallery_atomic",
+    photoUrls: [
+      "data:image/webp;base64,cover",
+      "data:image/webp;base64,detail"
+    ],
+    updatedAt: ts,
+  });
+
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(bobDb.collection("listings").doc("listing_gallery_atomic").get());
+  await assertSucceeds(bobDb.collection("listings").doc("listing_gallery_atomic").collection("media").doc("gallery").get());
+
+  // A rejected gallery write must also reject the paired listing update.
+  const rejectedBatch = aliceDb.batch();
+  rejectedBatch.update(listingRef, {
+    title: "This update must roll back",
+    updatedAt: pastDate(1000),
+  });
+  rejectedBatch.set(galleryRef, {
+    listingId: "listing_gallery_atomic",
+    photoUrls: ["x".repeat(140005)],
+    updatedAt: pastDate(1000),
+  });
+  await assertFails(rejectedBatch.commit());
+  const finalListing = await listingRef.get();
+  assert.equal(finalListing.data().title, "Atomic Gallery Listing");
+});
+
+test("Owner can delete a sold listing and its gallery in one atomic batch", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const listingRef = aliceDb.collection("listings").doc("listing_delete_gallery_atomic");
+  const galleryRef = listingRef.collection("media").doc("gallery");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("listings").doc("listing_delete_gallery_atomic").set({
+      sellerId: ALICE_UID,
+      status: "SOLD",
+    });
+    await ctx.firestore().collection("listings").doc("listing_delete_gallery_atomic")
+      .collection("media").doc("gallery").set({
+        listingId: "listing_delete_gallery_atomic",
+        photoUrls: ["data:image/webp;base64,cover"],
+        updatedAt: pastDate(500),
+      });
+  });
+
+  const batch = aliceDb.batch();
+  batch.delete(galleryRef);
+  batch.delete(listingRef);
+  await assertSucceeds(batch.commit());
+
+  const remaining = await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const [listing, gallery] = await Promise.all([
+      db.collection("listings").doc("listing_delete_gallery_atomic").get(),
+      db.collection("listings").doc("listing_delete_gallery_atomic")
+        .collection("media").doc("gallery").get(),
+    ]);
+    return { listingExists: listing.exists, galleryExists: gallery.exists };
+  });
+  assert.equal(remaining.listingExists, false);
+  assert.equal(remaining.galleryExists, false);
 });
