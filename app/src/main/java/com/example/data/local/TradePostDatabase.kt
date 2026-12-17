@@ -677,6 +677,14 @@ interface TradePostDao {
     @Query("DELETE FROM listings WHERE id = :listingId")
     suspend fun deleteListingById(listingId: String)
 
+    @Transaction
+    suspend fun deleteListingWithRelatedData(listingId: String) {
+        deleteListingMedia(listingId)
+        deleteCommentsForListing(listingId)
+        deleteSavedListingsByListingId(listingId)
+        deleteListingById(listingId)
+    }
+
     @Query("SELECT * FROM listing_media WHERE listingId = :listingId LIMIT 1")
     suspend fun getListingMedia(listingId: String): ListingMediaEntity?
 
