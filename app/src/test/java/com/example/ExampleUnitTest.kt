@@ -1039,6 +1039,7 @@ class ExampleUnitTest {
         myAdsCollector.cancel()
         reviewsCollector.cancel()
     }
+
     @Test
     fun trendingRankingAgeAdjustsInquiryCountAndDoesNotBoostPaidPromotion() {
         val nowMillis = 1_800_000_000_000L
