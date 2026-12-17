@@ -59,10 +59,12 @@ internal fun DiscoverRoute(
     val isLoadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
     val advertisingState by viewModel.liveAdvertisingCampaignsState.collectAsStateWithLifecycle()
     val advertisingCampaigns = (advertisingState as? UiState.Success)?.data.orEmpty()
+    val viewerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
         advertisingCampaigns = advertisingCampaigns,
+        viewerProfile = viewerProfile,
         filterState = filterState,
         savedIds = savedIds,
         currentUserId = currentUserId,

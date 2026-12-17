@@ -669,6 +669,8 @@ class MarketplaceRepository(
         doc.update(
             mapOf(
                 "status" to AdCampaignStatus.LIVE.name,
+                // Remove the private payment instructions/admin note before the document becomes publicly readable.
+                "adminNotes" to "",
                 "startAt" to start,
                 "endAt" to end,
                 "reviewedBy" to uid,

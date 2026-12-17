@@ -169,7 +169,8 @@ fun DiscoverScreen(
     onApplyExtraFilterOptions: (minPrice: Double?, condition: String?, postedWithin: PostedWithin) -> Unit = { _, _, _ -> },
     isLoadingMore: Boolean = false,
     allActiveListings: List<Listing> = emptyList(),
-    advertisingCampaigns: List<AdvertisingCampaign> = emptyList()
+    advertisingCampaigns: List<AdvertisingCampaign> = emptyList(),
+    viewerProfile: SellerProfile? = null
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -180,7 +181,7 @@ fun DiscoverScreen(
     val currentlyLiveCampaigns = remember(advertisingCampaigns) {
         advertisingCampaigns.filter { it.isCurrentlyLive() }
     }
-    val selectedCategoryId = remember(filterState.selectedCategoryL1) {
+    val selectedCategoryId = remember(filterState.selectedCategoryL1, filterState.selectedCategory) {
         val selected = filterState.selectedCategoryL1.orEmpty()
         MarketplaceCategories.categories.firstOrNull {
             it.id.equals(selected, ignoreCase = true) || it.name.equals(selected, ignoreCase = true)
@@ -189,36 +190,41 @@ fun DiscoverScreen(
         }
     }
     fun campaignMatchesArea(campaign: AdvertisingCampaign): Boolean {
-        val country = filterState.selectedCountryCode ?: MarketplaceRegions.defaultCountryCode()
+        val country = filterState.selectedCountryCode
+            ?: viewerProfile?.countryCode?.takeIf { it.isNotBlank() }
+            ?: MarketplaceRegions.defaultCountryCode()
+        val state = filterState.selectedState ?: viewerProfile?.state
+        val city = filterState.selectedCity ?: viewerProfile?.city
+        val locality = filterState.selectedLocality ?: viewerProfile?.locality
         if (campaign.countryCode.isNotBlank() && !campaign.countryCode.equals(country, ignoreCase = true)) return false
         if (campaign.state.isNotBlank() &&
-            (filterState.selectedState.isNullOrBlank() || !campaign.state.equals(filterState.selectedState, ignoreCase = true))
+            (state.isNullOrBlank() || !campaign.state.equals(state, ignoreCase = true))
         ) return false
         if (campaign.city.isNotBlank() &&
-            (filterState.selectedCity.isNullOrBlank() || !campaign.city.equals(filterState.selectedCity, ignoreCase = true))
+            (city.isNullOrBlank() || !campaign.city.equals(city, ignoreCase = true))
         ) return false
         if (campaign.locality.isNotBlank() &&
-            (filterState.selectedLocality.isNullOrBlank() || !campaign.locality.equals(filterState.selectedLocality, ignoreCase = true))
+            (locality.isNullOrBlank() || !campaign.locality.equals(locality, ignoreCase = true))
         ) return false
         return true
     }
-    val homepageHeroCampaign = remember(currentlyLiveCampaigns, filterState) {
+    val homepageHeroCampaign = remember(currentlyLiveCampaigns, filterState, viewerProfile) {
         currentlyLiveCampaigns.firstOrNull {
             AdPlacement.HOMEPAGE_HERO.name in it.placements && campaignMatchesArea(it)
         }
     }
-    val homepageSponsoredCampaign = remember(currentlyLiveCampaigns, filterState) {
+    val homepageSponsoredCampaign = remember(currentlyLiveCampaigns, filterState, viewerProfile) {
         currentlyLiveCampaigns.firstOrNull {
             AdPlacement.HOMEPAGE_SPONSORED.name in it.placements && campaignMatchesArea(it)
         }
     }
-    val categoryBannerCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId) {
+    val categoryBannerCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId, viewerProfile) {
         if (selectedCategoryId.isNullOrBlank()) null else currentlyLiveCampaigns.firstOrNull {
             AdPlacement.CATEGORY_BANNER.name in it.placements &&
                 selectedCategoryId in it.categoryTargets && campaignMatchesArea(it)
         }
     }
-    val categoryFeedCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId) {
+    val categoryFeedCampaign = remember(currentlyLiveCampaigns, filterState, selectedCategoryId, viewerProfile) {
         if (selectedCategoryId.isNullOrBlank()) null else currentlyLiveCampaigns.firstOrNull {
             AdPlacement.CATEGORY_FEED.name in it.placements &&
                 selectedCategoryId in it.categoryTargets && campaignMatchesArea(it)
