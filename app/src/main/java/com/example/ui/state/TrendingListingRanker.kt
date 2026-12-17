@@ -3,11 +3,11 @@ package com.example.ui.state
 import com.example.model.Listing
 
 /**
- * Ranks the current feed by recent inquiry momentum.
+ * Ranks the current feed by age-adjusted cumulative inquiry count.
  *
- * This is an interim client-side ranking based on the existing inquiriesCount field.
+ * This is an interim client-side estimate based on the existing cumulative inquiriesCount field; it does not know when individual inquiries occurred.
  * It intentionally does not use paid promotion. A trusted server-side engagement
- * aggregate should replace this heuristic before it is treated as an abuse-resistant
+ * aggregate should replace this heuristic before it is treated as a time-sensitive or abuse-resistant
  * popularity signal at marketplace scale.
  */
 internal fun rankTrendingListings(
