@@ -309,7 +309,7 @@ private fun SellerAdManagementItem(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (item.effectiveStatusEnum() != ListingStatus.RESERVED) {
+                    if (item.effectiveStatusEnum() !in listOf(ListingStatus.RESERVED, ListingStatus.SOLD)) {
                         OutlinedButton(
                             onClick = onEditListing,
                             enabled = !isBusy,
