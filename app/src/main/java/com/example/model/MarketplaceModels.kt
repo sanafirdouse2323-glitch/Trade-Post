@@ -73,34 +73,19 @@ enum class ListingCategory(
     fun regionalCustomFields(
         countryCode: String? = null,
         level1Category: String = "",
-        level2Category: String = ""
-    ): List<CustomFieldDef> {
-        val isJobs = level2Category.equals("Jobs", ignoreCase = true)
-        if (isJobs) {
-            return listOf(
-                CustomFieldDef("jobType", "Job Type", listOf("Full-Time", "Part-Time", "Contract", "Shift")),
-                CustomFieldDef("workMode", "Work Mode", listOf("On-Site", "Hybrid", "Remote")),
-                CustomFieldDef("experience", "Experience", placeholder = "e.g. 2+ years")
-            )
-        }
-        val distUnit = MarketplaceRegions.distanceUnitLabel(countryCode)
-        val areaUnit = MarketplaceRegions.areaUnitLabel(countryCode)
-        return customFields.map { field ->
-            when {
-                this == VEHICLES && field.key == "mileage" ->
-                    field.copy(
-                        label = "Kilometres / Mileage ($distUnit)",
-                        placeholder = if (distUnit == "mi") "e.g. 28,400 mi" else "e.g. 42,000 km"
-                    )
-                this == HOUSING && field.key == "area" ->
-                    field.copy(
-                        label = "Floor Area ($areaUnit)",
-                        placeholder = if (areaUnit == "sq ft") "e.g. 850 sq ft" else "e.g. 75 m²"
-                    )
-                else -> field
-            }
-        }
-    }
+        level2Category: String = "",
+        level3Category: String = "",
+        level4Category: String = ""
+    ): List<CustomFieldDef> = CategoryAttributeRegistry.fieldsFor(
+        selection = CategorySelection(
+            level1 = level1Category,
+            level2 = level2Category,
+            level3 = level3Category,
+            level4 = level4Category
+        ),
+        countryCode = countryCode,
+        fallbackCategory = this
+    )
 }
 
 val LISTING_CONDITION_OPTIONS: List<String> = listOf("New", "Like New", "Good", "Fair", "For Parts")

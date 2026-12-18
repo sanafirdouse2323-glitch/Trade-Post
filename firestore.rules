@@ -149,7 +149,7 @@ service cloud.firestore {
              (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
              (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
              (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
-             data.attributes is map && data.attributes.size() <= 10 &&
+             data.attributes is map && data.attributes.size() <= 20 &&
              (!('condition' in data) || (data.condition is string && data.condition.size() <= 40)) &&
              (!('safeZoneName' in data) || (data.safeZoneName is string && data.safeZoneName.size() <= 120)) &&
              (!('buyerProtectionEnabled' in data) || data.buyerProtectionEnabled is bool) &&
@@ -183,7 +183,7 @@ service cloud.firestore {
              (!('previousPrice' in data) || (data.previousPrice is number && data.previousPrice >= 0 && data.previousPrice <= 10000000)) &&
              isValidPriceType(data.priceType) &&
              data.locationName is string && data.locationName.size() >= 2 && data.locationName.size() <= 80 &&
-             data.attributes is map && data.attributes.size() <= 10 &&
+             data.attributes is map && data.attributes.size() <= 20 &&
              (!('condition' in data) || (data.condition is string && data.condition.size() <= 40)) &&
              data.promotionTier in ['NONE', 'SPOTLIGHT', 'FEATURED_TOP'] &&
              data.promoted is bool &&

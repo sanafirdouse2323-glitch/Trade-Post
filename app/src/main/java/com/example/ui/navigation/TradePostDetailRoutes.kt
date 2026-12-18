@@ -460,7 +460,16 @@ internal fun ListingDetailRoute(
         },
         onSpecChipClick = { key, value ->
             viewModel.clearAllFilters()
-            viewModel.selectCategory(listing.categoryEnum)
+            if (!listing.categorySelection.isEmpty) {
+                viewModel.selectCategoryPath(
+                    listing.categorySelection.level1,
+                    listing.categorySelection.level2,
+                    listing.categorySelection.level3,
+                    listing.categorySelection.level4
+                )
+            } else {
+                viewModel.selectCategory(listing.categoryEnum)
+            }
             viewModel.toggleAttributeFilter(key, value)
             onJumpToCategory(listing.categoryEnum)
         },
@@ -635,6 +644,22 @@ internal fun PostListingRoute(
                 photoBitmap = bmp,
                 docBytes = doc?.bytes,
                 docMimeType = doc?.mimeType
+            )
+        },
+        onAiAnalyzeListingWithSelection = { t, d, c, sel, cc, p, currCode, currSymbol, countryName, bmp, doc ->
+            aiViewModel.analyzeForListingForm(
+                title = t,
+                description = d,
+                category = c,
+                priceText = p,
+                currencyCode = currCode,
+                currencySymbol = currSymbol,
+                countryName = countryName,
+                photoBitmap = bmp,
+                docBytes = doc?.bytes,
+                docMimeType = doc?.mimeType,
+                categorySelection = sel,
+                countryCode = cc
             )
         },
         onClearAiAnalysis = aiViewModel::clearListingAnalysis,

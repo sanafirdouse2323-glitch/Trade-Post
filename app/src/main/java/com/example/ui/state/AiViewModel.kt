@@ -20,6 +20,8 @@ import com.example.ai.SortScoreDecisionResult
 import com.example.ai.SortScoreMode
 import com.example.ai.TradePostAiService
 import com.example.model.AiPhotoAssistanceResult
+import com.example.model.CategoryAttributeRegistry
+import com.example.model.CategorySelection
 import com.example.model.ChatFraudAnalysis
 import com.example.model.Listing
 import com.example.model.ListingCategory
@@ -350,7 +352,9 @@ class AiViewModel : ViewModel() {
         countryName: String = MarketplaceRegions.defaultCountry().name,
         photoBitmap: Bitmap? = null,
         docBytes: ByteArray? = null,
-        docMimeType: String? = null
+        docMimeType: String? = null,
+        categorySelection: CategorySelection = CategorySelection(),
+        countryCode: String = ""
     ) {
         if (!TradePostAiService.isFirebaseAiConfigured()) {
             _listingAnalysisState.value = AiTaskState.Error(aiUnavailableMessage)
@@ -369,10 +373,15 @@ class AiViewModel : ViewModel() {
                     countryName = countryName,
                     photoBitmap = photoBitmap,
                     docBytes = docBytes,
-                    docMimeType = docMimeType
+                    docMimeType = docMimeType,
+                    categorySelection = categorySelection,
+                    countryCode = countryCode
                 )
                 _listingAnalysisState.value = AiTaskState.Success(analysis)
-                if (photoBitmap != null && analysis.detectedCondition.isNotBlank()) {
+                if (photoBitmap != null &&
+                    analysis.detectedCondition.isNotBlank() &&
+                    CategoryAttributeRegistry.supportsProductCondition(analysis.suggestedCategory, categorySelection)
+                ) {
                     _visualConditionState.value = AiTaskState.Success(
                         VisualConditionAssessment(
                             detectedCondition = analysis.detectedCondition,

@@ -28,6 +28,7 @@ import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
 import com.example.data.sanitizeListingInput
+import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.Conversation
@@ -936,7 +937,10 @@ class ExampleRobolectricTest {
                             mapOf("condition" to "Like New", "brand" to "Sample", "delivery" to "Both"),
                             sel
                         )
-                        assertTrue("Attributes exceed Firestore limit of 10", attrs.size <= 10)
+                        assertTrue(
+                            "Attributes exceed Firestore limit of ${MarketplaceCategories.MAX_LISTING_ATTRIBUTES}",
+                            attrs.size <= MarketplaceCategories.MAX_LISTING_ATTRIBUTES
+                        )
                         attrs.forEach { (k, v) ->
                             assertTrue("Key too long: $k", k.length <= 40)
                             assertTrue("Value too long: $v", v.length <= 100)
@@ -948,7 +952,7 @@ class ExampleRobolectricTest {
 
         // Verify sanitizeListingInput preserves category keys first even when many custom attributes exist
         val selection = CategorySelection("Property", "Properties for Sale", "Houses", "Terrace / Link House")
-        val oversized = MarketplaceCategories.applyToAttributes(emptyMap(), selection) + (1..10).associate {
+        val oversized = MarketplaceCategories.applyToAttributes(emptyMap(), selection) + (1..20).associate {
             "extra_$it" to "val_$it"
         }
         val sanitized = sanitizeListingInput(
@@ -960,7 +964,7 @@ class ExampleRobolectricTest {
             attributes = oversized,
             tags = listOf("property", "house")
         )
-        assertEquals(10, sanitized.attributes.size)
+        assertEquals(MarketplaceCategories.MAX_LISTING_ATTRIBUTES, sanitized.attributes.size)
         assertEquals("Property", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L1])
         assertEquals("Terrace / Link House", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L4])
 
@@ -1434,7 +1438,11 @@ class ExampleRobolectricTest {
         assertEquals(ListingStatus.RESERVED.name, db.dao().getListingById(listingId)?.status)
 
         val reactivatedOrder = sellerRepo.observeEscrowOrders("seller_u1").first().first { it.id == orderId }
-        sellerRepo.advanceEscrowOrder(reactivatedOrder, EscrowStatus.DELIVERED_CONFIRMED).getOrThrow()
+        sellerRepo.advanceEscrowOrder(
+            order = reactivatedOrder,
+            nextStatus = EscrowStatus.DELIVERED_CONFIRMED,
+            enteredPin = reactivatedOrder.handoffPin
+        ).getOrThrow()
         val handedOverOrder = buyerRepo.observeEscrowOrders("buyer_u2").first().first { it.id == orderId }
         buyerRepo.advanceEscrowOrder(handedOverOrder, EscrowStatus.RELEASED).getOrThrow()
 
@@ -1629,5 +1637,111 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("listing_card_feed_a").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("UNVERIFIED").assertDoesNotExist()
+    }
+
+    @Test
+    fun `country category taxonomy restricts regional subcategories and adapts attribute fields`() {
+        val sgCondos = MarketplaceCategories.level4For("Property", "Properties for Sale", "Apartments", "SG")
+        assertTrue(sgCondos.contains("HDB Flat"))
+        assertTrue(sgCondos.contains("Executive Condo (EC)"))
+
+        val deCondos = MarketplaceCategories.level4For("Property", "Properties for Sale", "Apartments", "DE")
+        assertFalse(deCondos.contains("HDB Flat"))
+        assertFalse(deCondos.contains("Executive Condo (EC)"))
+
+        val deRoomTypes = MarketplaceCategories.level4For("Property", "Properties for Rent", "Rooms", "DE")
+        assertTrue(deRoomTypes.contains("WG / Flatshare Room"))
+
+        val sgRoomTypes = MarketplaceCategories.level4For("Property", "Properties for Rent", "Rooms", "SG")
+        assertTrue(sgRoomTypes.contains("Master Room"))
+        assertTrue(sgRoomTypes.contains("PG / Hostel Room"))
+        assertFalse(sgRoomTypes.contains("WG / Flatshare Room"))
+
+        val inResTypes = MarketplaceCategories.level4For("Property", "Properties for Sale", "Apartments", "IN")
+        assertTrue(inResTypes.contains("Builder Floor"))
+
+        val myMotoL3 = MarketplaceCategories.level3For("Autos", "Motorcycles", "MY").map { it.name }
+        assertTrue(myMotoL3.contains("Kapcai / Underbone"))
+        val deMotoL3 = MarketplaceCategories.level3For("Autos", "Motorcycles", "DE").map { it.name }
+        assertFalse(deMotoL3.contains("Kapcai / Underbone"))
+        val myPartsL3 = MarketplaceCategories.level3For("Autos", "Car Accessories & Parts", "MY").map { it.name }
+        assertTrue(myPartsL3.contains("Perodua Parts"))
+        assertTrue(myPartsL3.contains("Proton Parts"))
+
+        // Verify country-specific attributes across DE, GB, MY, SG, IN, US, SE, NL
+        val saleHouse = CategorySelection("Property", "Properties for Sale", "Houses", "Terrace / Link House")
+        val deHouseKeys = CategoryAttributeRegistry.fieldsFor(saleHouse, "DE", ListingCategory.HOUSING).map { it.key }
+        assertTrue(deHouseKeys.contains("energyClass"))
+        assertTrue(deHouseKeys.contains("commission"))
+
+        val gbHouseKeys = CategoryAttributeRegistry.fieldsFor(saleHouse, "GB", ListingCategory.HOUSING).map { it.key }
+        assertTrue(gbHouseKeys.contains("councilTax"))
+        assertTrue(gbHouseKeys.contains("tenure"))
+
+        val myHouseKeys = CategoryAttributeRegistry.fieldsFor(saleHouse, "MY", ListingCategory.HOUSING).map { it.key }
+        assertTrue(myHouseKeys.contains("lotStatus"))
+        assertTrue(myHouseKeys.contains("tenure"))
+
+        val inFlatSel = CategorySelection("Property", "Properties for Sale", "Apartments", "Builder Floor")
+        val inFlatFields = CategoryAttributeRegistry.fieldsFor(inFlatSel, "IN", ListingCategory.HOUSING)
+        assertTrue(inFlatFields.any { it.key == "bedrooms" && it.options.contains("2 BHK") })
+        assertTrue(inFlatFields.any { it.key == "facing" })
+        assertTrue(inFlatFields.any { it.key == "reraId" })
+
+        val sgHdbSel = CategorySelection("Property", "Properties for Sale", "Apartments", "HDB Flat")
+        val sgHdbKeys = CategoryAttributeRegistry.fieldsFor(sgHdbSel, "SG", ListingCategory.HOUSING).map { it.key }
+        assertTrue(sgHdbKeys.contains("hdbType"))
+        assertTrue(sgHdbKeys.contains("districtRegion"))
+        assertTrue(sgHdbKeys.contains("mrtWalk"))
+
+        val nlHouseKeys = CategoryAttributeRegistry.fieldsFor(saleHouse, "NL", ListingCategory.HOUSING).map { it.key }
+        assertTrue(nlHouseKeys.contains("energyClass"))
+
+        val carSel = CategorySelection("Autos", "Cars", "Cars", "SUV / 4x4")
+        val usCarFields = CategoryAttributeRegistry.fieldsFor(carSel, "US", ListingCategory.VEHICLES)
+        assertTrue(usCarFields.any { it.key == "mileage" && it.label.contains("mi") })
+        assertTrue(usCarFields.any { it.key == "titleStatus" })
+
+        val seCarFields = CategoryAttributeRegistry.fieldsFor(carSel, "SE", ListingCategory.VEHICLES)
+        assertTrue(seCarFields.any { it.key == "inspectionStatus" && it.label == "Besiktning" })
+        assertTrue(seCarFields.any { it.key == "winterTyres" })
+
+        val deLaptopSel = CategorySelection("Electronics", "Computers & Accessories", "Laptops & Notebooks")
+        val deLaptopFields = CategoryAttributeRegistry.fieldsFor(deLaptopSel, "DE", ListingCategory.PRODUCTS)
+        assertTrue(deLaptopFields.any { it.key == "keyboardLayout" && it.options.any { opt -> opt.contains("QWERTZ") } })
+
+        // Verify condition gating: off for property/jobs/live pets/free stuff, on for electronics/pet supplies
+        assertFalse(CategoryAttributeRegistry.supportsProductCondition(ListingCategory.HOUSING, saleHouse))
+        assertFalse(CategoryAttributeRegistry.supportsProductCondition(ListingCategory.PRODUCTS, CategorySelection("Pets", "Dogs", "Dogs & Puppies")))
+        assertTrue(CategoryAttributeRegistry.supportsProductCondition(ListingCategory.PRODUCTS, CategorySelection("Pets", "Pet Food & Accessories", "Pet Supplies & Accessories")))
+        assertFalse(CategoryAttributeRegistry.supportsProductCondition(ListingCategory.SERVICES, CategorySelection("Jobs & Services", "Jobs")))
+        assertTrue(CategoryAttributeRegistry.supportsProductCondition(ListingCategory.PRODUCTS, deLaptopSel))
+    }
+
+    @Test
+    fun `category form selector displays localized country labels while preserving canonical selection`() {
+        var selection by mutableStateOf(
+            CategorySelection("Property", "Properties for Sale", "Houses", "Terrace / Link House")
+        )
+        var country by mutableStateOf("GB")
+        composeRule.setContent {
+            TradePostTheme {
+                CategoryFormSelector(
+                    selection = selection,
+                    onSelectionChange = { selection = it },
+                    countryCode = country
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // GB displays localized label "Terraced House" while keeping canonical level4 == "Terrace / Link House"
+        composeRule.onNodeWithText("Terraced House").assertIsDisplayed()
+        assertEquals("Terrace / Link House", selection.level4)
+
+        // Switching to DE updates visible label to "Reihenhaus" while preserving canonical selection
+        country = "DE"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Reihenhaus").assertIsDisplayed()
+        assertEquals("Terrace / Link House", selection.level4)
     }
 }

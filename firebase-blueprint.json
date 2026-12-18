@@ -117,7 +117,7 @@
         "state": { "type": "string" },
         "city": { "type": "string" },
         "locality": { "type": "string" },
-        "attributes": { "type": "object" },
+        "attributes": { "type": "object", "description": "Up to 20 category hierarchy (cat_l1..4) and country/category-specific specification key-value pairs" },
         "tags": { "type": "array" },
         "photoUrls": { "type": "array" },
         "safeZoneName": { "type": "string" },

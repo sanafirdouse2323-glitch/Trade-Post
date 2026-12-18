@@ -98,6 +98,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import com.example.model.AdPlacement
 import com.example.model.AdvertisingCampaign
 import com.example.model.CarryabilityTier
+import com.example.model.CategoryAttributeRegistry
+import com.example.model.CategorySelection
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
@@ -1317,7 +1319,8 @@ private fun DiscoverFilterBars(
             onSelectL4 = onSelectCategoryL4,
             onSelectPath = onSelectCategoryPath,
             onClearCategory = onClearCategoryHierarchy,
-            onHomeShortcutClick = onHomeShortcutClick
+            onHomeShortcutClick = onHomeShortcutClick,
+            countryCode = filterState.selectedCountryCode.orEmpty()
         )
 
         // Pickup Size (Carryability) & Weekend Neighborhood Sales Quick Filter Strip
@@ -1395,8 +1398,29 @@ private fun DiscoverFilterBars(
         }
 
         val category = filterState.selectedCategory
-        val categoryChipFields = remember(category) {
-            category?.customFields?.filter { it.options.isNotEmpty() }.orEmpty()
+        val activeCatSelection = remember(
+            filterState.selectedCategoryL1,
+            filterState.selectedCategoryL2,
+            filterState.selectedCategoryL3,
+            filterState.selectedCategoryL4
+        ) {
+            CategorySelection(
+                level1 = filterState.selectedCategoryL1.orEmpty(),
+                level2 = filterState.selectedCategoryL2.orEmpty(),
+                level3 = filterState.selectedCategoryL3.orEmpty(),
+                level4 = filterState.selectedCategoryL4.orEmpty()
+            )
+        }
+        val categoryChipFields = remember(category, activeCatSelection, filterState.selectedCountryCode) {
+            if (category == null && activeCatSelection.isEmpty) {
+                emptyList()
+            } else {
+                CategoryAttributeRegistry.fieldsFor(
+                    selection = activeCatSelection,
+                    countryCode = filterState.selectedCountryCode,
+                    fallbackCategory = category
+                ).filter { it.options.isNotEmpty() }
+            }
         }
         val categoryChipKeys = remember(categoryChipFields) {
             categoryChipFields.map { it.key.lowercase() }.toSet()
@@ -1404,6 +1428,28 @@ private fun DiscoverFilterBars(
         val extractedSpecChipsFiltered = remember(availableExtractedSpecChips, categoryChipKeys) {
             availableExtractedSpecChips.filter { (key, values) ->
                 key.lowercase() !in categoryChipKeys && values.isNotEmpty()
+            }
+        }
+        val activeCategorySpecTitle = remember(
+            category,
+            filterState.selectedCategoryL1,
+            filterState.selectedCategoryL2,
+            filterState.selectedCountryCode
+        ) {
+            when {
+                !filterState.selectedCategoryL2.isNullOrBlank() ->
+                    MarketplaceCategories.displayNameForLevel2(
+                        filterState.selectedCategoryL1,
+                        filterState.selectedCategoryL2,
+                        filterState.selectedCountryCode
+                    )
+                !filterState.selectedCategoryL1.isNullOrBlank() ->
+                    MarketplaceCategories.displayNameForLevel1(
+                        filterState.selectedCategoryL1,
+                        filterState.selectedCountryCode
+                    )
+                category != null -> category.label
+                else -> null
             }
         }
 
@@ -1414,7 +1460,7 @@ private fun DiscoverFilterBars(
         ) {
             Column(modifier = Modifier.padding(top = 6.dp)) {
                 Text(
-                    text = if (category != null) "${category.label} specs & attributes" else "Filter by AI-extracted specs",
+                    text = if (activeCategorySpecTitle != null) "$activeCategorySpecTitle specs & attributes" else "Filter by AI-extracted specs",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1428,9 +1474,12 @@ private fun DiscoverFilterBars(
                     filterState.attributeFilters.entries.forEach { (key, value) ->
                         emittedKeys.add("${key.lowercase()}|${value.lowercase()}")
                         item(key = "active_spec_${key}_$value") {
-                            val labelPrefix = category?.customFields
-                                ?.firstOrNull { it.key.equals(key, ignoreCase = true) }
-                                ?.label ?: key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                            val labelPrefix = CategoryAttributeRegistry.fieldLabelFor(
+                                key = key,
+                                selection = activeCatSelection,
+                                listingCategory = category ?: ListingCategory.PRODUCTS,
+                                countryCode = filterState.selectedCountryCode
+                            )
                             FilterChip(
                                 selected = true,
                                 onClick = { onToggleAttribute(key, value) },
@@ -1461,7 +1510,12 @@ private fun DiscoverFilterBars(
                         }
                     }
                     extractedSpecChipsFiltered.forEach { (specKey, values) ->
-                        val specLabel = specKey.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        val specLabel = CategoryAttributeRegistry.fieldLabelFor(
+                            key = specKey,
+                            selection = activeCatSelection,
+                            listingCategory = category ?: ListingCategory.PRODUCTS,
+                            countryCode = filterState.selectedCountryCode
+                        )
                         items(values, key = { "ext_${specKey}_$it" }) { specVal ->
                             val sig = "${specKey.lowercase()}|${specVal.lowercase()}"
                             if (sig !in emittedKeys) {

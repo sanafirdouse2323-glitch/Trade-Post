@@ -1,24 +1,80 @@
 package com.example.model
 
+import java.util.Locale
+
 data class CategoryLevel3(
     val name: String,
     val level4: List<String> = emptyList(),
-    val legacyCategoryOverride: ListingCategory? = null
-)
+    val legacyCategoryOverride: ListingCategory? = null,
+    val allowedCountries: Set<String> = emptySet(),
+    val regionalLabels: Map<String, String> = emptyMap(),
+    val level4AllowedCountries: Map<String, Set<String>> = emptyMap(),
+    val level4RegionalLabels: Map<String, Map<String, String>> = emptyMap()
+) {
+    fun isAvailableIn(countryCode: String?): Boolean {
+        if (allowedCountries.isEmpty()) return true
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return true
+        return code in allowedCountries
+    }
+
+    fun displayName(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return name
+        return regionalLabels[code] ?: name
+    }
+
+    fun level4ForCountry(countryCode: String?): List<String> {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return level4
+        return level4.filter { l4 ->
+            val allowed = level4AllowedCountries[l4]
+            allowed == null || allowed.isEmpty() || code in allowed
+        }
+    }
+
+    fun displayLevel4Name(level4Name: String, countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return level4Name
+        return level4RegionalLabels[level4Name]?.get(code) ?: level4Name
+    }
+}
 
 data class CategoryLevel2(
     val name: String,
     val level3: List<CategoryLevel3> = emptyList(),
-    val legacyCategoryOverride: ListingCategory? = null
-)
+    val legacyCategoryOverride: ListingCategory? = null,
+    val allowedCountries: Set<String> = emptySet(),
+    val regionalLabels: Map<String, String> = emptyMap()
+) {
+    fun isAvailableIn(countryCode: String?): Boolean {
+        if (allowedCountries.isEmpty()) return true
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return true
+        return code in allowedCountries
+    }
+
+    fun displayName(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return name
+        return regionalLabels[code] ?: name
+    }
+}
 
 data class CategoryLevel1(
     val id: String,
     val name: String,
     val shortName: String,
     val legacyCategory: ListingCategory,
-    val level2: List<CategoryLevel2> = emptyList()
-)
+    val level2: List<CategoryLevel2> = emptyList(),
+    val regionalLabels: Map<String, String> = emptyMap()
+) {
+    fun displayName(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty()
+        if (code.isBlank()) return name
+        return regionalLabels[code] ?: name
+    }
+}
 
 data class CategorySelection(
     val level1: String = "",
@@ -32,8 +88,8 @@ data class CategorySelection(
     val resolvedListingCategory: ListingCategory
         get() = MarketplaceCategories.resolveListingCategory(level1, level2, level3)
 
-    fun formatBreadcrumb(separator: String = " › "): String =
-        MarketplaceCategories.formatBreadcrumb(level1, level2, level3, level4, separator)
+    fun formatBreadcrumb(separator: String = " › ", countryCode: String? = null): String =
+        MarketplaceCategories.formatBreadcrumb(level1, level2, level3, level4, separator, countryCode)
 
     companion object {
         fun fromAttributes(attributes: Map<String, String>): CategorySelection =
@@ -67,7 +123,13 @@ object MarketplaceCategories {
     const val ATTR_CAT_L3 = "cat_l3"
     const val ATTR_CAT_L4 = "cat_l4"
 
+    const val MAX_LISTING_ATTRIBUTES = 20
+
     val CATEGORY_ATTR_KEYS: Set<String> = setOf(ATTR_CAT_L1, ATTR_CAT_L2, ATTR_CAT_L3, ATTR_CAT_L4)
+
+    private val EU_DACH = setOf("DE", "AT", "CH")
+    private val NORDICS = setOf("SE", "NO", "DK", "FI")
+    private val SEA_MY_SG = setOf("MY", "SG")
 
     val homeCategoryShortcuts: List<HomeCategoryShortcut> = listOf(
         HomeCategoryShortcut("electronics", "Electronics", "Electronics"),
@@ -80,49 +142,382 @@ object MarketplaceCategories {
         HomeCategoryShortcut("services", "Services", "Jobs & Services", "Services")
     )
 
+    private val apartmentLevel4 = listOf(
+        "Apartment",
+        "Condominium",
+        "HDB Flat",
+        "Executive Condo (EC)",
+        "Builder Floor",
+        "Co-op Apartment",
+        "Bostadsrätt / Co-op Apt",
+        "Service Residence",
+        "Studio",
+        "Penthouse / Loft"
+    )
+
+    private val apartmentLevel4AllowedCountries: Map<String, Set<String>> = mapOf(
+        "HDB Flat" to setOf("SG"),
+        "Executive Condo (EC)" to setOf("SG"),
+        "Builder Floor" to setOf("IN"),
+        "Co-op Apartment" to setOf("US", "CA"),
+        "Bostadsrätt / Co-op Apt" to NORDICS,
+        "Service Residence" to SEA_MY_SG
+    )
+
+    private val apartmentLevel4RegionalLabels: Map<String, Map<String, String>> = mapOf(
+        "Apartment" to mapOf(
+            "GB" to "Flat / Maisonette",
+            "IE" to "Flat / Apartment",
+            "AU" to "Unit / Apartment",
+            "DE" to "Wohnung / Apartment",
+            "AT" to "Wohnung / Apartment",
+            "CH" to "Wohnung / Apartment",
+            "FR" to "Appartement",
+            "ES" to "Piso / Apartamento",
+            "PT" to "Apartamento",
+            "IT" to "Appartamento",
+            "NL" to "Appartement",
+            "BE" to "Appartement",
+            "PL" to "Mieszkanie",
+            "SE" to "Lägenhet",
+            "NO" to "Leilighet",
+            "DK" to "Lejlighed",
+            "FI" to "Kerrostaloasunto"
+        ),
+        "Condominium" to mapOf(
+            "GB" to "Luxury / New-Build Flat",
+            "IE" to "Luxury Apartment",
+            "AU" to "High-Rise Apartment",
+            "IN" to "High-Rise Society Flat",
+            "SE" to "Ägarlägenhet",
+            "NO" to "Selveierleilighet",
+            "DK" to "Ejerlejlighed",
+            "FI" to "Omistusasunto"
+        ),
+        "Bostadsrätt / Co-op Apt" to mapOf(
+            "SE" to "Bostadsrätt",
+            "NO" to "Borettslagsleilighet",
+            "DK" to "Andelsbolig",
+            "FI" to "Asunto-osakeyhtiö"
+        ),
+        "Studio" to mapOf(
+            "IN" to "Studio / 1 RK",
+            "DE" to "1-Zimmer / Studio",
+            "AT" to "Garçonnière / Studio",
+            "SE" to "1:a / Studio"
+        )
+    )
+
+    private val houseLevel4 = listOf(
+        "Terrace / Link House",
+        "Semi-Detached",
+        "Bungalow / Detached",
+        "Townhouse",
+        "Cluster Home",
+        "Holiday Cabin / Cottage"
+    )
+
+    private val houseLevel4AllowedCountries: Map<String, Set<String>> = mapOf(
+        "Cluster Home" to SEA_MY_SG,
+        "Holiday Cabin / Cottage" to (NORDICS + EU_DACH + setOf("GB", "IE", "US", "CA", "AU", "FR", "ES", "IT", "PT", "PL"))
+    )
+
+    private val houseLevel4RegionalLabels: Map<String, Map<String, String>> = mapOf(
+        "Terrace / Link House" to mapOf(
+            "GB" to "Terraced House",
+            "IE" to "Terraced House",
+            "AU" to "Terrace / Townhome",
+            "US" to "Row House / Townhome",
+            "CA" to "Row House / Townhome",
+            "DE" to "Reihenhaus",
+            "AT" to "Reihenhaus",
+            "CH" to "Reihenhaus",
+            "SE" to "Radhus",
+            "NO" to "Rekkehus",
+            "DK" to "Rækkehus",
+            "FI" to "Rivitalo",
+            "NL" to "Rijtjeshuis",
+            "BE" to "Rijwoning",
+            "FR" to "Maison mitoyenne",
+            "ES" to "Casa adosada",
+            "PL" to "Szeregowiec",
+            "IN" to "Row House"
+        ),
+        "Semi-Detached" to mapOf(
+            "DE" to "Doppelhaushälfte",
+            "AT" to "Doppelhaushälfte",
+            "CH" to "Doppelhaushälfte",
+            "US" to "Duplex / Semi-Detached",
+            "CA" to "Semi-Detached / Duplex",
+            "AU" to "Duplex / Semi-Detached",
+            "SE" to "Parhus",
+            "NO" to "Tomannsbolig",
+            "DK" to "Dobbelthus",
+            "FI" to "Paritalo",
+            "FR" to "Maison jumelée",
+            "NL" to "Twee-onder-een-kap",
+            "PL" to "Bliźniak"
+        ),
+        "Bungalow / Detached" to mapOf(
+            "US" to "Single-Family Home",
+            "CA" to "Single-Family Detached",
+            "GB" to "Detached / Bungalow",
+            "IE" to "Detached / Bungalow",
+            "AU" to "Detached House",
+            "IN" to "Independent House / Villa",
+            "DE" to "Einfamilienhaus",
+            "AT" to "Einfamilienhaus",
+            "CH" to "Einfamilienhaus",
+            "SE" to "Villa / Friliggande hus",
+            "NO" to "Enebolig",
+            "DK" to "Villa / Parcelhus",
+            "FI" to "Omakotitalo",
+            "FR" to "Maison individuelle",
+            "ES" to "Chalet / Casa independiente",
+            "IT" to "Villa / Casa indipendente",
+            "PT" to "Moradia isolada",
+            "NL" to "Vrijstaand huis",
+            "BE" to "Open bebouwing",
+            "PL" to "Dom wolnostojący"
+        ),
+        "Holiday Cabin / Cottage" to mapOf(
+            "SE" to "Fritidshus / Stuga",
+            "NO" to "Hytte / Fritidsbolig",
+            "DK" to "Sommerhus",
+            "FI" to "Mökki / Vapaa-ajan asunto",
+            "DE" to "Ferienhaus",
+            "AT" to "Ferienhaus / Almhütte",
+            "CH" to "Ferienhaus / Chalet"
+        )
+    )
+
+    private val roomLevel4 = listOf(
+        "Master Room",
+        "Middle Room",
+        "Single Room",
+        "Shared Room",
+        "WG / Flatshare Room",
+        "PG / Hostel Room"
+    )
+
+    private val roomLevel4AllowedCountries: Map<String, Set<String>> = mapOf(
+        "WG / Flatshare Room" to (EU_DACH + NORDICS + setOf("GB", "IE", "FR", "NL", "BE", "ES", "IT", "PT", "PL", "AU", "US", "CA")),
+        "PG / Hostel Room" to setOf("IN", "MY", "SG")
+    )
+
+    private val roomLevel4RegionalLabels: Map<String, Map<String, String>> = mapOf(
+        "Master Room" to mapOf(
+            "GB" to "En-Suite Double Room",
+            "IE" to "En-Suite Room",
+            "DE" to "Zimmer mit eigenem Bad"
+        ),
+        "WG / Flatshare Room" to mapOf(
+            "DE" to "WG-Zimmer",
+            "AT" to "WG-Zimmer",
+            "CH" to "WG-Zimmer",
+            "GB" to "Flatshare / Lodger Room",
+            "IE" to "House Share Room",
+            "AU" to "Sharehouse Room",
+            "FR" to "Chambre en colocation",
+            "NL" to "Kamer / Hospita",
+            "BE" to "Kot / Kamer",
+            "SE" to "Inneboende / Rum"
+        ),
+        "PG / Hostel Room" to mapOf(
+            "IN" to "PG / Paying Guest"
+        )
+    )
+
+    private val commercialLevel4 = listOf(
+        "Shop Lot",
+        "Office Space",
+        "Retail Space",
+        "Factory / Warehouse",
+        "Parking & Garage Space"
+    )
+
+    private val commercialLevel4RegionalLabels: Map<String, Map<String, String>> = mapOf(
+        "Shop Lot" to mapOf(
+            "GB" to "High Street Shop",
+            "IE" to "Retail Unit",
+            "US" to "Storefront Commercial",
+            "CA" to "Storefront Commercial",
+            "AU" to "Retail Shopfront",
+            "DE" to "Ladenlokal",
+            "AT" to "Geschäftslokal",
+            "CH" to "Ladenfläche",
+            "SG" to "HDB Shophouse / Retail"
+        ),
+        "Parking & Garage Space" to mapOf(
+            "DE" to "Stellplatz / Garage",
+            "AT" to "Stellplatz / Garage",
+            "CH" to "Parkplatz / Einstellhalle",
+            "GB" to "Garage / Parking Bay",
+            "FR" to "Parking / Box"
+        )
+    )
+
     val categories: List<CategoryLevel1> = listOf(
         CategoryLevel1(
             id = "autos",
             name = "Autos",
             shortName = "Autos",
             legacyCategory = ListingCategory.VEHICLES,
+            regionalLabels = mapOf(
+                "GB" to "Motors",
+                "IE" to "Motors",
+                "US" to "Vehicles",
+                "CA" to "Vehicles",
+                "DE" to "Auto & Rad",
+                "AT" to "Auto & Motor",
+                "SE" to "Fordon",
+                "NO" to "Bil & Motor"
+            ),
             level2 = listOf(
                 CategoryLevel2(
                     name = "Cars",
                     level3 = listOf(
-                        CategoryLevel3("Sedan"),
-                        CategoryLevel3("Hatchback"),
-                        CategoryLevel3("SUV"),
-                        CategoryLevel3("MPV"),
-                        CategoryLevel3("Pick-Up"),
-                        CategoryLevel3("Sports / Coupe / Convertible"),
+                        CategoryLevel3(
+                            "Sedan",
+                            regionalLabels = mapOf(
+                                "GB" to "Saloon", "IE" to "Saloon",
+                                "DE" to "Limousine", "AT" to "Limousine", "CH" to "Limousine"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "Hatchback",
+                            regionalLabels = mapOf(
+                                "DE" to "Kleinwagen / Kompakt", "AT" to "Kleinwagen / Kompakt",
+                                "SE" to "Halvkombi"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "SUV",
+                            regionalLabels = mapOf(
+                                "GB" to "SUV / 4x4", "AU" to "SUV / 4WD",
+                                "DE" to "SUV / Geländewagen", "AT" to "SUV / Geländewagen"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "MPV",
+                            regionalLabels = mapOf(
+                                "US" to "Minivan", "CA" to "Minivan",
+                                "AU" to "People Mover",
+                                "DE" to "Van / Kleinbus", "AT" to "Van / Kleinbus", "CH" to "Van / Kleinbus"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "Pick-Up",
+                            regionalLabels = mapOf(
+                                "US" to "Pickup Truck", "CA" to "Pickup Truck",
+                                "AU" to "Ute / Pick-Up", "GB" to "Pick-Up / Double Cab"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "Wagon / Estate",
+                            regionalLabels = mapOf(
+                                "GB" to "Estate", "IE" to "Estate",
+                                "DE" to "Kombi", "AT" to "Kombi", "CH" to "Kombi",
+                                "SE" to "Kombi", "NO" to "Stasjonsvogn", "FR" to "Break",
+                                "US" to "Station Wagon", "AU" to "Wagon"
+                            )
+                        ),
+                        CategoryLevel3(
+                            "Sports / Coupe / Convertible",
+                            regionalLabels = mapOf(
+                                "DE" to "Sportwagen / Cabrio", "AT" to "Sportwagen / Cabrio", "CH" to "Sportwagen / Cabrio"
+                            )
+                        ),
                         CategoryLevel3("Others")
                     )
                 ),
-                CategoryLevel2("Certified Cars"),
-                CategoryLevel2("Number Plates"),
+                CategoryLevel2(
+                    name = "Certified Cars",
+                    regionalLabels = mapOf(
+                        "GB" to "Approved Used Cars",
+                        "DE" to "Geprüfte Gebrauchte",
+                        "SG" to "PARF / Pre-Owned Certified",
+                        "US" to "Certified Pre-Owned"
+                    )
+                ),
+                CategoryLevel2(
+                    name = "Caravans, Campers & RVs",
+                    regionalLabels = mapOf(
+                        "DE" to "Wohnmobile & Wohnwagen",
+                        "AT" to "Wohnmobile & Wohnwagen",
+                        "CH" to "Wohnmobile & Camper",
+                        "GB" to "Caravans & Motorhomes",
+                        "IE" to "Caravans & Campers",
+                        "AU" to "Caravans & Campervans",
+                        "US" to "RVs, Campers & Trailers",
+                        "CA" to "RVs, Campers & Trailers",
+                        "SE" to "Husbil & Husvagn",
+                        "NO" to "Bobil & Campingvogn",
+                        "FR" to "Camping-cars & Caravanes"
+                    ),
+                    level3 = listOf(
+                        CategoryLevel3("Motorhomes & Campervans"),
+                        CategoryLevel3("Caravans & Travel Trailers")
+                    )
+                ),
+                CategoryLevel2(
+                    name = "Number Plates",
+                    regionalLabels = mapOf(
+                        "GB" to "Private Number Plates",
+                        "AU" to "Custom Plates",
+                        "US" to "Collector & Vanity Plates",
+                        "CA" to "Collector Plates"
+                    )
+                ),
                 CategoryLevel2(
                     name = "Motorcycles",
+                    regionalLabels = mapOf(
+                        "IN" to "Bikes & Scooters",
+                        "DE" to "Motorräder & Roller",
+                        "AT" to "Motorräder & Roller",
+                        "CH" to "Motorräder & Roller"
+                    ),
                     level3 = listOf(
-                        CategoryLevel3("Kapcai / Underbone"),
-                        CategoryLevel3("Scooters"),
+                        CategoryLevel3(
+                            "Kapcai / Underbone",
+                            allowedCountries = setOf("MY", "SG", "IN"),
+                            regionalLabels = mapOf("IN" to "Commuter & Moped Bikes")
+                        ),
+                        CategoryLevel3(
+                            "Scooters",
+                            regionalLabels = mapOf(
+                                "IN" to "Scooters & Activa",
+                                "DE" to "Roller / Mopeds", "AT" to "Roller / Mopeds"
+                            )
+                        ),
                         CategoryLevel3("Superbikes / Sport & Naked"),
+                        CategoryLevel3("Cruisers & Touring"),
                         CategoryLevel3("Electric Motorcycles & Scooters")
                     )
                 ),
                 CategoryLevel2(
                     name = "Car Accessories & Parts",
+                    regionalLabels = mapOf(
+                        "US" to "Auto Parts & Accessories",
+                        "CA" to "Auto Parts & Accessories",
+                        "GB" to "Car Parts & Accessories",
+                        "DE" to "Autoteile & Reifen"
+                    ),
                     level3 = listOf(
                         CategoryLevel3("Car Care & Detailing"),
                         CategoryLevel3("Interior & Exterior"),
                         CategoryLevel3("Car Electronics"),
                         CategoryLevel3("Replacement Parts & Tools"),
-                        CategoryLevel3("Tyres & Wheels"),
+                        CategoryLevel3(
+                            "Tyres & Wheels",
+                            regionalLabels = mapOf("US" to "Tires & Wheels", "CA" to "Tires & Wheels", "DE" to "Reifen & Felgen")
+                        ),
                         CategoryLevel3("Oil & Fluids"),
                         CategoryLevel3("4x4"),
                         CategoryLevel3("Performance Parts"),
-                        CategoryLevel3("Perodua Parts"),
-                        CategoryLevel3("Proton Parts")
+                        CategoryLevel3("Roof Racks & Towing"),
+                        CategoryLevel3("Perodua Parts", allowedCountries = SEA_MY_SG),
+                        CategoryLevel3("Proton Parts", allowedCountries = SEA_MY_SG)
                     )
                 ),
                 CategoryLevel2(
@@ -136,7 +531,7 @@ object MarketplaceCategories {
                 CategoryLevel2(
                     name = "Commercial Vehicle & Boats",
                     level3 = listOf(
-                        CategoryLevel3("Lorries & Trucks"),
+                        CategoryLevel3("Lorries & Trucks", regionalLabels = mapOf("US" to "Commercial Trucks", "CA" to "Commercial Trucks")),
                         CategoryLevel3("Vans & Pickups"),
                         CategoryLevel3("Boats & Marine")
                     )
@@ -148,51 +543,134 @@ object MarketplaceCategories {
             name = "Property",
             shortName = "Property",
             legacyCategory = ListingCategory.HOUSING,
+            regionalLabels = mapOf(
+                "US" to "Real Estate & Rentals",
+                "CA" to "Real Estate & Rentals",
+                "DE" to "Immobilien",
+                "AT" to "Immobilien",
+                "CH" to "Immobilien",
+                "FR" to "Immobilier",
+                "ES" to "Inmobiliaria",
+                "IT" to "Immobili",
+                "NL" to "Woningen",
+                "SE" to "Bostad",
+                "NO" to "Eiendom",
+                "PL" to "Nieruchomości"
+            ),
             level2 = listOf(
                 CategoryLevel2(
                     name = "Properties for Sale",
+                    regionalLabels = mapOf(
+                        "US" to "Homes & Land for Sale",
+                        "DE" to "Kaufen (For Sale)",
+                        "FR" to "Ventes immobilières"
+                    ),
                     level3 = listOf(
                         CategoryLevel3(
                             name = "Apartments",
-                            level4 = listOf("Apartment", "Condominium", "Service Residence", "Studio")
+                            level4 = apartmentLevel4,
+                            regionalLabels = mapOf(
+                                "GB" to "Flats & Apartments",
+                                "IE" to "Apartments & Flats",
+                                "DE" to "Eigentumswohnungen",
+                                "AT" to "Eigentumswohnungen",
+                                "CH" to "Eigentumswohnungen",
+                                "AU" to "Units & Apartments"
+                            ),
+                            level4AllowedCountries = apartmentLevel4AllowedCountries,
+                            level4RegionalLabels = apartmentLevel4RegionalLabels
                         ),
                         CategoryLevel3(
                             name = "Houses",
-                            level4 = listOf("Terrace / Link House", "Semi-Detached", "Bungalow / Detached", "Townhouse", "Cluster Home")
+                            level4 = houseLevel4,
+                            regionalLabels = mapOf(
+                                "DE" to "Häuser zum Kauf",
+                                "AT" to "Häuser zum Kauf",
+                                "CH" to "Häuser zum Kauf",
+                                "SE" to "Villor & Radhus"
+                            ),
+                            level4AllowedCountries = houseLevel4AllowedCountries,
+                            level4RegionalLabels = houseLevel4RegionalLabels
                         ),
                         CategoryLevel3(
                             name = "Land",
-                            level4 = listOf("Residential Land", "Commercial Land", "Agricultural Land", "Industrial Land")
+                            level4 = listOf("Residential Land", "Commercial Land", "Agricultural Land", "Industrial Land"),
+                            regionalLabels = mapOf("DE" to "Grundstücke", "IN" to "Plots & Land")
                         ),
                         CategoryLevel3(
                             name = "Commercial Properties",
-                            level4 = listOf("Shop Lot", "Office Space", "Retail Space", "Factory / Warehouse")
+                            level4 = commercialLevel4,
+                            regionalLabels = mapOf("DE" to "Gewerbeimmobilien"),
+                            level4RegionalLabels = commercialLevel4RegionalLabels
                         )
                     )
                 ),
                 CategoryLevel2(
                     name = "Properties for Rent",
+                    regionalLabels = mapOf(
+                        "GB" to "Properties to Rent",
+                        "IE" to "Properties to Rent",
+                        "DE" to "Mieten (For Rent)",
+                        "FR" to "Locations"
+                    ),
                     level3 = listOf(
                         CategoryLevel3(
                             name = "Apartments",
-                            level4 = listOf("Apartment", "Condominium", "Service Residence", "Studio")
+                            level4 = apartmentLevel4,
+                            regionalLabels = mapOf(
+                                "GB" to "Flats & Apartments",
+                                "DE" to "Mietwohnungen",
+                                "AT" to "Mietwohnungen",
+                                "CH" to "Mietwohnungen",
+                                "AU" to "Units & Apartments"
+                            ),
+                            level4AllowedCountries = apartmentLevel4AllowedCountries,
+                            level4RegionalLabels = apartmentLevel4RegionalLabels
                         ),
                         CategoryLevel3(
                             name = "Houses",
-                            level4 = listOf("Terrace / Link House", "Semi-Detached", "Bungalow / Detached", "Townhouse")
+                            level4 = houseLevel4.filterNot { it == "Cluster Home" } + "Cluster Home",
+                            regionalLabels = mapOf("DE" to "Häuser zur Miete"),
+                            level4AllowedCountries = houseLevel4AllowedCountries,
+                            level4RegionalLabels = houseLevel4RegionalLabels
                         ),
                         CategoryLevel3(
                             name = "Rooms",
-                            level4 = listOf("Master Room", "Middle Room", "Single Room", "Shared Room")
+                            level4 = roomLevel4,
+                            regionalLabels = mapOf(
+                                "DE" to "WG- & Mietzimmer",
+                                "AT" to "WG- & Mietzimmer",
+                                "CH" to "WG-Zimmer",
+                                "IN" to "Rooms & PG",
+                                "GB" to "Rooms & Flatshares"
+                            ),
+                            level4AllowedCountries = roomLevel4AllowedCountries,
+                            level4RegionalLabels = roomLevel4RegionalLabels
                         ),
                         CategoryLevel3(
                             name = "Commercial Properties",
-                            level4 = listOf("Shop Lot", "Office Space", "Retail Space", "Factory / Warehouse")
+                            level4 = commercialLevel4,
+                            regionalLabels = mapOf("DE" to "Gewerbe zur Miete"),
+                            level4RegionalLabels = commercialLevel4RegionalLabels
                         )
                     )
                 ),
-                CategoryLevel2("Apartment Directory"),
-                CategoryLevel2("New Projects")
+                CategoryLevel2(
+                    name = "Apartment Directory",
+                    regionalLabels = mapOf(
+                        "SG" to "HDB & Condo Directory",
+                        "MY" to "Condo & Taman Directory",
+                        "US" to "Building Directory"
+                    )
+                ),
+                CategoryLevel2(
+                    name = "New Projects",
+                    regionalLabels = mapOf(
+                        "IN" to "RERA New Projects",
+                        "DE" to "Neubauprojekte",
+                        "GB" to "New Homes & Developments"
+                    )
+                )
             )
         ),
         CategoryLevel1(
@@ -252,6 +730,14 @@ object MarketplaceCategories {
                         CategoryLevel3("Video Games"),
                         CategoryLevel3("Controllers & Gaming Accessories")
                     )
+                ),
+                CategoryLevel2(
+                    name = "Smart Home & Security",
+                    level3 = listOf(
+                        CategoryLevel3("Smart Speakers & Hubs"),
+                        CategoryLevel3("Security Cameras & Doorbells"),
+                        CategoryLevel3("Smart Lighting & Thermostats")
+                    )
                 )
             )
         ),
@@ -283,6 +769,16 @@ object MarketplaceCategories {
                     )
                 ),
                 CategoryLevel2("Unisex Collection"),
+                CategoryLevel2(
+                    name = "Baby, Kids & Maternity",
+                    regionalLabels = mapOf("DE" to "Familie, Kind & Baby", "GB" to "Baby & Kids"),
+                    level3 = listOf(
+                        CategoryLevel3("Strollers & Car Seats", regionalLabels = mapOf("GB" to "Prams, Buggies & Car Seats")),
+                        CategoryLevel3("Nursery & Cribs", regionalLabels = mapOf("GB" to "Cots & Nursery")),
+                        CategoryLevel3("Kids Clothing & Toys"),
+                        CategoryLevel3("Maternity & Feeding")
+                    )
+                ),
                 CategoryLevel2(
                     name = "Bed & Bath",
                     level3 = listOf(
@@ -325,14 +821,22 @@ object MarketplaceCategories {
             shortName = "Leisure & Hobbies",
             legacyCategory = ListingCategory.PRODUCTS,
             level2 = listOf(
-                CategoryLevel2("Textbooks"),
+                CategoryLevel2(
+                    name = "Textbooks",
+                    regionalLabels = mapOf(
+                        "IN" to "NCERT, Exam & College Books",
+                        "DE" to "Schul- & Fachbücher",
+                        "GB" to "Academic & Revision Books"
+                    )
+                ),
                 CategoryLevel2(
                     name = "Sports & Outdoors",
                     level3 = listOf(
                         CategoryLevel3("Fitness & Gym Equipment"),
-                        CategoryLevel3("Cycling"),
+                        CategoryLevel3("Cycling", regionalLabels = mapOf("NL" to "Fietsen / Cycling", "DE" to "Fahrräder & E-Bikes")),
                         CategoryLevel3("Camping & Outdoor Gear"),
-                        CategoryLevel3("Golf & Team Sports")
+                        CategoryLevel3("Golf & Team Sports"),
+                        CategoryLevel3("Winter & Water Sports")
                     )
                 ),
                 CategoryLevel2(
@@ -370,7 +874,17 @@ object MarketplaceCategories {
                         CategoryLevel3("Food / Restaurants / Cafe (F&B)"),
                         CategoryLevel3("IT (Technology)"),
                         CategoryLevel3("Engineering"),
-                        CategoryLevel3("Customer Service & Retail")
+                        CategoryLevel3("Customer Service & Retail"),
+                        CategoryLevel3(
+                            "Apprenticeships & Internships",
+                            regionalLabels = mapOf(
+                                "DE" to "Ausbildung & Praktikum",
+                                "AT" to "Lehre & Praktikum",
+                                "CH" to "Lehrstellen & Praktika",
+                                "GB" to "Apprenticeships",
+                                "US" to "Internships & Entry-Level"
+                            )
+                        )
                     )
                 ),
                 CategoryLevel2(
@@ -378,7 +892,21 @@ object MarketplaceCategories {
                     level3 = listOf(
                         CategoryLevel3("Renovation & Designs"),
                         CategoryLevel3("Electrical & Plumbing / Repair"),
-                        CategoryLevel3("Air Conditioning"),
+                        CategoryLevel3(
+                            "Air Conditioning",
+                            regionalLabels = mapOf(
+                                "DE" to "Heizung, Klima & Wärmepumpe",
+                                "AT" to "Heizung & Klima",
+                                "CH" to "Heizung & Klima",
+                                "GB" to "Boiler, Heating & Cooling",
+                                "IE" to "Boiler & Heating Services",
+                                "US" to "HVAC Heating & Cooling",
+                                "CA" to "HVAC & Furnace Services",
+                                "SE" to "Värmepump & Ventilation",
+                                "NO" to "Varmepumpe & Ventilasjon",
+                                "FI" to "Lämpöpumput & Ilmastointi"
+                            )
+                        ),
                         CategoryLevel3("Cleaning & Disinfection"),
                         CategoryLevel3("Moving & Delivery"),
                         CategoryLevel3("Tuition / Education"),
@@ -398,7 +926,8 @@ object MarketplaceCategories {
                     level3 = listOf(
                         CategoryLevel3("F&B & Catering Equipment"),
                         CategoryLevel3("Containers & Cabins"),
-                        CategoryLevel3("Industrial & Office Machinery")
+                        CategoryLevel3("Industrial & Office Machinery"),
+                        CategoryLevel3("Solar, Generators & Power")
                     )
                 ),
                 CategoryLevel2(
@@ -416,6 +945,11 @@ object MarketplaceCategories {
             name = "Pets",
             shortName = "Pets",
             legacyCategory = ListingCategory.PRODUCTS,
+            regionalLabels = mapOf(
+                "DE" to "Haustiere & Zubehör",
+                "SE" to "Husdjur",
+                "FR" to "Animaux"
+            ),
             level2 = listOf(
                 CategoryLevel2(
                     name = "All Pets",
@@ -436,7 +970,19 @@ object MarketplaceCategories {
             shortName = "Travel",
             legacyCategory = ListingCategory.SERVICES,
             level2 = listOf(
-                CategoryLevel2("Accommodation & Homestays", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2(
+                    name = "Accommodation & Homestays",
+                    legacyCategoryOverride = ListingCategory.HOUSING,
+                    regionalLabels = mapOf(
+                        "DE" to "Ferienwohnungen & Unterkunft",
+                        "AT" to "Ferienwohnungen & Hütten",
+                        "CH" to "Ferienwohnungen & Chalets",
+                        "GB" to "Holiday Lets & B&Bs",
+                        "US" to "Vacation Rentals",
+                        "CA" to "Vacation Rentals & Cabins",
+                        "SE" to "Stugor & Semesterboende"
+                    )
+                ),
                 CategoryLevel2("Tours and Holidays")
             )
         ),
@@ -447,7 +993,26 @@ object MarketplaceCategories {
             legacyCategory = ListingCategory.COMMUNITY,
             level2 = listOf(
                 CategoryLevel2("Food", legacyCategoryOverride = ListingCategory.PRODUCTS),
-                CategoryLevel2("Items for Swap", legacyCategoryOverride = ListingCategory.COMMUNITY),
+                CategoryLevel2(
+                    name = "Items for Swap",
+                    legacyCategoryOverride = ListingCategory.COMMUNITY,
+                    regionalLabels = mapOf("DE" to "Tauschen (Swap)")
+                ),
+                CategoryLevel2(
+                    name = "Free Stuff & Giveaways",
+                    legacyCategoryOverride = ListingCategory.COMMUNITY,
+                    regionalLabels = mapOf(
+                        "DE" to "Zu verschenken (Free)",
+                        "AT" to "Zu verschenken (Free)",
+                        "CH" to "Gratis / Zu verschenken",
+                        "GB" to "Freebies",
+                        "SE" to "Bortskänkes (Free)",
+                        "NO" to "Gis bort (Free)",
+                        "DK" to "Gratis ting",
+                        "NL" to "Gratis af te halen",
+                        "FR" to "Dons / Gratuit"
+                    )
+                ),
                 CategoryLevel2("Others", legacyCategoryOverride = ListingCategory.PRODUCTS)
             )
         )
@@ -460,24 +1025,57 @@ object MarketplaceCategories {
         }
     }
 
-    fun level2For(level1Name: String?): List<CategoryLevel2> =
-        findLevel1(level1Name)?.level2.orEmpty()
+    fun level2For(level1Name: String?, countryCode: String? = null): List<CategoryLevel2> =
+        findLevel1(level1Name)?.level2.orEmpty().filter { it.isAvailableIn(countryCode) }
 
     fun findLevel2(level1Name: String?, level2Name: String?): CategoryLevel2? {
         val clean2 = level2Name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return level2For(level1Name).firstOrNull { it.name.equals(clean2, ignoreCase = true) }
+        return findLevel1(level1Name)?.level2.orEmpty()
+            .firstOrNull { it.name.equals(clean2, ignoreCase = true) }
     }
 
-    fun level3For(level1Name: String?, level2Name: String?): List<CategoryLevel3> =
-        findLevel2(level1Name, level2Name)?.level3.orEmpty()
+    fun level3For(level1Name: String?, level2Name: String?, countryCode: String? = null): List<CategoryLevel3> =
+        findLevel2(level1Name, level2Name)?.level3.orEmpty().filter { it.isAvailableIn(countryCode) }
 
     fun findLevel3(level1Name: String?, level2Name: String?, level3Name: String?): CategoryLevel3? {
         val clean3 = level3Name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return level3For(level1Name, level2Name).firstOrNull { it.name.equals(clean3, ignoreCase = true) }
+        return findLevel2(level1Name, level2Name)?.level3.orEmpty()
+            .firstOrNull { it.name.equals(clean3, ignoreCase = true) }
     }
 
-    fun level4For(level1Name: String?, level2Name: String?, level3Name: String?): List<String> =
-        findLevel3(level1Name, level2Name, level3Name)?.level4.orEmpty()
+    fun level4For(
+        level1Name: String?,
+        level2Name: String?,
+        level3Name: String?,
+        countryCode: String? = null
+    ): List<String> = findLevel3(level1Name, level2Name, level3Name)
+        ?.level4ForCountry(countryCode)
+        .orEmpty()
+
+    fun displayNameForLevel1(level1Name: String?, countryCode: String?): String =
+        findLevel1(level1Name)?.displayName(countryCode) ?: level1Name.orEmpty()
+
+    fun displayNameForLevel2(level1Name: String?, level2Name: String?, countryCode: String?): String =
+        findLevel2(level1Name, level2Name)?.displayName(countryCode) ?: level2Name.orEmpty()
+
+    fun displayNameForLevel3(
+        level1Name: String?,
+        level2Name: String?,
+        level3Name: String?,
+        countryCode: String?
+    ): String = findLevel3(level1Name, level2Name, level3Name)?.displayName(countryCode) ?: level3Name.orEmpty()
+
+    fun displayNameForLevel4(
+        level1Name: String?,
+        level2Name: String?,
+        level3Name: String?,
+        level4Name: String?,
+        countryCode: String?
+    ): String {
+        val raw = level4Name?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return findLevel3(level1Name, level2Name, level3Name)?.displayLevel4Name(raw, countryCode) ?: raw
+    }
 
     fun resolveListingCategory(
         level1Name: String?,
@@ -516,13 +1114,14 @@ object MarketplaceCategories {
         level1: String?,
         level2: String?,
         level3: String?,
-        level4: String?
+        level4: String?,
+        countryCode: String? = null
     ): CategorySelection {
         val l1 = findLevel1(level1) ?: return CategorySelection()
-        val l2 = findLevel2(l1.name, level2)
-        val l3 = if (l2 != null) findLevel3(l1.name, l2.name, level3) else null
+        val l2 = findLevel2(l1.name, level2)?.takeIf { it.isAvailableIn(countryCode) }
+        val l3 = if (l2 != null) findLevel3(l1.name, l2.name, level3)?.takeIf { it.isAvailableIn(countryCode) } else null
         val l4 = if (l3 != null && !level4.isNullOrBlank()) {
-            l3.level4.firstOrNull { it.equals(level4.trim(), ignoreCase = true) }.orEmpty()
+            l3.level4ForCountry(countryCode).firstOrNull { it.equals(level4.trim(), ignoreCase = true) }.orEmpty()
         } else {
             ""
         }
@@ -558,7 +1157,7 @@ object MarketplaceCategories {
         val otherEntries = attributes.entries
             .filter { (k, v) -> k !in CATEGORY_ATTR_KEYS && k.isNotBlank() && v.isNotBlank() }
             .map { it.key to it.value }
-        return (catEntries + otherEntries).take(10).toMap()
+        return (catEntries + otherEntries).take(MAX_LISTING_ATTRIBUTES).toMap()
     }
 
     fun stripCategoryAttributes(attributes: Map<String, String>): Map<String, String> =
@@ -569,13 +1168,23 @@ object MarketplaceCategories {
         level2: String? = null,
         level3: String? = null,
         level4: String? = null,
-        separator: String = " › "
-    ): String = listOfNotNull(
-        level1?.trim()?.takeIf { it.isNotEmpty() },
-        level2?.trim()?.takeIf { it.isNotEmpty() },
-        level3?.trim()?.takeIf { it.isNotEmpty() },
-        level4?.trim()?.takeIf { it.isNotEmpty() }
-    ).joinToString(separator)
+        separator: String = " › ",
+        countryCode: String? = null
+    ): String {
+        val p1 = level1?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (countryCode.isNullOrBlank()) it else displayNameForLevel1(it, countryCode)
+        }
+        val p2 = level2?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (countryCode.isNullOrBlank()) it else displayNameForLevel2(level1, it, countryCode)
+        }
+        val p3 = level3?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (countryCode.isNullOrBlank()) it else displayNameForLevel3(level1, level2, it, countryCode)
+        }
+        val p4 = level4?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (countryCode.isNullOrBlank()) it else displayNameForLevel4(level1, level2, level3, it, countryCode)
+        }
+        return listOfNotNull(p1, p2, p3, p4).joinToString(separator)
+    }
 
     fun matchesHierarchy(
         selection: CategorySelection,
@@ -599,56 +1208,67 @@ object MarketplaceCategories {
         return true
     }
 
-    fun searchPaths(query: String, limit: Int = 18): List<CategorySearchHit> {
-        val q = query.trim().lowercase()
+    fun searchPaths(
+        query: String,
+        limit: Int = 18,
+        countryCode: String? = null
+    ): List<CategorySearchHit> {
+        val q = query.trim().lowercase(Locale.US)
         if (q.length < 2) return emptyList()
         val hits = mutableListOf<CategorySearchHit>()
         for (l1 in categories) {
-            if (l1.name.lowercase().contains(q)) {
+            val l1Display = l1.displayName(countryCode)
+            val l2Visible = l1.level2.filter { it.isAvailableIn(countryCode) }
+            if (l1.name.lowercase(Locale.US).contains(q) || l1Display.lowercase(Locale.US).contains(q)) {
                 hits += CategorySearchHit(
                     level1 = l1.name,
-                    displayTitle = l1.name,
-                    displaySubtitle = "Top Category · ${l1.level2.size} subcategories",
+                    displayTitle = l1Display,
+                    displaySubtitle = "Top Category · ${l2Visible.size} subcategories",
                     resolvedListingCategory = l1.legacyCategory
                 )
             }
-            for (l2 in l1.level2) {
+            for (l2 in l2Visible) {
+                val l2Display = l2.displayName(countryCode)
                 val l2Cat = l2.legacyCategoryOverride ?: l1.legacyCategory
-                if (l2.name.lowercase().contains(q)) {
+                val l3Visible = l2.level3.filter { it.isAvailableIn(countryCode) }
+                if (l2.name.lowercase(Locale.US).contains(q) || l2Display.lowercase(Locale.US).contains(q)) {
                     hits += CategorySearchHit(
                         level1 = l1.name,
                         level2 = l2.name,
-                        displayTitle = l2.name,
-                        displaySubtitle = if (l2.level3.isNotEmpty()) {
-                            "${l1.name} · ${l2.level3.size} subcategories"
+                        displayTitle = l2Display,
+                        displaySubtitle = if (l3Visible.isNotEmpty()) {
+                            "$l1Display · ${l3Visible.size} subcategories"
                         } else {
-                            l1.name
+                            l1Display
                         },
                         resolvedListingCategory = l2Cat
                     )
                 }
-                for (l3 in l2.level3) {
+                for (l3 in l3Visible) {
+                    val l3Display = l3.displayName(countryCode)
                     val l3Cat = l3.legacyCategoryOverride ?: l2Cat
-                    if (l3.name.lowercase().contains(q)) {
+                    val l4Visible = l3.level4ForCountry(countryCode)
+                    if (l3.name.lowercase(Locale.US).contains(q) || l3Display.lowercase(Locale.US).contains(q)) {
                         hits += CategorySearchHit(
                             level1 = l1.name,
                             level2 = l2.name,
                             level3 = l3.name,
-                            displayTitle = l3.name,
-                            displaySubtitle = "${l1.name} › ${l2.name}" +
-                                if (l3.level4.isNotEmpty()) " · ${l3.level4.size} types" else "",
+                            displayTitle = l3Display,
+                            displaySubtitle = "$l1Display › $l2Display" +
+                                if (l4Visible.isNotEmpty()) " · ${l4Visible.size} types" else "",
                             resolvedListingCategory = l3Cat
                         )
                     }
-                    for (l4 in l3.level4) {
-                        if (l4.lowercase().contains(q)) {
+                    for (l4 in l4Visible) {
+                        val l4Display = l3.displayLevel4Name(l4, countryCode)
+                        if (l4.lowercase(Locale.US).contains(q) || l4Display.lowercase(Locale.US).contains(q)) {
                             hits += CategorySearchHit(
                                 level1 = l1.name,
                                 level2 = l2.name,
                                 level3 = l3.name,
                                 level4 = l4,
-                                displayTitle = l4,
-                                displaySubtitle = "${l1.name} › ${l2.name} › ${l3.name}",
+                                displayTitle = l4Display,
+                                displaySubtitle = "$l1Display › $l2Display › $l3Display",
                                 resolvedListingCategory = l3Cat
                             )
                         }

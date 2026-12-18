@@ -1087,7 +1087,67 @@ object MarketplaceRegions {
 
     fun areaUnitLabel(countryCode: String?): String {
         val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
-        return if (code in setOf("US", "GB", "CA")) "sq ft" else "m²"
+        return if (code in setOf("US", "GB", "CA", "MY", "SG", "IN")) "sq ft" else "m²"
+    }
+
+    fun landAreaUnitLabel(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
+        return when (code) {
+            "SG" -> "sq ft"
+            "US", "GB", "CA", "MY", "IN" -> "acres"
+            else -> "m² / ha"
+        }
+    }
+
+    fun roomCountHint(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
+        return when (code) {
+            "IN" -> "BHK"
+            "DE", "AT", "CH" -> "Zimmer"
+            "SE", "NO", "DK" -> "Rum / Rom"
+            else -> "Bedrooms"
+        }
+    }
+
+    fun energyCertificateLabel(countryCode: String?): String? {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
+        return when (code) {
+            "DE", "AT" -> "Energieausweis"
+            "CH" -> "GEAK Rating"
+            "GB", "PL", "BE" -> "EPC Rating"
+            "FR" -> "DPE Rating"
+            "NL" -> "Energielabel"
+            "IE" -> "BER Rating"
+            "IT" -> "APE Class"
+            "ES", "PT" -> "CEE Rating"
+            "SE", "NO", "FI", "DK" -> "Energy Class"
+            else -> null
+        }
+    }
+
+    fun vehicleInspectionLabel(countryCode: String?): String {
+        val code = countryCode?.trim()?.uppercase(Locale.US).orEmpty().ifBlank { defaultCountryCode() }
+        return when (code) {
+            "DE", "AT" -> "TÜV / HU"
+            "CH" -> "MFK Inspection"
+            "GB" -> "MOT Status"
+            "IE" -> "NCT Expiry"
+            "FR" -> "Contrôle Technique"
+            "NL", "BE" -> "APK / Inspection"
+            "ES" -> "ITV Status"
+            "IT" -> "Revisione"
+            "PT" -> "Inspeção (IPO)"
+            "PL" -> "Przegląd"
+            "SE" -> "Besiktning"
+            "FI" -> "Katsastus"
+            "NO" -> "EU-kontroll"
+            "DK" -> "Syn Status"
+            "MY" -> "Puspakom / Ownership"
+            "SG" -> "COE Remaining"
+            "AU" -> "Rego Expiry"
+            "IN" -> "Owner Serial"
+            else -> "Title Status"
+        }
     }
 
     fun formatCurrencyAmount(

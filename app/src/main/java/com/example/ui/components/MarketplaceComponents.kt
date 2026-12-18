@@ -76,6 +76,7 @@ import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
 import com.example.model.CarryabilityTier
+import com.example.model.CategoryAttributeRegistry
 import com.example.model.HomeCategoryShortcut
 import com.example.model.Listing
 import com.example.model.ListingCategory
@@ -621,14 +622,20 @@ fun ListingCard(
         listing.id,
         listing.condition,
         listing.attributes,
-        listing.category
+        listing.category,
+        listing.countryCode
     ) {
         buildList {
             if (listing.effectiveCondition.isNotBlank()) {
                 add(listing.effectiveCondition)
             }
             listing.displayAttributes.entries.take(2).forEach { (k, v) ->
-                val label = listing.categoryEnum.customFields.firstOrNull { it.key == k }?.label ?: k
+                val label = CategoryAttributeRegistry.fieldLabelFor(
+                    key = k,
+                    selection = listing.categorySelection,
+                    listingCategory = listing.categoryEnum,
+                    countryCode = listing.countryCode
+                )
                 add("$label: $v")
             }
         }

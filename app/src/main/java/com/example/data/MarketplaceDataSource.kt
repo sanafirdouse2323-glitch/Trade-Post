@@ -395,7 +395,7 @@ internal fun sanitizeListingInput(
         validAttributes.filter { (k, _) -> k in MarketplaceCategories.CATEGORY_ATTR_KEYS } +
             validAttributes.filterNot { (k, _) -> k in MarketplaceCategories.CATEGORY_ATTR_KEYS }
         )
-        .take(10)
+        .take(MarketplaceCategories.MAX_LISTING_ATTRIBUTES)
         .toMap()
     val cleanTags = tags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
     return SanitizedListingFields(

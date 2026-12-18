@@ -72,6 +72,7 @@ import com.example.location.LocationHelper
 import com.example.model.AiPhotoAssistanceResult
 import com.example.model.CarryabilityEstimator
 import com.example.model.CarryabilityTier
+import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
@@ -390,7 +391,20 @@ fun PostListingScreen(
         moderationReportReason: ReportReason,
         extras: PostListingExtras
     ) -> Unit)? = null,
-    existingGarageSaleTags: Map<String, Int> = emptyMap()
+    existingGarageSaleTags: Map<String, Int> = emptyMap(),
+    onAiAnalyzeListingWithSelection: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        categorySelection: CategorySelection,
+        countryCode: String,
+        priceText: String,
+        currencyCode: String,
+        currencySymbol: String,
+        countryName: String,
+        bitmap: Bitmap?,
+        doc: LoadedDocumentBytes?
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -530,7 +544,7 @@ fun PostListingScreen(
         specs.forEach { (k, v) ->
             val key = k.trim()
             val valClean = v.trim()
-            if (key.isNotEmpty() && valClean.isNotEmpty() && attributesMap.size < 8) {
+            if (key.isNotEmpty() && valClean.isNotEmpty() && attributesMap.size < 16) {
                 attributesMap[key] = valClean
             }
         }
@@ -679,6 +693,37 @@ fun PostListingScreen(
         }
     }
 
+    fun triggerAiAnalysis(bmp: Bitmap?, doc: LoadedDocumentBytes?) {
+        val withSelection = onAiAnalyzeListingWithSelection
+        if (withSelection != null) {
+            withSelection(
+                title,
+                description,
+                category,
+                categorySelection,
+                regionSelection.countryCode,
+                priceText,
+                activeCurrencyCode,
+                activeCurrencySymbol,
+                activeCountryName,
+                bmp,
+                doc
+            )
+        } else {
+            onAiAnalyzeListing(
+                title,
+                description,
+                category,
+                priceText,
+                activeCurrencyCode,
+                activeCurrencySymbol,
+                activeCountryName,
+                bmp,
+                doc
+            )
+        }
+    }
+
     var aiPickerError by remember { mutableStateOf<String?>(null) }
     val aiPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -688,10 +733,7 @@ fun PostListingScreen(
                 MediaPickerUtils.loadScaledBitmap(context, uri)
                     .onSuccess { bmp ->
                         aiPickerError = null
-                        onAiAnalyzeListing(
-                            title, description, category, priceText,
-                            activeCurrencyCode, activeCurrencySymbol, activeCountryName, bmp, null
-                        )
+                        triggerAiAnalysis(bmp, null)
                     }.onFailure { err -> aiPickerError = err.localizedMessage }
             }
         }
@@ -704,10 +746,7 @@ fun PostListingScreen(
                 MediaPickerUtils.loadInlineBytes(context, uri, "application/pdf")
                     .onSuccess { doc ->
                         aiPickerError = null
-                        onAiAnalyzeListing(
-                            title, description, category, priceText,
-                            activeCurrencyCode, activeCurrencySymbol, activeCountryName, null, doc
-                        )
+                        triggerAiAnalysis(null, doc)
                     }.onFailure { err -> aiPickerError = err.localizedMessage }
             }
         }
@@ -834,12 +873,9 @@ fun PostListingScreen(
     }
 
     // Auto-fill empty condition from visual AI once detected on physical items
-    LaunchedEffect(visualConditionState, category, categorySelection.level2) {
+    LaunchedEffect(visualConditionState, category, categorySelection) {
         val assessment = (visualConditionState as? AiTaskState.Success)?.data
-        val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
-        val supportsCondition = category != ListingCategory.SERVICES &&
-            category != ListingCategory.COMMUNITY &&
-            !isJobs
+        val supportsCondition = CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
         if (supportsCondition && assessment != null && condition.isBlank() && assessment.detectedCondition.isNotBlank()) {
             condition = assessment.detectedCondition
             attributesMap["condition"] = assessment.detectedCondition
@@ -865,18 +901,22 @@ fun PostListingScreen(
     }
 
     fun dispatchListingSubmission(forceOneTime: Boolean, moderationOutcome: ModerationTriageOutcome?) {
+        val supportsCondition = CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
+        val submittedCondition = if (supportsCondition) condition else ""
         val finalAttrs = attributesMap.toMutableMap()
-        if (condition.isNotBlank()) {
-            finalAttrs["condition"] = condition
+        if (supportsCondition && submittedCondition.isNotBlank()) {
+            finalAttrs["condition"] = submittedCondition
+        } else {
+            finalAttrs.remove("condition")
         }
-        if (effectiveVisualAssessment != null && finalAttrs.size < 6) {
+        if (supportsCondition && effectiveVisualAssessment != null && finalAttrs.size < 16) {
             val shouldRecordAudit = conditionMismatch.hasMismatch ||
-                (condition.equals("New", ignoreCase = true) && effectiveVisualAssessment.looksBrandNew)
+                (submittedCondition.equals("New", ignoreCase = true) && effectiveVisualAssessment.looksBrandNew)
             if (shouldRecordAudit) {
                 finalAttrs[ConditionWordingAudit.ATTR_VISUAL_AI_CHECK] =
                     ConditionWordingAudit.formatPersistedAuditNote(
                         visualCondition = effectiveVisualAssessment.detectedCondition,
-                        selectedCondition = condition,
+                        selectedCondition = submittedCondition,
                         sellerOverrideNote = if (confirmConditionOverride) conditionOverrideNote else ""
                     )
             }
@@ -906,14 +946,15 @@ fun PostListingScreen(
             ReportReason.MISLEADING
         }
 
-        val resolvedCarryability = if (carryability != CarryabilityTier.NONE) {
-            carryability
-        } else {
-            CarryabilityEstimator.estimate(category, title, description, estimatedDimensions).first
+        val supportsCarry = CategoryAttributeRegistry.supportsCarryability(category, categorySelection)
+        val resolvedCarryability = when {
+            !supportsCarry -> CarryabilityTier.NONE
+            carryability != CarryabilityTier.NONE -> carryability
+            else -> CarryabilityEstimator.estimate(category, title, description, estimatedDimensions).first
         }
         val extras = PostListingExtras(
             carryability = resolvedCarryability,
-            estimatedDimensions = estimatedDimensions.trim().take(60),
+            estimatedDimensions = if (supportsCarry) estimatedDimensions.trim().take(60) else "",
             garageSaleTag = garageSaleTag.trim().take(50),
             garageSaleWindow = garageSaleWindow.trim().take(40),
             availableCount = availableCount.coerceIn(1, 999)
@@ -928,21 +969,21 @@ fun PostListingScreen(
                     existingListing.id, title, description, category, parsedPrice, priceType,
                     locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry, flagDetails, flagReason, extras
+                    submittedCondition, resolvedExpiry, flagDetails, flagReason, extras
                 )
             } else if (submitModExisting != null) {
                 submitModExisting(
                     existingListing.id, title, description, category, parsedPrice, priceType,
                     locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry, flagDetails, flagReason
+                    submittedCondition, resolvedExpiry, flagDetails, flagReason
                 )
             } else if (submitFull != null) {
                 submitFull(
                     existingListing.id, title, description, category, parsedPrice, priceType,
                     locationName, combinedAttributes, parsedTags, effectiveStatus, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry
+                    submittedCondition, resolvedExpiry
                 )
             } else {
                 onUpdateExisting(
@@ -961,21 +1002,21 @@ fun PostListingScreen(
                     title, description, category, parsedPrice, priceType, locationName,
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry, effectiveStatus, flagDetails, flagReason, extras
+                    submittedCondition, resolvedExpiry, effectiveStatus, flagDetails, flagReason, extras
                 )
             } else if (submitModNew != null) {
                 submitModNew(
                     title, description, category, parsedPrice, priceType, locationName,
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry, effectiveStatus, flagDetails, flagReason
+                    submittedCondition, resolvedExpiry, effectiveStatus, flagDetails, flagReason
                 )
             } else if (submitNewFull != null) {
                 submitNewFull(
                     title, description, category, parsedPrice, priceType, locationName,
                     combinedAttributes, parsedTags, selectedTier, forceOneTime, capturedLat, capturedLon,
                     regionSelection, photoUrls.toList(), resolvedSafeZone, buyerProtectionEnabled,
-                    condition, resolvedExpiry
+                    submittedCondition, resolvedExpiry
                 )
             } else {
                 onPublishNew(
@@ -1020,11 +1061,18 @@ fun PostListingScreen(
     val previewListing = remember(
         title, description, category, categorySelection, condition, parsedPrice, priceType,
         activeCurrencyCode, regionSelection, locationName, photoUrls.toList(), safeZoneName,
-        buyerProtectionEnabled, carryability, estimatedDimensions, garageSaleTag, garageSaleWindow, availableCount
+        buyerProtectionEnabled, carryability, estimatedDimensions, garageSaleTag, garageSaleWindow,
+        availableCount, attributesMap.toMap()
     ) {
         val resolvedSafeZone = safeZoneName.ifBlank { recommendedSafeZones.firstOrNull()?.name.orEmpty() }
+        val supportsCondPreview = CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
+        val previewCond = if (supportsCondPreview) condition else ""
+        val previewBaseAttrs = attributesMap.toMutableMap().apply {
+            if (supportsCondPreview && previewCond.isNotBlank()) put("condition", previewCond)
+            else remove("condition")
+        }
         val previewAttrs = MarketplaceCategories.applyToAttributes(
-            attributes = if (condition.isNotBlank()) mapOf("condition" to condition) else emptyMap(),
+            attributes = previewBaseAttrs,
             selection = categorySelection
         )
         Listing(
@@ -1033,7 +1081,7 @@ fun PostListingScreen(
             title = title.ifBlank { "Your Classified Title" },
             description = description.ifBlank { "Item details and pickup notes will appear here." },
             category = category.name,
-            condition = condition,
+            condition = previewCond,
             price = parsedPrice,
             priceType = priceType.name,
             currencyCode = activeCurrencyCode,
@@ -1232,10 +1280,7 @@ fun PostListingScreen(
                                 val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
                                 if (bmp != null) {
                                     aiPickerError = null
-                                    onAiAnalyzeListing(
-                                        title, description, category, priceText,
-                                        activeCurrencyCode, activeCurrencySymbol, activeCountryName, bmp, null
-                                    )
+                                    triggerAiAnalysis(bmp, null)
                                 } else {
                                     aiPickerError = "Unable to decode selected cover photo for AI analysis."
                                 }
@@ -1263,10 +1308,7 @@ fun PostListingScreen(
                         aiAnalysisState = aiAnalysisState,
                         onScoreDraftClick = {
                             aiPickerError = null
-                            onAiAnalyzeListing(
-                                title, description, category, priceText,
-                                activeCurrencyCode, activeCurrencySymbol, activeCountryName, null, null
-                            )
+                            triggerAiAnalysis(null, null)
                         },
                         onAnalyzePhotoClick = {
                             aiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -1286,8 +1328,7 @@ fun PostListingScreen(
                                 tagsText = result.suggestedTags.joinToString(", ")
                             }
                             if (result.detectedCondition.isNotBlank()) {
-                                val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
-                                if (category != ListingCategory.SERVICES && category != ListingCategory.COMMUNITY && !isJobs) {
+                                if (CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)) {
                                     condition = result.detectedCondition
                                     attributesMap["condition"] = result.detectedCondition
                                     confirmConditionOverride = false
@@ -1317,8 +1358,7 @@ fun PostListingScreen(
                                 tagsText = selTags.joinToString(", ")
                             }
                             if (!selCond.isNullOrBlank()) {
-                                val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
-                                if (category != ListingCategory.SERVICES && category != ListingCategory.COMMUNITY && !isJobs) {
+                                if (CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)) {
                                     condition = selCond
                                     attributesMap["condition"] = selCond
                                     confirmConditionOverride = false
@@ -1350,13 +1390,33 @@ fun PostListingScreen(
                             CategoryFormSelector(
                                 selection = categorySelection,
                                 onSelectionChange = { nextSelection ->
+                                    val prevSelection = categorySelection
                                     categorySelection = nextSelection
                                     val nextLegacy = nextSelection.resolvedListingCategory
-                                    if (category != nextLegacy) {
-                                        category = nextLegacy
-                                        attributesMap.clear()
+                                    val prevKeys = CategoryAttributeRegistry.fieldsFor(
+                                        prevSelection,
+                                        regionSelection.countryCode,
+                                        category
+                                    ).map { it.key }.toSet()
+                                    val nextKeys = CategoryAttributeRegistry.fieldsFor(
+                                        nextSelection,
+                                        regionSelection.countryCode,
+                                        nextLegacy
+                                    ).map { it.key }.toSet()
+                                    if (category != nextLegacy ||
+                                        !prevSelection.level1.equals(nextSelection.level1, ignoreCase = true) ||
+                                        !prevSelection.level2.equals(nextSelection.level2, ignoreCase = true)
+                                    ) {
+                                        (prevKeys - nextKeys).forEach { attributesMap.remove(it) }
                                     }
-                                }
+                                    category = nextLegacy
+                                    if (!CategoryAttributeRegistry.supportsProductCondition(nextLegacy, nextSelection)) {
+                                        condition = ""
+                                        attributesMap.remove("condition")
+                                        confirmConditionOverride = false
+                                    }
+                                },
+                                countryCode = regionSelection.countryCode
                             )
                         }
                     }
@@ -1576,9 +1636,19 @@ fun PostListingScreen(
                             RegionFormSelector(
                                 selection = regionSelection,
                                 onSelectionChange = { next ->
+                                    val countryChanged = !next.countryCode.equals(regionSelection.countryCode, ignoreCase = true)
                                     regionSelection = next
                                     if (next.locationName.isNotBlank()) {
                                         locationName = next.locationName
+                                    }
+                                    if (countryChanged && !categorySelection.isEmpty) {
+                                        categorySelection = MarketplaceCategories.normalizeSelection(
+                                            level1 = categorySelection.level1,
+                                            level2 = categorySelection.level2,
+                                            level3 = categorySelection.level3,
+                                            level4 = categorySelection.level4,
+                                            countryCode = next.countryCode
+                                        )
                                     }
                                 }
                             )

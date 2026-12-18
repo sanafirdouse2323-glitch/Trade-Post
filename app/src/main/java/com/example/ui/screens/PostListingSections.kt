@@ -78,12 +78,14 @@ import com.example.model.AiPhotoAssistanceResult
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.CarryabilityEstimator
 import com.example.model.CarryabilityTier
+import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.OnDevicePhotoReport
@@ -1121,17 +1123,15 @@ internal fun PostListingAttributesAndSeoSection(
     }
 
     val isJobs = categorySelection.level2.equals("Jobs", ignoreCase = true)
-    val showConditionPicker = category != ListingCategory.SERVICES &&
-        category != ListingCategory.COMMUNITY &&
-        !isJobs
-    val showCarryabilityPicker = category != ListingCategory.SERVICES &&
-        category != ListingCategory.HOUSING &&
-        !isJobs
-    val regionalFields = remember(category, countryCode, categorySelection.level1, categorySelection.level2) {
-        category.regionalCustomFields(
+    val isLivePet = categorySelection.level1.equals("Pets", ignoreCase = true) &&
+        !categorySelection.level3.equals("Pet Supplies & Accessories", ignoreCase = true)
+    val showConditionPicker = CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
+    val showCarryabilityPicker = CategoryAttributeRegistry.supportsCarryability(category, categorySelection)
+    val regionalFields = remember(category, countryCode, categorySelection) {
+        CategoryAttributeRegistry.fieldsFor(
+            selection = categorySelection,
             countryCode = countryCode,
-            level1Category = categorySelection.level1,
-            level2Category = categorySelection.level2
+            fallbackCategory = category
         ).filterNot { showConditionPicker && it.key == "condition" }
     }
     val standardKeys = remember(regionalFields) {
@@ -1143,6 +1143,22 @@ internal fun PostListingAttributesAndSeoSection(
     var specKeyInput by remember { mutableStateOf("") }
     var specValInput by remember { mutableStateOf("") }
     var showGarageSaleFields by remember(isEditing, garageSaleTag) { mutableStateOf(garageSaleTag.isNotBlank()) }
+
+    val specSectionTitle = remember(category, categorySelection, countryCode, isJobs, isLivePet) {
+        when {
+            isJobs -> "Jobs Details"
+            isLivePet -> "Pet Profile"
+            category == ListingCategory.HOUSING || categorySelection.level1.equals("Property", ignoreCase = true) ->
+                "Property Specifications"
+            else -> {
+                val l1Label = MarketplaceCategories.displayNameForLevel1(
+                    categorySelection.level1,
+                    countryCode.takeIf { it.isNotBlank() }
+                ).ifBlank { category.shortLabel }
+                "$l1Label Specifications"
+            }
+        }
+    }
 
     // Category-Specific Custom Fields
     Surface(
@@ -1157,7 +1173,7 @@ internal fun PostListingAttributesAndSeoSection(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (isJobs) "Jobs Details" else "${categorySelection.level1.ifBlank { category.shortLabel }} Specifications",
+                text = specSectionTitle,
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
@@ -1272,10 +1288,11 @@ internal fun PostListingAttributesAndSeoSection(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     extraSpecs.forEach { (k, v) ->
+                        val chipLabel = CategoryAttributeRegistry.fieldLabelFor(k, categorySelection, category, countryCode)
                         InputChip(
                             selected = true,
                             onClick = { attributesMap.remove(k) },
-                            label = { Text("${k.replaceFirstChar { it.uppercase() }}: $v") },
+                            label = { Text("$chipLabel: $v") },
                             trailingIcon = {
                                 Icon(
                                     Icons.Filled.Close,
@@ -1312,7 +1329,7 @@ internal fun PostListingAttributesAndSeoSection(
                     onClick = {
                         val k = specKeyInput.trim().lowercase().replace(' ', '_')
                         val v = specValInput.trim()
-                        if (k.isNotEmpty() && v.isNotEmpty() && attributesMap.size < 8) {
+                        if (k.isNotEmpty() && v.isNotEmpty() && attributesMap.size < 16) {
                             attributesMap[k] = v
                             specKeyInput = ""
                             specValInput = ""

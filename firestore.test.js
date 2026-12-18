@@ -2996,3 +2996,121 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
   await assertFails(duplicateRefundBatch.commit());
 });
 
+test("Listings: allows up to 20 country/category attributes on create and update, and rejects 21", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(8000);
+  const futureExpiry = new Date(Date.now() + 30 * 86400 * 1000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("sellers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice Global",
+      neighborhood: "Bangsar",
+      accountType: "PERSONAL",
+      monetizationPlan: "FREE",
+      promoCredits: 3,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const makeAttrs = (count) => {
+    const out = {
+      cat_l1: "Property",
+      cat_l2: "Properties for Sale",
+      cat_l3: "Houses",
+      cat_l4: "Terrace / Link House",
+      tenure: "Freehold",
+      lotStatus: "Non-Bumi Lot",
+      bedrooms: "4 Bed",
+      bathrooms: "3 Bath",
+      area: "2200 sq ft",
+      landSize: "1650 sq ft",
+      furnishing: "Partly Furnished",
+      facing: "North",
+      parking: "2 Cars",
+      security: "Gated & Guarded",
+      renovation: "Extended Kitchen",
+      completionYear: "2019",
+      maintenanceFee: "180 MYR/mo",
+      titleType: "Individual Title",
+      occupancy: "Vacant",
+      extraNote: "Corner unit",
+    };
+    const entries = Object.entries(out).slice(0, count);
+    while (entries.length < count) {
+      entries.push([`spec_${entries.length + 1}`, `val_${entries.length + 1}`]);
+    }
+    return Object.fromEntries(entries);
+  };
+
+  const baseListing = (attrs) => ({
+    sellerId: ALICE_UID,
+    sellerName: "Alice Global",
+    sellerAccountType: "PERSONAL",
+    sellerVerified: false,
+    title: "Renovated Corner Terrace House",
+    description: "Freehold corner unit near park and LRT station.",
+    category: "HOUSING",
+    price: 980000,
+    priceType: "NEGOTIABLE",
+    currencyCode: "MYR",
+    locationName: "Bangsar, Kuala Lumpur",
+    countryCode: "MY",
+    countryName: "Malaysia",
+    attributes: attrs,
+    tags: ["terrace", "freehold"],
+    photoUrls: [],
+    seoSlug: "renovated-corner-terrace-house",
+    promotionTier: "NONE",
+    promoted: false,
+    premiumPaymentMode: "NONE",
+    oneTimePaidAmount: 0,
+    status: "ACTIVE",
+    inquiriesCount: 0,
+    expiresAt: futureExpiry,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+
+  // 20 attributes succeed on create
+  const ref20 = aliceDb.collection("listings").doc("listing_attrs_20");
+  await assertSucceeds(ref20.set(baseListing(makeAttrs(20))));
+
+  // 21 attributes fail on create
+  await assertFails(aliceDb.collection("listings").doc("listing_attrs_21").set(baseListing(makeAttrs(21))));
+
+  // 20 attributes succeed on update
+  await assertSucceeds(
+    ref20.update({
+      title: "Renovated Corner Terrace House Updated",
+      description: "Freehold corner unit near park and LRT station with solar.",
+      category: "HOUSING",
+      price: 990000,
+      priceType: "NEGOTIABLE",
+      locationName: "Bangsar, Kuala Lumpur",
+      attributes: makeAttrs(20),
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 21 attributes fail on update
+  await assertFails(
+    ref20.update({
+      title: "Renovated Corner Terrace House Updated",
+      description: "Freehold corner unit near park and LRT station with solar.",
+      category: "HOUSING",
+      price: 990000,
+      priceType: "NEGOTIABLE",
+      locationName: "Bangsar, Kuala Lumpur",
+      attributes: makeAttrs(21),
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      updatedAt: pastDate(900),
+    })
+  );
+});

@@ -6,6 +6,8 @@ import com.example.model.AiPhotoAssistanceResult
 import com.example.model.AiPhotoGuidanceItem
 import com.example.model.CarryabilityEstimator
 import com.example.model.CarryabilityTier
+import com.example.model.CategoryAttributeRegistry
+import com.example.model.CategorySelection
 import com.example.model.ChatFraudAnalysis
 import com.example.model.ConditionWordingAudit
 import com.example.model.LISTING_CONDITION_OPTIONS
@@ -1097,12 +1099,31 @@ class TradePostAiService {
         countryName: String = MarketplaceRegions.defaultCountry().name,
         photoBitmap: Bitmap? = null,
         docBytes: ByteArray? = null,
-        docMimeType: String? = null
+        docMimeType: String? = null,
+        categorySelection: CategorySelection = CategorySelection(),
+        countryCode: String = ""
     ): AiListingAnalysis {
         val fallbackCountry = MarketplaceRegions.defaultCountry()
         val cleanCurrency = currencyCode.trim().uppercase().ifBlank { fallbackCountry.currencyCode }
         val cleanSymbol = currencySymbol.trim().ifBlank { fallbackCountry.currencySymbol }
         val cleanCountry = countryName.trim().ifBlank { "Local Market" }
+        val effectiveCountryCode: String = countryCode.trim().uppercase().ifBlank {
+            MarketplaceRegions.countries.firstOrNull {
+                it.name.equals(cleanCountry, ignoreCase = true) ||
+                    it.currencyCode.equals(cleanCurrency, ignoreCase = true)
+            }?.code ?: fallbackCountry.code
+        }
+        val expectedFields = CategoryAttributeRegistry.fieldsFor(
+            selection = categorySelection,
+            countryCode = effectiveCountryCode,
+            fallbackCategory = category
+        )
+        val expectedFieldHint = expectedFields.joinToString(", ") { field ->
+            if (field.options.isNotEmpty()) "${field.key} (${field.label}: ${field.options.take(4).joinToString("/")})"
+            else "${field.key} (${field.label})"
+        }
+        val supportsCondition = CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
+        val supportsCarry = CategoryAttributeRegistry.supportsCarryability(category, categorySelection)
         val promptContent = content {
             if (photoBitmap != null) {
                 image(photoBitmap)
@@ -1112,28 +1133,38 @@ class TradePostAiService {
             }
             text(
                 buildString {
-                    appendLine("Evaluate and/or draft a LocalTrust classified listing in $cleanCountry.")
+                    appendLine("Evaluate and/or draft a LocalTrust classified listing in $cleanCountry ($effectiveCountryCode).")
                     appendLine("Local currency: $cleanCurrency ($cleanSymbol). ALL suggested prices must be strictly in $cleanCurrency, NOT USD unless the market is the United States.")
+                    appendLine("Regional measurement units: distance=${MarketplaceRegions.distanceUnitLabel(effectiveCountryCode)}, floor area=${MarketplaceRegions.areaUnitLabel(effectiveCountryCode)}, land area=${MarketplaceRegions.landAreaUnitLabel(effectiveCountryCode)}.")
                     appendLine("Current category: ${category.name}")
+                    if (!categorySelection.isEmpty) {
+                        appendLine("Selected category path: ${categorySelection.formatBreadcrumb()}")
+                    }
+                    if (expectedFieldHint.isNotBlank()) {
+                        appendLine("Expected country-specific attribute keys to extract into extractedSpecs when visible/applicable: $expectedFieldHint")
+                    }
                     if (title.isNotBlank()) appendLine("Current title: $title")
                     if (description.isNotBlank()) appendLine("Current description: $description")
                     if (priceText.isNotBlank()) appendLine("Current asking price ($cleanCurrency $cleanSymbol): $priceText")
                     appendLine(
                         "Return JSON scoring quality/completeness/safety (0-100), a short verdict " +
                             "('Ready', 'Needs Polish', or 'Review Details'), a clear factual suggestedTitle, well-structured suggestedDescription, " +
-                            "best matching category, tags, up to 4 structured extractedSpecs (e.g. brand, storage, unlocked, year, mileage, bedrooms, dimensions, material, size, color), " +
-                            "transport carryability (BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE for services/housing/drivable cars), approximate estimatedDimensions if physical, and up to 3 actionable tips."
+                            "best matching category, tags, up to 8 structured extractedSpecs matching the expected country-specific keys above, " +
+                            "transport carryability (${if (supportsCarry) "BACKPACK, CAR_TRUNK, SUV_OR_VAN, or NONE" else "NONE"}), " +
+                            "approximate estimatedDimensions if physical, and up to 3 actionable tips."
                     )
                     appendLine(
                         "IMPORTANT PRICING RULE: Never invent or present an AI estimate as a guaranteed market price. " +
                             "Echo the seller's asking price in suggestedPrice if provided, otherwise set suggestedPrice = 0.0."
                     )
-                    if (photoBitmap != null) {
+                    if (photoBitmap != null && supportsCondition) {
                         appendLine(
                             "IMPORTANT VISUAL CONDITION CHECK: Inspect the photo closely for factory seals, tags, opened packaging, scratches, scuffs, dust, or wear. " +
                                 "Set detectedCondition to one of ${LISTING_CONDITION_OPTIONS.joinToString(", ")} (only mark 'New' if sealed/unopened/tag-intact with zero wear), " +
                                 "set looksBrandNew accordingly, and explain the visual cues in visualConditionEvidence."
                         )
+                    } else if (!supportsCondition) {
+                        appendLine("This category does not use retail product Condition labels; leave detectedCondition empty (\"\").")
                     }
                 }
             )
@@ -1154,21 +1185,33 @@ class TradePostAiService {
         val json = JSONObject(stripped)
         val tagsArr = json.optJSONArray("suggestedTags")
         val tipsArr = json.optJSONArray("tips")
-        val rawCond = ConditionWordingAudit.normalizeConditionLabel(json.optString("detectedCondition"))
+        val rawCond = if (supportsCondition) {
+            ConditionWordingAudit.normalizeConditionLabel(json.optString("detectedCondition"))
+        } else {
+            ""
+        }
         val hasLooksBrandNew = json.has("looksBrandNew") && !json.isNull("looksBrandNew")
-        val looksNew = if (hasLooksBrandNew) json.optBoolean("looksBrandNew") else null
+        val looksNew = if (supportsCondition && hasLooksBrandNew) json.optBoolean("looksBrandNew") else null
         val resolvedTitle = json.optString("suggestedTitle", title)
         val resolvedDesc = json.optString("suggestedDescription", description)
         val resolvedCategory = safeEnum(json.optString("suggestedCategory"), category)
         val parsedSpecs = AiCapabilitiesJsonParser.parseExtractedSpecsFromJson(stripped)
-        val parsedCarryability = AiCapabilitiesJsonParser.parseCarryability(json.optString("carryability"))
-        val parsedDims = json.optString("estimatedDimensions").trim().take(60)
-        val (fallbackCarry, fallbackDims) = CarryabilityEstimator.estimate(
-            category = resolvedCategory,
-            title = resolvedTitle.ifBlank { title },
-            description = resolvedDesc.ifBlank { description },
-            dimensionsHint = parsedDims
-        )
+        val parsedCarryability = if (supportsCarry) {
+            AiCapabilitiesJsonParser.parseCarryability(json.optString("carryability"))
+        } else {
+            CarryabilityTier.NONE
+        }
+        val parsedDims = if (supportsCarry) json.optString("estimatedDimensions").trim().take(60) else ""
+        val (fallbackCarry, fallbackDims) = if (supportsCarry) {
+            CarryabilityEstimator.estimate(
+                category = resolvedCategory,
+                title = resolvedTitle.ifBlank { title },
+                description = resolvedDesc.ifBlank { description },
+                dimensionsHint = parsedDims
+            )
+        } else {
+            CarryabilityTier.NONE to ""
+        }
         return AiListingAnalysis(
             score = json.optInt("score", 70).coerceIn(0, 100),
             verdict = json.optString("verdict", "Needs Polish"),
@@ -1185,7 +1228,7 @@ class TradePostAiService {
             } else emptyList(),
             detectedCondition = rawCond,
             looksBrandNew = looksNew,
-            visualConditionEvidence = json.optString("visualConditionEvidence").trim(),
+            visualConditionEvidence = if (supportsCondition) json.optString("visualConditionEvidence").trim() else "",
             extractedSpecs = parsedSpecs,
             suggestedCarryability = if (parsedCarryability != CarryabilityTier.NONE) parsedCarryability else fallbackCarry,
             estimatedDimensions = parsedDims.ifBlank { fallbackDims }

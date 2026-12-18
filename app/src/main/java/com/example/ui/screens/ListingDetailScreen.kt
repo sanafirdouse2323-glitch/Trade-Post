@@ -93,12 +93,14 @@ import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
 import com.example.model.BoostGuaranteePolicy
+import com.example.model.CategoryAttributeRegistry
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
@@ -929,8 +931,12 @@ fun ListingDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val localizedSectionTitle = MarketplaceCategories.displayNameForLevel1(
+                                listing.categorySelection.level1,
+                                listing.countryCode.takeIf { it.isNotBlank() }
+                            ).ifBlank { listing.categoryEnum.shortLabel }
                             Text(
-                                text = "${listing.categorySelection.level1.ifBlank { listing.categoryEnum.shortLabel }} Specifications",
+                                text = "$localizedSectionTitle Specifications",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             if (onSpecChipClick != null) {
@@ -946,7 +952,12 @@ fun ListingDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             listing.displayAttributes.forEach { (key, value) ->
-                                val label = listing.categoryEnum.customFields.firstOrNull { it.key == key }?.label ?: key
+                                val label = CategoryAttributeRegistry.fieldLabelFor(
+                                    key = key,
+                                    selection = listing.categorySelection,
+                                    listingCategory = listing.categoryEnum,
+                                    countryCode = listing.countryCode
+                                )
                                 val chipModifier = if (onSpecChipClick != null) {
                                     Modifier
                                         .minimumInteractiveComponentSize()

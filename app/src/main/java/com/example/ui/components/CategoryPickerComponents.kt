@@ -221,25 +221,32 @@ fun CategoryFilterBar(
     modifier: Modifier = Modifier,
     onHomeShortcutClick: (HomeCategoryShortcut) -> Unit = { shortcut ->
         onSelectPath(shortcut.level1, shortcut.level2, null, null)
-    }
+    },
+    countryCode: String = ""
 ) {
     var showCategorySheet by remember { mutableStateOf(false) }
 
     val activeL1 = MarketplaceCategories.findLevel1(selectedL1)
-    val level2Options = remember(activeL1?.name) {
-        MarketplaceCategories.level2For(activeL1?.name)
+    val level2Options = remember(activeL1?.name, countryCode) {
+        MarketplaceCategories.level2For(activeL1?.name, countryCode)
     }
-    val level3Options = remember(activeL1?.name, selectedL2) {
+    val level3Options = remember(activeL1?.name, selectedL2, countryCode) {
         if (activeL1 == null || selectedL2.isNullOrBlank()) emptyList()
-        else MarketplaceCategories.level3For(activeL1.name, selectedL2)
+        else MarketplaceCategories.level3For(activeL1.name, selectedL2, countryCode)
     }
-    val level4Options = remember(activeL1?.name, selectedL2, selectedL3) {
+    val level4Options = remember(activeL1?.name, selectedL2, selectedL3, countryCode) {
         if (activeL1 == null || selectedL2.isNullOrBlank() || selectedL3.isNullOrBlank()) emptyList()
-        else MarketplaceCategories.level4For(activeL1.name, selectedL2, selectedL3)
+        else MarketplaceCategories.level4For(activeL1.name, selectedL2, selectedL3, countryCode)
     }
 
-    val summaryText = remember(activeL1, selectedL2, selectedL3, selectedL4) {
-        if (activeL1 == null) "" else MarketplaceCategories.formatBreadcrumb(activeL1.name, selectedL2, selectedL3, selectedL4)
+    val summaryText = remember(activeL1, selectedL2, selectedL3, selectedL4, countryCode) {
+        if (activeL1 == null) "" else MarketplaceCategories.formatBreadcrumb(
+            level1 = activeL1.name,
+            level2 = selectedL2,
+            level3 = selectedL3,
+            level4 = selectedL4,
+            countryCode = countryCode.takeIf { it.isNotBlank() }
+        )
     }
 
     Column(
@@ -379,7 +386,7 @@ fun CategoryFilterBar(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    val l2DropdownOptions = remember(level2Options) {
+                    val l2DropdownOptions = remember(level2Options, countryCode) {
                         listOf(
                             CatDropdownOption<String?>(
                                 value = null,
@@ -387,17 +394,20 @@ fun CategoryFilterBar(
                                 tagSuffix = "all"
                             )
                         ) + level2Options.map { l2 ->
+                            val l3Count = l2.level3.count { it.isAvailableIn(countryCode) }
                             CatDropdownOption<String?>(
                                 value = l2.name,
-                                label = l2.name,
-                                subtitle = if (l2.level3.isNotEmpty()) "${l2.level3.size} subcategories" else null,
+                                label = l2.displayName(countryCode),
+                                subtitle = if (l3Count > 0) "$l3Count subcategories" else null,
                                 tagSuffix = l2.name.toCatTagSlug()
                             )
                         }
                     }
                     CategoryDropdownField(
                         label = "Subcategory",
-                        selectedLabel = selectedL2?.takeIf { it.isNotBlank() } ?: "All Subcategories",
+                        selectedLabel = selectedL2?.takeIf { it.isNotBlank() }?.let {
+                            MarketplaceCategories.displayNameForLevel2(activeL1?.name, it, countryCode)
+                        } ?: "All Subcategories",
                         options = l2DropdownOptions,
                         isOptionSelected = { opt ->
                             if (opt == null) selectedL2.isNullOrBlank()
@@ -411,7 +421,7 @@ fun CategoryFilterBar(
                     )
 
                     if (level3Options.isNotEmpty()) {
-                        val l3DropdownOptions = remember(level3Options) {
+                        val l3DropdownOptions = remember(level3Options, countryCode) {
                             listOf(
                                 CatDropdownOption<String?>(
                                     value = null,
@@ -419,17 +429,20 @@ fun CategoryFilterBar(
                                     tagSuffix = "all"
                                 )
                             ) + level3Options.map { l3 ->
+                                val l4Count = l3.level4ForCountry(countryCode).size
                                 CatDropdownOption<String?>(
                                     value = l3.name,
-                                    label = l3.name,
-                                    subtitle = if (l3.level4.isNotEmpty()) "${l3.level4.size} types" else null,
+                                    label = l3.displayName(countryCode),
+                                    subtitle = if (l4Count > 0) "$l4Count types" else null,
                                     tagSuffix = l3.name.toCatTagSlug()
                                 )
                             }
                         }
                         CategoryDropdownField(
                             label = "Sub-Subcategory",
-                            selectedLabel = selectedL3?.takeIf { it.isNotBlank() } ?: "All Types",
+                            selectedLabel = selectedL3?.takeIf { it.isNotBlank() }?.let {
+                                MarketplaceCategories.displayNameForLevel3(activeL1?.name, selectedL2, it, countryCode)
+                            } ?: "All Types",
                             options = l3DropdownOptions,
                             isOptionSelected = { opt ->
                                 if (opt == null) selectedL3.isNullOrBlank()
@@ -449,7 +462,10 @@ fun CategoryFilterBar(
                     enter = fadeIn() + expandVertically(),
                     exit = fadeOut() + shrinkVertically()
                 ) {
-                    val l4DropdownOptions = remember(level4Options) {
+                    val activeL3Node = remember(activeL1?.name, selectedL2, selectedL3) {
+                        MarketplaceCategories.findLevel3(activeL1?.name, selectedL2, selectedL3)
+                    }
+                    val l4DropdownOptions = remember(level4Options, activeL3Node, countryCode) {
                         listOf(
                             CatDropdownOption<String?>(
                                 value = null,
@@ -459,14 +475,16 @@ fun CategoryFilterBar(
                         ) + level4Options.map { l4 ->
                             CatDropdownOption<String?>(
                                 value = l4,
-                                label = l4,
+                                label = activeL3Node?.displayLevel4Name(l4, countryCode) ?: l4,
                                 tagSuffix = l4.toCatTagSlug()
                             )
                         }
                     }
                     CategoryDropdownField(
                         label = "Specific Type (Level 4)",
-                        selectedLabel = selectedL4?.takeIf { it.isNotBlank() } ?: "All Specific Types",
+                        selectedLabel = selectedL4?.takeIf { it.isNotBlank() }?.let {
+                            MarketplaceCategories.displayNameForLevel4(activeL1?.name, selectedL2, selectedL3, it, countryCode)
+                        } ?: "All Specific Types",
                         options = l4DropdownOptions,
                         isOptionSelected = { opt ->
                             if (opt == null) selectedL4.isNullOrBlank()
@@ -498,7 +516,8 @@ fun CategoryFilterBar(
                     onSelectPath(l1, l2, l3, l4)
                 }
                 showCategorySheet = false
-            }
+            },
+            countryCode = countryCode
         )
     }
 }
@@ -512,7 +531,8 @@ fun CategoryPickerBottomSheet(
     selectedL4: String?,
     allowAllCategories: Boolean,
     onDismiss: () -> Unit,
-    onSelectCategory: (level1: String?, level2: String?, level3: String?, level4: String?) -> Unit
+    onSelectCategory: (level1: String?, level2: String?, level3: String?, level4: String?) -> Unit,
+    countryCode: String = ""
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var search by remember { mutableStateOf("") }
@@ -522,16 +542,16 @@ fun CategoryPickerBottomSheet(
     var draftL4 by remember(selectedL4) { mutableStateOf(selectedL4) }
 
     val activeL1: CategoryLevel1? = MarketplaceCategories.findLevel1(draftL1)
-    val level2List = remember(activeL1?.name) { MarketplaceCategories.level2For(activeL1?.name) }
-    val level3List = remember(activeL1?.name, draftL2) {
-        MarketplaceCategories.level3For(activeL1?.name, draftL2)
+    val level2List = remember(activeL1?.name, countryCode) { MarketplaceCategories.level2For(activeL1?.name, countryCode) }
+    val level3List = remember(activeL1?.name, draftL2, countryCode) {
+        MarketplaceCategories.level3For(activeL1?.name, draftL2, countryCode)
     }
-    val level4List = remember(activeL1?.name, draftL2, draftL3) {
-        MarketplaceCategories.level4For(activeL1?.name, draftL2, draftL3)
+    val level4List = remember(activeL1?.name, draftL2, draftL3, countryCode) {
+        MarketplaceCategories.level4For(activeL1?.name, draftL2, draftL3, countryCode)
     }
 
-    val quickMatches = remember(search) {
-        MarketplaceCategories.searchPaths(search, limit = 12)
+    val quickMatches = remember(search, countryCode) {
+        MarketplaceCategories.searchPaths(search, limit = 12, countryCode = countryCode)
     }
 
     ModalBottomSheet(
@@ -651,7 +671,7 @@ fun CategoryPickerBottomSheet(
 
             HorizontalDivider()
 
-            val l1Options = remember(allowAllCategories) {
+            val l1Options = remember(allowAllCategories, countryCode) {
                 val base = if (allowAllCategories) {
                     listOf(
                         CatDropdownOption<String?>(
@@ -665,10 +685,11 @@ fun CategoryPickerBottomSheet(
                     emptyList()
                 }
                 base + MarketplaceCategories.categories.map { cat ->
+                    val l2Count = cat.level2.count { it.isAvailableIn(countryCode) }
                     CatDropdownOption<String?>(
                         value = cat.name,
-                        label = cat.name,
-                        subtitle = "${cat.level2.size} subcategories",
+                        label = cat.displayName(countryCode),
+                        subtitle = "$l2Count subcategories",
                         tagSuffix = cat.id
                     )
                 }
@@ -676,7 +697,7 @@ fun CategoryPickerBottomSheet(
 
             CategoryDropdownField(
                 label = "1. Main Category",
-                selectedLabel = activeL1?.name ?: "All Categories",
+                selectedLabel = activeL1?.displayName(countryCode) ?: "All Categories",
                 options = l1Options,
                 isOptionSelected = { opt ->
                     if (opt == null) activeL1 == null
@@ -686,9 +707,11 @@ fun CategoryPickerBottomSheet(
                     if (!nextL1.equals(draftL1, ignoreCase = true)) {
                         draftL1 = nextL1
                         if (!allowAllCategories && nextL1 != null) {
-                            val firstL2 = MarketplaceCategories.level2For(nextL1).firstOrNull()
-                            val firstL3 = firstL2?.level3?.firstOrNull()
-                            val firstL4 = firstL3?.level4?.firstOrNull()
+                            val firstL2 = MarketplaceCategories.level2For(nextL1, countryCode).firstOrNull()
+                            val firstL3 = firstL2?.let {
+                                MarketplaceCategories.level3For(nextL1, it.name, countryCode).firstOrNull()
+                            }
+                            val firstL4 = firstL3?.level4ForCountry(countryCode)?.firstOrNull()
                             draftL2 = firstL2?.name
                             draftL3 = firstL3?.name
                             draftL4 = firstL4
@@ -711,7 +734,7 @@ fun CategoryPickerBottomSheet(
             )
 
             AnimatedVisibility(visible = activeL1 != null && level2List.isNotEmpty()) {
-                val l2Options = remember(allowAllCategories, level2List) {
+                val l2Options = remember(allowAllCategories, level2List, countryCode) {
                     val base = if (allowAllCategories) {
                         listOf(
                             CatDropdownOption<String?>(
@@ -724,17 +747,20 @@ fun CategoryPickerBottomSheet(
                         emptyList()
                     }
                     base + level2List.map { l2 ->
+                        val l3Count = l2.level3.count { it.isAvailableIn(countryCode) }
                         CatDropdownOption<String?>(
                             value = l2.name,
-                            label = l2.name,
-                            subtitle = if (l2.level3.isNotEmpty()) "${l2.level3.size} subcategories" else null,
+                            label = l2.displayName(countryCode),
+                            subtitle = if (l3Count > 0) "$l3Count subcategories" else null,
                             tagSuffix = l2.name.toCatTagSlug()
                         )
                     }
                 }
                 CategoryDropdownField(
                     label = "2. Subcategory (${level2List.size})",
-                    selectedLabel = draftL2?.takeIf { it.isNotBlank() } ?: "All Subcategories",
+                    selectedLabel = draftL2?.takeIf { it.isNotBlank() }?.let {
+                        MarketplaceCategories.displayNameForLevel2(activeL1?.name, it, countryCode)
+                    } ?: "All Subcategories",
                     options = l2Options,
                     isOptionSelected = { opt ->
                         if (opt == null) draftL2.isNullOrBlank()
@@ -743,9 +769,9 @@ fun CategoryPickerBottomSheet(
                     onSelect = { nextL2 ->
                         draftL2 = nextL2
                         if (!allowAllCategories && nextL2 != null && activeL1 != null) {
-                            val firstL3 = MarketplaceCategories.level3For(activeL1.name, nextL2).firstOrNull()
+                            val firstL3 = MarketplaceCategories.level3For(activeL1.name, nextL2, countryCode).firstOrNull()
                             draftL3 = firstL3?.name
-                            draftL4 = firstL3?.level4?.firstOrNull()
+                            draftL4 = firstL3?.level4ForCountry(countryCode)?.firstOrNull()
                         } else {
                             draftL3 = null
                             draftL4 = null
@@ -757,7 +783,7 @@ fun CategoryPickerBottomSheet(
             }
 
             AnimatedVisibility(visible = activeL1 != null && !draftL2.isNullOrBlank() && level3List.isNotEmpty()) {
-                val l3Options = remember(allowAllCategories, level3List) {
+                val l3Options = remember(allowAllCategories, level3List, countryCode) {
                     val base = if (allowAllCategories) {
                         listOf(
                             CatDropdownOption<String?>(
@@ -770,17 +796,20 @@ fun CategoryPickerBottomSheet(
                         emptyList()
                     }
                     base + level3List.map { l3 ->
+                        val l4Count = l3.level4ForCountry(countryCode).size
                         CatDropdownOption<String?>(
                             value = l3.name,
-                            label = l3.name,
-                            subtitle = if (l3.level4.isNotEmpty()) "${l3.level4.size} property / item types" else null,
+                            label = l3.displayName(countryCode),
+                            subtitle = if (l4Count > 0) "$l4Count property / item types" else null,
                             tagSuffix = l3.name.toCatTagSlug()
                         )
                     }
                 }
                 CategoryDropdownField(
                     label = "3. Sub-Subcategory (${level3List.size})",
-                    selectedLabel = draftL3?.takeIf { it.isNotBlank() } ?: "All Types",
+                    selectedLabel = draftL3?.takeIf { it.isNotBlank() }?.let {
+                        MarketplaceCategories.displayNameForLevel3(activeL1?.name, draftL2, it, countryCode)
+                    } ?: "All Types",
                     options = l3Options,
                     isOptionSelected = { opt ->
                         if (opt == null) draftL3.isNullOrBlank()
@@ -789,7 +818,7 @@ fun CategoryPickerBottomSheet(
                     onSelect = { nextL3 ->
                         draftL3 = nextL3
                         if (!allowAllCategories && nextL3 != null && activeL1 != null && draftL2 != null) {
-                            draftL4 = MarketplaceCategories.level4For(activeL1.name, draftL2, nextL3).firstOrNull()
+                            draftL4 = MarketplaceCategories.level4For(activeL1.name, draftL2, nextL3, countryCode).firstOrNull()
                         } else {
                             draftL4 = null
                         }
@@ -800,7 +829,10 @@ fun CategoryPickerBottomSheet(
             }
 
             AnimatedVisibility(visible = activeL1 != null && !draftL2.isNullOrBlank() && !draftL3.isNullOrBlank() && level4List.isNotEmpty()) {
-                val l4Options = remember(allowAllCategories, level4List) {
+                val activeL3Node = remember(activeL1?.name, draftL2, draftL3) {
+                    MarketplaceCategories.findLevel3(activeL1?.name, draftL2, draftL3)
+                }
+                val l4Options = remember(allowAllCategories, level4List, activeL3Node, countryCode) {
                     val base = if (allowAllCategories) {
                         listOf(
                             CatDropdownOption<String?>(
@@ -815,14 +847,16 @@ fun CategoryPickerBottomSheet(
                     base + level4List.map { l4 ->
                         CatDropdownOption<String?>(
                             value = l4,
-                            label = l4,
+                            label = activeL3Node?.displayLevel4Name(l4, countryCode) ?: l4,
                             tagSuffix = l4.toCatTagSlug()
                         )
                     }
                 }
                 CategoryDropdownField(
                     label = "4. Specific Type (${level4List.size})",
-                    selectedLabel = draftL4?.takeIf { it.isNotBlank() } ?: "All Specific Types",
+                    selectedLabel = draftL4?.takeIf { it.isNotBlank() }?.let {
+                        MarketplaceCategories.displayNameForLevel4(activeL1?.name, draftL2, draftL3, it, countryCode)
+                    } ?: "All Specific Types",
                     options = l4Options,
                     isOptionSelected = { opt ->
                         if (opt == null) draftL4.isNullOrBlank()
@@ -871,21 +905,25 @@ fun CategoryPickerBottomSheet(
 fun CategoryFormSelector(
     selection: CategorySelection,
     onSelectionChange: (CategorySelection) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    countryCode: String = ""
 ) {
     var showSheet by remember { mutableStateOf(false) }
 
     val activeL1 = MarketplaceCategories.findLevel1(selection.level1)
         ?: MarketplaceCategories.categories.first()
-    val level2List = remember(activeL1.name) { MarketplaceCategories.level2For(activeL1.name) }
-    val level3List = remember(activeL1.name, selection.level2) {
-        MarketplaceCategories.level3For(activeL1.name, selection.level2.takeIf { it.isNotBlank() })
+    val level2List = remember(activeL1.name, countryCode) {
+        MarketplaceCategories.level2For(activeL1.name, countryCode)
     }
-    val level4List = remember(activeL1.name, selection.level2, selection.level3) {
+    val level3List = remember(activeL1.name, selection.level2, countryCode) {
+        MarketplaceCategories.level3For(activeL1.name, selection.level2.takeIf { it.isNotBlank() }, countryCode)
+    }
+    val level4List = remember(activeL1.name, selection.level2, selection.level3, countryCode) {
         MarketplaceCategories.level4For(
             activeL1.name,
             selection.level2.takeIf { it.isNotBlank() },
-            selection.level3.takeIf { it.isNotBlank() }
+            selection.level3.takeIf { it.isNotBlank() },
+            countryCode
         )
     }
 
@@ -931,7 +969,13 @@ fun CategoryFormSelector(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = selection.formatBreadcrumb().ifBlank { activeL1.name },
+                            text = MarketplaceCategories.formatBreadcrumb(
+                                level1 = selection.level1,
+                                level2 = selection.level2,
+                                level3 = selection.level3,
+                                level4 = selection.level4,
+                                countryCode = countryCode.takeIf { it.isNotBlank() }
+                            ).ifBlank { activeL1.displayName(countryCode) },
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -947,25 +991,28 @@ fun CategoryFormSelector(
         }
 
         // 1. Main Category
-        val l1Options = remember {
+        val l1Options = remember(countryCode) {
             MarketplaceCategories.categories.map { cat ->
+                val l2Count = cat.level2.count { it.isAvailableIn(countryCode) }
                 CatDropdownOption(
                     value = cat,
-                    label = cat.name,
-                    subtitle = "${cat.level2.size} subcategories",
+                    label = cat.displayName(countryCode),
+                    subtitle = "$l2Count subcategories",
                     tagSuffix = cat.id
                 )
             }
         }
         CategoryDropdownField(
             label = "1. Main Category",
-            selectedLabel = activeL1.name,
+            selectedLabel = activeL1.displayName(countryCode),
             options = l1Options,
             isOptionSelected = { it.id == activeL1.id },
             onSelect = { cat ->
-                val firstL2 = cat.level2.firstOrNull()
-                val firstL3 = firstL2?.level3?.firstOrNull()
-                val firstL4 = firstL3?.level4?.firstOrNull().orEmpty()
+                val firstL2 = MarketplaceCategories.level2For(cat.name, countryCode).firstOrNull()
+                val firstL3 = firstL2?.let {
+                    MarketplaceCategories.level3For(cat.name, it.name, countryCode).firstOrNull()
+                }
+                val firstL4 = firstL3?.level4ForCountry(countryCode)?.firstOrNull().orEmpty()
                 onSelectionChange(
                     CategorySelection(
                         level1 = cat.name,
@@ -984,24 +1031,27 @@ fun CategoryFormSelector(
 
         // 2. Subcategory
         if (level2List.isNotEmpty()) {
-            val l2Options = remember(level2List) {
+            val l2Options = remember(level2List, countryCode) {
                 level2List.map { l2 ->
+                    val l3Count = l2.level3.count { it.isAvailableIn(countryCode) }
                     CatDropdownOption(
                         value = l2,
-                        label = l2.name,
-                        subtitle = if (l2.level3.isNotEmpty()) "${l2.level3.size} subcategories" else null,
+                        label = l2.displayName(countryCode),
+                        subtitle = if (l3Count > 0) "$l3Count subcategories" else null,
                         tagSuffix = l2.name.toCatTagSlug()
                     )
                 }
             }
             CategoryDropdownField(
                 label = "2. Subcategory (${level2List.size} available)",
-                selectedLabel = selection.level2.ifBlank { "Choose subcategory" },
+                selectedLabel = selection.level2.takeIf { it.isNotBlank() }?.let {
+                    MarketplaceCategories.displayNameForLevel2(activeL1.name, it, countryCode)
+                } ?: "Choose subcategory",
                 options = l2Options,
                 isOptionSelected = { it.name.equals(selection.level2, ignoreCase = true) },
                 onSelect = { l2 ->
-                    val firstL3 = l2.level3.firstOrNull()
-                    val firstL4 = firstL3?.level4?.firstOrNull().orEmpty()
+                    val firstL3 = MarketplaceCategories.level3For(activeL1.name, l2.name, countryCode).firstOrNull()
+                    val firstL4 = firstL3?.level4ForCountry(countryCode)?.firstOrNull().orEmpty()
                     onSelectionChange(
                         CategorySelection(
                             level1 = activeL1.name,
@@ -1018,23 +1068,26 @@ fun CategoryFormSelector(
 
         // 3. Sub-Subcategory
         if (level3List.isNotEmpty()) {
-            val l3Options = remember(level3List) {
+            val l3Options = remember(level3List, countryCode) {
                 level3List.map { l3 ->
+                    val l4Count = l3.level4ForCountry(countryCode).size
                     CatDropdownOption(
                         value = l3,
-                        label = l3.name,
-                        subtitle = if (l3.level4.isNotEmpty()) "${l3.level4.size} specific types" else null,
+                        label = l3.displayName(countryCode),
+                        subtitle = if (l4Count > 0) "$l4Count specific types" else null,
                         tagSuffix = l3.name.toCatTagSlug()
                     )
                 }
             }
             CategoryDropdownField(
                 label = "3. Sub-Subcategory (${level3List.size} available)",
-                selectedLabel = selection.level3.ifBlank { "Choose sub-subcategory" },
+                selectedLabel = selection.level3.takeIf { it.isNotBlank() }?.let {
+                    MarketplaceCategories.displayNameForLevel3(activeL1.name, selection.level2, it, countryCode)
+                } ?: "Choose sub-subcategory",
                 options = l3Options,
                 isOptionSelected = { it.name.equals(selection.level3, ignoreCase = true) },
                 onSelect = { l3 ->
-                    val firstL4 = l3.level4.firstOrNull().orEmpty()
+                    val firstL4 = l3.level4ForCountry(countryCode).firstOrNull().orEmpty()
                     onSelectionChange(
                         CategorySelection(
                             level1 = activeL1.name,
@@ -1051,18 +1104,23 @@ fun CategoryFormSelector(
 
         // 4. Specific Type (Level 4)
         if (level4List.isNotEmpty()) {
-            val l4Options = remember(level4List) {
+            val activeL3Node = remember(activeL1.name, selection.level2, selection.level3) {
+                MarketplaceCategories.findLevel3(activeL1.name, selection.level2, selection.level3)
+            }
+            val l4Options = remember(level4List, activeL3Node, countryCode) {
                 level4List.map { l4 ->
                     CatDropdownOption(
                         value = l4,
-                        label = l4,
+                        label = activeL3Node?.displayLevel4Name(l4, countryCode) ?: l4,
                         tagSuffix = l4.toCatTagSlug()
                     )
                 }
             }
             CategoryDropdownField(
                 label = "4. Specific Type (${level4List.size} available)",
-                selectedLabel = selection.level4.ifBlank { "Choose specific type" },
+                selectedLabel = selection.level4.takeIf { it.isNotBlank() }?.let {
+                    MarketplaceCategories.displayNameForLevel4(activeL1.name, selection.level2, selection.level3, it, countryCode)
+                } ?: "Choose specific type",
                 options = l4Options,
                 isOptionSelected = { it.equals(selection.level4, ignoreCase = true) },
                 onSelect = { l4 ->
@@ -1087,11 +1145,13 @@ fun CategoryFormSelector(
                     level1 = l1 ?: activeL1.name,
                     level2 = l2,
                     level3 = l3,
-                    level4 = l4
+                    level4 = l4,
+                    countryCode = countryCode
                 )
                 onSelectionChange(normalized)
                 showSheet = false
-            }
+            },
+            countryCode = countryCode
         )
     }
 }

@@ -532,7 +532,7 @@ class MarketplaceViewModel(
             if (listingsUi !is UiState.Success) {
                 emptyList()
             } else {
-                val ignoredKeys = setOf("cat_l1", "cat_l2", "cat_l3", "cat_l4", "condition", "delivery", "pricingmodel")
+                val ignoredKeys = setOf("cat_l1", "cat_l2", "cat_l3", "cat_l4", "condition", "delivery", "pricingmodel", "visualaicheck")
                 val nowMs = System.currentTimeMillis()
                 val scoped = listingsUi.data.filter { item ->
                     item.sellerId !in blocked &&
@@ -1076,7 +1076,13 @@ class MarketplaceViewModel(
         level3: String?,
         level4: String?
     ) {
-        val normalized = MarketplaceCategories.normalizeSelection(level1, level2, level3, level4)
+        val normalized = MarketplaceCategories.normalizeSelection(
+            level1 = level1,
+            level2 = level2,
+            level3 = level3,
+            level4 = level4,
+            countryCode = _filterState.value.selectedCountryCode
+        )
         if (normalized.isEmpty) {
             clearCategoryHierarchy()
             return
@@ -1210,11 +1216,26 @@ class MarketplaceViewModel(
         regionInitializedFromPrefs = true
         _filterState.update { state ->
             val changed = !state.selectedCountryCode.equals(clean, ignoreCase = true)
+            val normalizedCat = if (changed && !state.selectedCategoryL1.isNullOrBlank()) {
+                MarketplaceCategories.normalizeSelection(
+                    level1 = state.selectedCategoryL1,
+                    level2 = state.selectedCategoryL2,
+                    level3 = state.selectedCategoryL3,
+                    level4 = state.selectedCategoryL4,
+                    countryCode = clean
+                )
+            } else {
+                null
+            }
             state.copy(
                 selectedCountryCode = clean,
                 selectedState = if (changed) null else state.selectedState,
                 selectedCity = if (changed) null else state.selectedCity,
-                selectedLocality = if (changed) null else state.selectedLocality
+                selectedLocality = if (changed) null else state.selectedLocality,
+                selectedCategoryL1 = if (normalizedCat != null) normalizedCat.level1.takeIf { it.isNotBlank() } else state.selectedCategoryL1,
+                selectedCategoryL2 = if (normalizedCat != null) normalizedCat.level2.takeIf { it.isNotBlank() } else state.selectedCategoryL2,
+                selectedCategoryL3 = if (normalizedCat != null) normalizedCat.level3.takeIf { it.isNotBlank() } else state.selectedCategoryL3,
+                selectedCategoryL4 = if (normalizedCat != null) normalizedCat.level4.takeIf { it.isNotBlank() } else state.selectedCategoryL4
             )
         }
         persistRegionSelection(_filterState.value)

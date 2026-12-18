@@ -722,8 +722,8 @@ class ExampleUnitTest {
             }
         }
 
-        // Verify sanitization preserves all 4 category keys even if caller passes 10 extra attributes
-        val crowdedAttributes = (1..10).associate { "extra_$it" to "val_$it" }
+        // Verify sanitization preserves all 4 category keys even if caller passes 20 extra attributes
+        val crowdedAttributes = (1..20).associate { "extra_$it" to "val_$it" }
         val propertySelection = CategorySelection(
             level1 = "Property",
             level2 = "Properties for Sale",
@@ -740,7 +740,7 @@ class ExampleUnitTest {
             attributes = mergedWithCrowded,
             tags = listOf("house", "terrace")
         )
-        assertEquals(10, sanitized.attributes.size)
+        assertEquals(MarketplaceCategories.MAX_LISTING_ATTRIBUTES, sanitized.attributes.size)
         assertEquals("Property", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L1])
         assertEquals("Properties for Sale", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L2])
         assertEquals("Houses", sanitized.attributes[MarketplaceCategories.ATTR_CAT_L3])
