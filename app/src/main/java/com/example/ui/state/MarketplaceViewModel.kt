@@ -13,6 +13,7 @@ import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
 import com.example.model.CarryabilityTier
+import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
 import com.example.model.ComparablePriceCalculator
@@ -1876,7 +1877,7 @@ class MarketplaceViewModel(
             _isBusy.value = true
             try {
                 repository.claimBoostGuaranteeRefund(listingId).onSuccess { refunded ->
-                    _statusBanner.value = "Inquiry Guarantee: +$refund promo credit refunded to your account!"
+                    _statusBanner.value = "Inquiry Guarantee: +$refunded promo credit refunded to your account!"
                     onSuccess()
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Not eligible for Inquiry Guarantee refund"

@@ -1282,8 +1282,7 @@ class MarketplaceRepository(
                     category = category,
                     title = clean.title,
                     description = clean.description,
-                    attributes = clean.attributes,
-                    rawDimensions = estimatedDimensions
+                    dimensionsHint = estimatedDimensions
                 )
             }
             val resolvedExpiresAt = expiresAt ?: Timestamp(Date(System.currentTimeMillis() + 30L * 24L * 3600L * 1000L))
