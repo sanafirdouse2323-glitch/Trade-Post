@@ -1466,6 +1466,7 @@ data class ChatMessage(
     val senderName: String = "",
     val text: String = "",
     val offerPrice: Double? = null,
+    val photoUrl: String = "",
     val participantUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null
 )

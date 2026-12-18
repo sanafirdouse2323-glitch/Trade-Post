@@ -14,7 +14,10 @@ import com.example.ui.state.AiViewModel
 import com.example.location.LocationHelper
 import com.example.model.AccountType
 import com.example.model.BlockedUser
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.CarryabilityEstimator
+import com.example.model.CarryabilityTier
 import com.example.model.CategoryInspectionChecklist
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
@@ -1353,6 +1356,229 @@ class ExampleUnitTest {
         assertNull(ordered.newRetailBenchmark)
         assertEquals(84, ordered.confidenceScore)
     }
+
+    @Test
+    fun carryabilityEstimator_estimatesTransportTiersAndDimensions() {
+        val (sofaTier, sofaDims) = CarryabilityEstimator.estimate(
+            category = ListingCategory.PRODUCTS,
+            title = "Mid-century Linen Sofa",
+            description = "Clean 3-seater couch"
+        )
+        assertEquals(CarryabilityTier.SUV_OR_VAN, sofaTier)
+        assertTrue(sofaDims.contains("210"))
+
+        val (bikeTier, bikeDims) = CarryabilityEstimator.estimate(
+            category = ListingCategory.PRODUCTS,
+            title = "Commuter Gravel Bike",
+            description = "54cm aluminum frame"
+        )
+        assertEquals(CarryabilityTier.CAR_TRUNK, bikeTier)
+        assertTrue(bikeDims.contains("170"))
+
+        val (phoneTier, phoneDims) = CarryabilityEstimator.estimate(
+            category = ListingCategory.PRODUCTS,
+            title = "iPhone 15 Pro",
+            description = "256GB Unlocked"
+        )
+        assertEquals(CarryabilityTier.BACKPACK, phoneTier)
+        assertTrue(phoneDims.isNotBlank())
+
+        val (serviceTier, serviceDims) = CarryabilityEstimator.estimate(
+            category = ListingCategory.SERVICES,
+            title = "Sofa Upholstery Cleaning",
+            dimensionsHint = "On-site"
+        )
+        assertEquals(CarryabilityTier.NONE, serviceTier)
+        assertEquals("On-site", serviceDims)
+    }
+
+    @Test
+    fun boostGuaranteePolicy_andClaimRefund_refundsZeroInquiryExpiredBoostOnce() = runTest(testDispatcher) {
+        val nowMs = 1_800_000_000_000L
+        val pastTs = Timestamp((nowMs - 60_000L) / 1000L, 0)
+        val futureTs = Timestamp((nowMs + 3600_000L) / 1000L, 0)
+
+        val eligibleListing = Listing(
+            id = "b1",
+            status = ListingStatus.ACTIVE.name,
+            boostGuaranteeCredits = 2L,
+            boostGuaranteeExpiresAt = pastTs,
+            verifiedInquiryCount = 0L,
+            boostGuaranteeRefunded = false
+        )
+        assertTrue(BoostGuaranteePolicy.isEligibleForRefund(eligibleListing, nowMs))
+        assertFalse(BoostGuaranteePolicy.isEligibleForRefund(eligibleListing.copy(verifiedInquiryCount = 1L), nowMs))
+        assertFalse(BoostGuaranteePolicy.isEligibleForRefund(eligibleListing.copy(boostGuaranteeExpiresAt = futureTs), nowMs))
+        assertFalse(BoostGuaranteePolicy.isEligibleForRefund(eligibleListing.copy(boostGuaranteeRefunded = true), nowMs))
+        assertFalse(BoostGuaranteePolicy.isEligibleForRefund(eligibleListing.copy(status = ListingStatus.SOLD.name), nowMs))
+
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val profileCollector = backgroundScope.launch { vm.mySellerProfile.collect {} }
+        val listingsCollector = backgroundScope.launch { vm.myListingsState.collect {} }
+
+        var createdId = ""
+        vm.createListing(
+            title = "Vintage Espresso Grinder",
+            description = "Clean burr grinder for espresso setups.",
+            category = ListingCategory.PRODUCTS,
+            price = 190.0,
+            priceType = PriceType.FIXED,
+            locationName = "Oakridge",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.SPOTLIGHT
+        ) { createdId = it }
+
+        assertTrue(createdId.isNotBlank())
+        val creditsAfterBoost = vm.mySellerProfile.value!!.promoCredits
+        assertEquals(2L, creditsAfterBoost) // 3 initial - 1 Spotlight credit
+
+        repo.expireBoostWindowForTest(createdId)
+        vm.claimBoostGuaranteeRefund(createdId)
+
+        assertEquals(3L, vm.mySellerProfile.value!!.promoCredits)
+        val updatedListing = (vm.myListingsState.value as UiState.Success).data.first { it.id == createdId }
+        assertTrue(updatedListing.boostGuaranteeRefunded)
+        assertFalse(updatedListing.promoted)
+
+        profileCollector.cancel()
+        listingsCollector.cancel()
+    }
+
+    @Test
+    fun viewModel_extractedSpecsCarryabilityAndGarageSaleFilters_workEndToEnd() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val filteredCollector = backgroundScope.launch { vm.filteredListingsState.collect {} }
+        val specsCollector = backgroundScope.launch { vm.availableExtractedSpecChips.collect {} }
+        val garageCollector = backgroundScope.launch { vm.availableGarageSales.collect {} }
+
+        var phoneId = ""
+        vm.createListing(
+            title = "Pixel 9 Pro",
+            description = "Mint unlocked phone with box.",
+            category = ListingCategory.PRODUCTS,
+            price = 650.0,
+            priceType = PriceType.FIXED,
+            locationName = "Oakridge",
+            attributes = mapOf("Storage" to "256GB", "Carrier" to "Unlocked"),
+            tags = listOf("phone"),
+            promotionTier = PromotionTier.NONE,
+            carryability = CarryabilityTier.BACKPACK,
+            estimatedDimensions = "~16 x 8 x 2 cm",
+            garageSaleTag = "Maple Street Moving Sale",
+            garageSaleWindow = "Sat-Sun 9am-4pm"
+        ) { phoneId = it }
+
+        var tableId = ""
+        vm.createListing(
+            title = "Solid Walnut Table",
+            description = "Seats six, heavy hardwood top.",
+            category = ListingCategory.PRODUCTS,
+            price = 320.0,
+            priceType = PriceType.NEGOTIABLE,
+            locationName = "Oakridge",
+            attributes = mapOf("Material" to "Walnut"),
+            tags = listOf("furniture"),
+            promotionTier = PromotionTier.NONE,
+            carryability = CarryabilityTier.SUV_OR_VAN,
+            estimatedDimensions = "~180 x 90 x 75 cm"
+        ) { tableId = it }
+
+        val specChips = vm.availableExtractedSpecChips.value.toMap()
+        assertTrue(specChips["Storage"]?.contains("256GB") == true)
+        assertEquals(listOf("Maple Street Moving Sale" to 1), vm.availableGarageSales.value)
+
+        vm.toggleAttributeFilter("Storage", "256GB")
+        assertEquals(listOf(phoneId), (vm.filteredListingsState.value as UiState.Success).data.map { it.id })
+
+        vm.clearAllFilters()
+        vm.selectCarryabilityFilter(CarryabilityTier.SUV_OR_VAN)
+        assertEquals(listOf(tableId), (vm.filteredListingsState.value as UiState.Success).data.map { it.id })
+
+        vm.clearAllFilters()
+        vm.toggleGarageSaleFilter(tag = "Maple Street Moving Sale", onlyGarageSale = true)
+        assertEquals(listOf(phoneId), (vm.filteredListingsState.value as UiState.Success).data.map { it.id })
+
+        filteredCollector.cancel()
+        specsCollector.cancel()
+        garageCollector.cancel()
+    }
+
+    @Test
+    fun viewModel_inventoryQuantityAndSellOneOrMarkSold_decrementsThenMarksSold() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val listingsCollector = backgroundScope.launch { vm.myListingsState.collect {} }
+
+        var skuId = ""
+        vm.createListing(
+            title = "Refurbished U-Lock Bundle",
+            description = "Shop stock steel bike locks.",
+            category = ListingCategory.PRODUCTS,
+            price = 35.0,
+            priceType = PriceType.FIXED,
+            locationName = "Downtown",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE,
+            availableCount = 2
+        ) { skuId = it }
+
+        vm.updateListingQuantity(skuId, 3)
+        var item = (vm.myListingsState.value as UiState.Success).data.first { it.id == skuId }
+        assertEquals(3, item.availableCount)
+
+        vm.sellOneOrMarkSold(skuId)
+        item = (vm.myListingsState.value as UiState.Success).data.first { it.id == skuId }
+        assertEquals(2, item.availableCount)
+        assertEquals(ListingStatus.ACTIVE, item.statusEnum)
+
+        vm.sellOneOrMarkSold(skuId)
+        item = (vm.myListingsState.value as UiState.Success).data.first { it.id == skuId }
+        assertEquals(1, item.availableCount)
+        assertEquals(ListingStatus.ACTIVE, item.statusEnum)
+
+        vm.sellOneOrMarkSold(skuId)
+        item = (vm.myListingsState.value as UiState.Success).data.first { it.id == skuId }
+        assertEquals(ListingStatus.SOLD, item.statusEnum)
+
+        listingsCollector.cancel()
+    }
+
+    @Test
+    fun viewModel_quoteInquiryAndReply_preservePhotoUrl() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val targetListing = (repo.observeActiveListings().first()).first { it.id == "ext_2" }
+
+        var convId = ""
+        val samplePhoto = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+        vm.startInquiry(
+            listing = targetListing,
+            initialMessage = "Need tune-up for rear derailleur.",
+            offerAmount = null,
+            photoUrl = samplePhoto
+        ) { convId = it }
+
+        assertTrue(convId.isNotBlank())
+        val conv = repo.observeConversation(convId).first()!!
+        val initialMessages = repo.observeMessages(convId).first()
+        assertEquals(1, initialMessages.size)
+        assertEquals(samplePhoto, initialMessages.first().photoUrl)
+
+        vm.sendMessage(
+            conversation = conv,
+            text = "Itemized Quote: Cable replacement $35 + Derailleur alignment $25",
+            offerPrice = 60.0,
+            photoUrl = samplePhoto
+        )
+        val updatedMessages = repo.observeMessages(convId).first()
+        assertEquals(2, updatedMessages.size)
+        assertEquals(60.0, updatedMessages.last().offerPrice!!, 0.001)
+        assertEquals(samplePhoto, updatedMessages.last().photoUrl)
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -1666,7 +1892,12 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         buyerProtectionEnabled: Boolean,
         condition: String,
         expiresAt: Timestamp?,
-        initialStatus: ListingStatus
+        initialStatus: ListingStatus,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -1697,11 +1928,19 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 buyerProtectionEnabled = buyerProtectionEnabled,
                 condition = condition,
                 expiresAt = expiresAt,
+                carryability = carryability.name,
+                estimatedDimensions = estimatedDimensions,
+                garageSaleTag = garageSaleTag,
+                garageSaleWindow = garageSaleWindow,
+                availableCount = availableCount.coerceAtLeast(1),
                 status = initialStatus.name,
                 promotionTier = boostedTier.name,
                 promoted = boostedTier != PromotionTier.NONE,
                 premiumPaymentMode = mode.name,
                 oneTimePaidAmount = 0.0,
+                boostGuaranteeCredits = if (mode == PremiumPaymentMode.PLAN_CREDIT) boostedTier.creditCost else 0L,
+                boostGuaranteeExpiresAt = if (mode == PremiumPaymentMode.PLAN_CREDIT) BoostGuaranteePolicy.guaranteeExpiryFrom() else null,
+                boostGuaranteeRefunded = false,
                 latitude = obfuscatedCoords?.first,
                 longitude = obfuscatedCoords?.second
             )
@@ -1755,7 +1994,12 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         safeZoneName: String,
         buyerProtectionEnabled: Boolean,
         condition: String,
-        expiresAt: Timestamp?
+        expiresAt: Timestamp?,
+        carryability: CarryabilityTier,
+        estimatedDimensions: String,
+        garageSaleTag: String,
+        garageSaleWindow: String,
+        availableCount: Int
     ): Result<Unit> = Result.success(Unit)
 
     override suspend fun toggleListingStatus(listingId: String, nextStatus: ListingStatus): Result<Unit> {
@@ -1777,6 +2021,39 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
 
     override suspend fun markListingSold(listingId: String): Result<Unit> =
         toggleListingStatus(listingId, ListingStatus.SOLD)
+
+    override suspend fun updateListingQuantity(listingId: String, availableCount: Int): Result<Unit> {
+        val clamped = availableCount.coerceIn(1, 9999)
+        listings.update { list ->
+            list.map { if (it.id == listingId) it.copy(availableCount = clamped) else it }
+        }
+        return Result.success(Unit)
+    }
+
+    override suspend fun sellOneOrMarkSold(listingId: String): Result<Int> {
+        val target = listings.value.firstOrNull { it.id == listingId }
+            ?: return Result.failure(IllegalArgumentException("Listing not found"))
+        val current = target.availableCount.coerceAtLeast(1)
+        val remaining = if (current > 1) current - 1 else 0
+        listings.update { list ->
+            list.map {
+                if (it.id == listingId) {
+                    if (remaining > 0) it.copy(availableCount = remaining)
+                    else it.copy(availableCount = 0, status = ListingStatus.SOLD.name)
+                } else it
+            }
+        }
+        return Result.success(remaining)
+    }
+
+    fun expireBoostWindowForTest(listingId: String) {
+        val expiredTs = Timestamp((System.currentTimeMillis() - 60_000L) / 1000L, 0)
+        listings.update { list ->
+            list.map {
+                if (it.id == listingId) it.copy(boostGuaranteeExpiresAt = expiredTs) else it
+            }
+        }
+    }
 
     override suspend fun deleteListing(listingId: String): Result<Unit> {
         listings.update { list -> list.filterNot { it.id == listingId } }
@@ -1884,11 +2161,39 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         return Result.success(Unit)
     }
 
+    override suspend fun claimBoostGuaranteeRefund(listingId: String): Result<Long> {
+        val target = listings.value.firstOrNull { it.id == listingId }
+            ?: return Result.failure(IllegalArgumentException("Listing not found"))
+        if (!BoostGuaranteePolicy.isEligibleForRefund(target)) {
+            return Result.failure(IllegalStateException("Not eligible for Inquiry Guarantee refund"))
+        }
+        val refund = BoostGuaranteePolicy.refundCreditsFor(target.boostGuaranteeCredits)
+        listings.update { list ->
+            list.map {
+                if (it.id == listingId) {
+                    it.copy(
+                        boostGuaranteeRefunded = true,
+                        promoted = false,
+                        promotionTier = PromotionTier.NONE.name,
+                        premiumPaymentMode = PremiumPaymentMode.NONE.name
+                    )
+                } else it
+            }
+        }
+        sellers.update { list ->
+            list.map {
+                if (it.userId == uid) it.copy(promoCredits = it.promoCredits + refund) else it
+            }
+        }
+        return Result.success(refund)
+    }
+
     override suspend fun startOrSendInitialInquiry(
         listing: Listing,
         buyerName: String,
         initialMessage: String,
-        offerAmount: Double?
+        offerAmount: Double?,
+        photoUrl: String
     ): Result<String> {
         if (failStartInquiry) return Result.failure(IllegalStateException("Inquiry blocked"))
         val convId = "${listing.id}_$uid"
@@ -1907,7 +2212,15 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         )
         conversations.update { it.filterNot { c -> c.id == convId } + conv }
         messages.update {
-            it + ChatMessage(id = "msg_${idSeq++}", conversationId = convId, senderId = uid, senderName = buyerName, text = initialMessage, offerPrice = offerAmount)
+            it + ChatMessage(
+                id = "msg_${idSeq++}",
+                conversationId = convId,
+                senderId = uid,
+                senderName = buyerName,
+                text = initialMessage,
+                offerPrice = offerAmount,
+                photoUrl = photoUrl
+            )
         }
         return Result.success(convId)
     }
@@ -1916,11 +2229,20 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         conversation: Conversation,
         senderName: String,
         text: String,
-        offerPrice: Double?
+        offerPrice: Double?,
+        photoUrl: String
     ): Result<Unit> {
         if (failSendMessage) return Result.failure(IllegalStateException("Send failed"))
         messages.update {
-            it + ChatMessage(id = "msg_${idSeq++}", conversationId = conversation.id, senderId = uid, senderName = senderName, text = text, offerPrice = offerPrice)
+            it + ChatMessage(
+                id = "msg_${idSeq++}",
+                conversationId = conversation.id,
+                senderId = uid,
+                senderName = senderName,
+                text = text,
+                offerPrice = offerPrice,
+                photoUrl = photoUrl
+            )
         }
         conversations.update { list ->
             list.map {

@@ -136,8 +136,6 @@ service cloud.firestore {
     function isValidListingCore(data) {
       return data.sellerId is string && data.sellerId.size() >= 1 && data.sellerId.size() <= 128 &&
              data.sellerName is string && data.sellerName.size() >= 2 && data.sellerName.size() <= 60 &&
-             data.sellerAccountType in ['PERSONAL', 'BUSINESS'] &&
-             (!('businessId' in data) || (data.businessId is string && data.businessId.size() >= 1 && data.businessId.size() <= 128)) &&
              data.title is string && data.title.size() >= 3 && data.title.size() <= 100 &&
              data.description is string && data.description.size() >= 5 && data.description.size() <= 1000 &&
              isValidCategory(data.category) &&
@@ -151,33 +149,20 @@ service cloud.firestore {
              (!('state' in data) || (data.state is string && data.state.size() <= 80)) &&
              (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
              (!('locality' in data) || (data.locality is string && data.locality.size() <= 80)) &&
-              data.attributes is map && data.attributes.size() <= 10 &&
+             data.attributes is map && data.attributes.size() <= 10 &&
              (!('condition' in data) || (data.condition is string && data.condition.size() <= 40)) &&
              (!('safeZoneName' in data) || (data.safeZoneName is string && data.safeZoneName.size() <= 120)) &&
              (!('buyerProtectionEnabled' in data) || data.buyerProtectionEnabled is bool) &&
              data.seoSlug is string && data.seoSlug.size() >= 2 && data.seoSlug.size() <= 120 &&
-             data.promotionTier in ['NONE', 'SPOTLIGHT', 'FEATURED_TOP'] &&
-             data.promoted is bool &&
-             (!('premiumPaymentMode' in data) || data.premiumPaymentMode in ['NONE', 'PLAN_CREDIT', 'ONE_TIME_PAID']) &&
-             (!('oneTimePaidAmount' in data) || (data.oneTimePaidAmount is number && data.oneTimePaidAmount >= 0 && data.oneTimePaidAmount <= 100000)) &&
              data.status in ['ACTIVE', 'RESERVED', 'PAUSED', 'PENDING', 'SOLD', 'EXPIRED'] &&
-             data.inquiriesCount is int && data.inquiriesCount >= 0 && data.inquiriesCount <= 1000000 &&
-             (!('verifiedInquiryCount' in data) ||
-              (data.verifiedInquiryCount is int && data.verifiedInquiryCount >= 0 && data.verifiedInquiryCount <= 1000000)) &&
              (!('latitude' in data) || isValidLat(data.latitude)) &&
              (!('longitude' in data) || isValidLon(data.longitude)) &&
-             (!('sellerVerified' in data) || data.sellerVerified is bool) &&
-             (!('sellerRating' in data) || (data.sellerRating is number && data.sellerRating >= 0 && data.sellerRating <= 5)) &&
-             (!('sellerReviewCount' in data) || (data.sellerReviewCount is int && data.sellerReviewCount >= 0 && data.sellerReviewCount <= 100000)) &&
-             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              (!('carryability' in data) || data.carryability in ['NONE', 'BACKPACK', 'CAR_TRUNK', 'SUV_OR_VAN']) &&
              (!('estimatedDimensions' in data) || (data.estimatedDimensions is string && data.estimatedDimensions.size() <= 60)) &&
              (!('garageSaleTag' in data) || (data.garageSaleTag is string && data.garageSaleTag.size() <= 60)) &&
              (!('garageSaleWindow' in data) || (data.garageSaleWindow is string && data.garageSaleWindow.size() <= 60)) &&
              (!('availableCount' in data) || (data.availableCount is int && data.availableCount >= 0 && data.availableCount <= 9999)) &&
-             (!('boostGuaranteeCredits' in data) || data.boostGuaranteeCredits in [0, 1, 2]) &&
              (!('boostGuaranteeExpiresAt' in data) || data.boostGuaranteeExpiresAt is timestamp) &&
-             (!('boostGuaranteeRefunded' in data) || data.boostGuaranteeRefunded is bool) &&
              (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('sellerLastSeenAt' in data) || (data.sellerLastSeenAt is timestamp && data.sellerLastSeenAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -208,11 +193,8 @@ service cloud.firestore {
              (!('garageSaleTag' in data) || (data.garageSaleTag is string && data.garageSaleTag.size() <= 60)) &&
              (!('garageSaleWindow' in data) || (data.garageSaleWindow is string && data.garageSaleWindow.size() <= 60)) &&
              (!('availableCount' in data) || (data.availableCount is int && data.availableCount >= 0 && data.availableCount <= 9999)) &&
-             (!('boostGuaranteeCredits' in data) || data.boostGuaranteeCredits in [0, 1, 2]) &&
              (!('boostGuaranteeExpiresAt' in data) || data.boostGuaranteeExpiresAt is timestamp) &&
-             (!('boostGuaranteeRefunded' in data) || data.boostGuaranteeRefunded is bool) &&
              (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
-             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -286,6 +268,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
              (!('offerPrice' in data) || (data.offerPrice is number && data.offerPrice >= 0 && data.offerPrice <= 10000000)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 140000)) &&
              data.participantUids is list && data.participantUids.size() == 2 &&
              data.senderId in data.participantUids &&
              data.createdAt is timestamp && data.createdAt <= request.time;
@@ -519,6 +502,8 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
+                       request.resource.data.get('boostGuaranteeRefunded', false) == resource.data.get('boostGuaranteeRefunded', false) &&
+                       !request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        resource.data.status != 'SOLD' &&
                        resource.data.status != 'RESERVED' &&
                        request.resource.data.status != 'RESERVED' &&
@@ -552,15 +537,15 @@ service cloud.firestore {
       // Seller claims +1 Inquiry Guarantee Credit refund after the 7-day boost window
       // ends with 0 verified inquiries, paired atomically with /sellers/{uid}.
       allow update: if isSignedIn() &&
+                       request.resource.data.get('boostGuaranteeRefunded', false) == true &&
+                       resource.data.get('boostGuaranteeRefunded', false) == false &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
                        resource.data.status != 'SOLD' &&
                        resource.data.get('boostGuaranteeCredits', 0) in [1, 2] &&
-                       resource.data.get('boostGuaranteeRefunded', false) == false &&
                        resource.data.get('verifiedInquiryCount', 0) == 0 &&
                        (('boostGuaranteeExpiresAt' in resource.data && resource.data.boostGuaranteeExpiresAt <= request.time) ||
                         ('expiresAt' in resource.data && resource.data.expiresAt <= request.time)) &&
-                       request.resource.data.boostGuaranteeRefunded == true &&
                        request.resource.data.promoted == false &&
                        request.resource.data.promotionTier == 'NONE' &&
                        request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
@@ -577,13 +562,13 @@ service cloud.firestore {
       // manual reservation. No listing content, price, photo, or promotion
       // fields can be changed while a listing is RESERVED.
       allow update: if isSignedIn() &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
                        ((resource.data.status == 'ACTIVE' &&
                          request.resource.data.status == 'RESERVED' &&
                          isListingUnexpired(resource.data)) ||
                         (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE')) &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time;
 
@@ -591,6 +576,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId != request.auth.uid &&
+                       !request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time &&
                        existsAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)) &&
@@ -630,6 +616,7 @@ service cloud.firestore {
       // A count increment must be committed in the same atomic write as a new
       // conversation for this buyer/listing pair. A buyer can count once per listing.
       allow update: if isSignedIn() &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
                        isValidId(listingId) &&
                        isListingCurrentlyActive(resource.data) &&
                        resource.data.sellerId != request.auth.uid &&
@@ -638,7 +625,6 @@ service cloud.firestore {
                        request.resource.data.verifiedInquiryCount == resource.data.get('verifiedInquiryCount', 0) + 1 &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
                        !exists(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
                        existsAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
                        getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.listingId == listingId &&
@@ -860,7 +846,7 @@ service cloud.firestore {
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().participantUids &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'text', 'participantUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'text', 'offerPrice', 'participantUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'text', 'offerPrice', 'photoUrl', 'participantUids', 'createdAt']) &&
                          existsAfter(/databases/$(database)/documents/conversations/$(conversationId)) &&
                          request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&
                          incoming().participantUids == getAfter(/databases/$(database)/documents/conversations/$(conversationId)).data.participantUids &&

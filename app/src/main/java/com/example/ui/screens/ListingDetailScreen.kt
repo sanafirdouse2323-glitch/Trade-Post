@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,24 +29,32 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -58,14 +70,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +89,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.Listing
@@ -101,6 +120,7 @@ import com.example.ui.components.SafeZonePill
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
 import com.example.util.QrCodeImage
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -142,10 +162,17 @@ fun ListingDetailScreen(
     galleryPhotos: List<String> = emptyList(),
     onAskAiValuation: () -> Unit = {},
     onAskAiMeetup: () -> Unit = {},
-    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null
+    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null,
+    onSendInquiryWithPhoto: ((message: String, offerAmount: Double?, photoUrl: String) -> Unit)? = null,
+    onDuplicateListing: (() -> Unit)? = null,
+    onSellOneUnit: (() -> Unit)? = null,
+    onClaimBoostGuarantee: (() -> Unit)? = null,
+    onSpecChipClick: ((key: String, value: String) -> Unit)? = null,
+    onGarageSaleTagClick: ((String) -> Unit)? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
+    var showBundleDialog by remember { mutableStateOf(false) }
     var showPromoteDialog by remember { mutableStateOf(false) }
     var pendingOneTimeTier by remember { mutableStateOf<PromotionTier?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -154,7 +181,17 @@ fun ListingDetailScreen(
     var showBlockDialog by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val listingStatus = listing.effectiveStatusEnum()
+    val bundleCandidates = remember(otherSellerListings) {
+        otherSellerListings.filter {
+            it.effectiveStatusEnum() == ListingStatus.ACTIVE && it.categoryEnum != ListingCategory.SERVICES
+        }
+    }
+    val canShowBundle = !isOwnListing &&
+        listing.categoryEnum != ListingCategory.SERVICES &&
+        listingStatus == ListingStatus.ACTIVE &&
+        bundleCandidates.isNotEmpty()
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
@@ -346,6 +383,36 @@ fun ListingDetailScreen(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                             )
                         }
+                    } else if (listing.categoryEnum == ListingCategory.SERVICES) {
+                        if (existingConversationId != null) {
+                            OutlinedButton(
+                                onClick = { onOpenExistingChat(existingConversationId) },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("message_seller_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open Chat")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                includeOfferInitially = false
+                                showInquiryDialog = true
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("request_quote_button")
+                        ) {
+                            Icon(Icons.Filled.RequestQuote, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Request Quote")
+                        }
                     } else {
                         OutlinedButton(
                             onClick = {
@@ -464,6 +531,86 @@ fun ListingDetailScreen(
                                     text = listing.visualAiCheckNote,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (listing.hasCarryabilityBadge) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_carryability_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocalShipping,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    val dimSuffix = listing.estimatedDimensions.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                    Text(
+                                        text = "${listing.carryabilityEnum.shortLabel}$dimSuffix",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (listing.effectiveAvailableCount > 1) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_stock_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Inventory2,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${listing.effectiveAvailableCount} in stock",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        if (listing.hasGarageSale) {
+                            val saleModifier = if (onGarageSaleTagClick != null) {
+                                Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onGarageSaleTagClick(listing.garageSaleTag) }
+                            } else {
+                                Modifier
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = saleModifier.testTag("detail_garage_sale_pill")
+                            ) {
+                                val windowSuffix = listing.garageSaleWindow.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                                Text(
+                                    text = "${listing.garageSaleTag}$windowSuffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -600,7 +747,175 @@ fun ListingDetailScreen(
                 }
             }
 
-            // Category-Specific Custom Attributes Grid
+            // Own-Listing Inventory, Template & Result-Backed Boost Guarantee Controls
+            if (isOwnListing) {
+                if (onSellOneUnit != null || onDuplicateListing != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                            .testTag("detail_inventory_controls_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Inventory & Template Actions",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (listingStatus == ListingStatus.SOLD) {
+                                    "Status: Sold · Duplicate this item to relist quickly."
+                                } else {
+                                    "Available stock: ${listing.effectiveAvailableCount} unit(s)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (listingStatus == ListingStatus.ACTIVE && listing.effectiveAvailableCount > 1 && onSellOneUnit != null) {
+                                    OutlinedButton(
+                                        onClick = onSellOneUnit,
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("detail_sell_one_button")
+                                    ) {
+                                        Icon(Icons.Filled.Inventory2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("-1 Sold (${listing.effectiveAvailableCount} left)")
+                                    }
+                                }
+                                if (onDuplicateListing != null) {
+                                    OutlinedButton(
+                                        onClick = onDuplicateListing,
+                                        enabled = !isBusy,
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("detail_duplicate_listing_button")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Duplicate as Template")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (listing.boostGuaranteeCredits > 0L) {
+                    val refundEligible = BoostGuaranteePolicy.isEligibleForRefund(listing)
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                            .testTag("detail_boost_guarantee_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Inquiry Guarantee Credits (${listing.boostGuaranteeCredits} cr)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = when {
+                                    listing.boostGuaranteeRefunded ->
+                                        "+1 promo credit has already been refunded toward your next post."
+                                    refundEligible ->
+                                        "7-day guarantee window ended with 0 verified inquiries. Claim your +1 promo credit refund now."
+                                    listing.verifiedInquiryCount > 0L ->
+                                        "Guarantee fulfilled: ${listing.verifiedInquiryCount} verified neighbor ${if (listing.verifiedInquiryCount == 1L) "inquiry" else "inquiries"} received."
+                                    else ->
+                                        "Protected for ${BoostGuaranteePolicy.GUARANTEE_WINDOW_DAYS} days: if you receive 0 verified inquiries, +1 promo credit automatically refunds toward your next post."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            if (refundEligible && onClaimBoostGuarantee != null) {
+                                Button(
+                                    onClick = onClaimBoostGuarantee,
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("detail_claim_guarantee_button")
+                                ) {
+                                    Text("Claim +1 Refund Credit")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Buyer Multi-Item Bundle & Save Banner
+            if (canShowBundle) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                        .testTag("detail_bundle_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Storefront, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = if (listing.hasGarageSale) {
+                                    "${listing.garageSaleTag} · Bundle & Save"
+                                } else {
+                                    "Bundle 2–3 Items from ${listing.sellerName}"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "${bundleCandidates.size} other active item(s) available from this seller. Combine into a single discounted pickup offer.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Button(
+                            onClick = { showBundleDialog = true },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("open_bundle_offer_button")
+                        ) {
+                            Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Bundle 2–3 Items & Save")
+                        }
+                    }
+                }
+            }
+
+            // Category-Specific Custom Attributes & AI-Extracted Specs Grid
             if (listing.displayAttributes.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -613,19 +928,37 @@ fun ListingDetailScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = "${listing.categorySelection.level1.ifBlank { listing.categoryEnum.shortLabel }} Specifications",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${listing.categorySelection.level1.ifBlank { listing.categoryEnum.shortLabel }} Specifications",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (onSpecChipClick != null) {
+                                Text(
+                                    text = "Tap any spec chip to filter Discover",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             listing.displayAttributes.forEach { (key, value) ->
                                 val label = listing.categoryEnum.customFields.firstOrNull { it.key == key }?.label ?: key
+                                val chipModifier = if (onSpecChipClick != null) {
+                                    Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onSpecChipClick(key, value) }
+                                } else {
+                                    Modifier
+                                }
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = chipModifier.testTag("detail_spec_chip_$key")
                                 ) {
                                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                         Text(
@@ -942,6 +1275,7 @@ fun ListingDetailScreen(
     }
 
     if (showInquiryDialog) {
+        val isServiceQuote = listing.categoryEnum == ListingCategory.SERVICES && !includeOfferInitially
         val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
             listingCurrencyCode = listing.effectiveCurrencyCode,
             priceLabel = listing.formattedPrice,
@@ -951,12 +1285,18 @@ fun ListingDetailScreen(
             currencyCode = offerCurrencyCode,
             countryCode = listing.countryCode
         )
-        var msg by remember(includeOfferInitially) {
+        var msg by remember(includeOfferInitially, isServiceQuote) {
             mutableStateOf(
-                if (includeOfferInitially) "Hi! Would you consider an offer on \"${listing.title}\"?"
-                else "Hi! Is \"${listing.title}\" still available?"
+                when {
+                    isServiceQuote -> ""
+                    includeOfferInitially -> "Hi! Would you consider an offer on \"${listing.title}\"?"
+                    else -> "Hi! Is \"${listing.title}\" still available?"
+                }
             )
         }
+        var preferredDate by remember(isServiceQuote) { mutableStateOf("") }
+        var quotePhotoDataUri by remember(isServiceQuote) { mutableStateOf("") }
+        var quotePhotoError by remember(isServiceQuote) { mutableStateOf<String?>(null) }
         var offerText by remember(includeOfferInitially) {
             mutableStateOf(
                 if (includeOfferInitially && listing.price > 0) formatEditablePrice(listing.price * 0.9) else ""
@@ -964,11 +1304,41 @@ fun ListingDetailScreen(
         }
         var showInquiryError by remember { mutableStateOf(false) }
 
+        val quotePhotoLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    MediaPickerUtils.encodeCompressedPhotoDataUri(
+                        context = context,
+                        uri = uri,
+                        isCoverThumbnail = true
+                    ).onSuccess { encoded ->
+                        quotePhotoDataUri = encoded
+                        quotePhotoError = null
+                    }.onFailure { err ->
+                        quotePhotoError = err.localizedMessage ?: "Could not load selected photo."
+                    }
+                }
+            }
+        }
+
         AlertDialog(
             onDismissRequest = { showInquiryDialog = false },
-            title = { Text(if (includeOfferInitially) "Send an Offer" else "Message ${listing.sellerName}") },
+            title = {
+                Text(
+                    when {
+                        isServiceQuote -> "Request a Service Quote"
+                        includeOfferInitially -> "Send an Offer"
+                        else -> "Message ${listing.sellerName}"
+                    }
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(12.dp),
@@ -1035,72 +1405,162 @@ fun ListingDetailScreen(
                         }
                     }
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(
-                            "Is this still available?",
-                            "Can we meet today?",
-                            "Best price for pickup?"
-                        ).forEach { template ->
-                            SuggestionChip(
-                                onClick = {
-                                    msg = template
-                                    showInquiryError = false
-                                },
-                                label = { Text(template, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
+                    if (isServiceQuote) {
+                        OutlinedTextField(
+                            value = msg,
+                            onValueChange = {
+                                if (it.length <= 420) {
+                                    msg = it
+                                    if (it.isNotBlank()) showInquiryError = false
+                                }
+                            },
+                            label = { Text("Describe Your Job") },
+                            placeholder = { Text("Scope, room/item details, materials needed...") },
+                            isError = showInquiryError && msg.isBlank(),
+                            supportingText = if (showInquiryError && msg.isBlank()) {
+                                { Text("Describe your job to request an itemized quote") }
+                            } else null,
+                            minLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quote_job_description_input")
+                        )
 
-                    OutlinedTextField(
-                        value = msg,
-                        onValueChange = {
-                            if (it.length <= 500) {
-                                msg = it
-                                if (it.isNotBlank()) showInquiryError = false
-                            }
-                        },
-                        label = { Text("Message") },
-                        isError = showInquiryError && msg.isBlank(),
-                        supportingText = if (showInquiryError && msg.isBlank()) {
-                            { Text("Enter a message to send") }
-                        } else null,
-                        minLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("inquiry_message_input")
-                    )
+                        OutlinedTextField(
+                            value = preferredDate,
+                            onValueChange = { if (it.length <= 80) preferredDate = it },
+                            label = { Text("Preferred Date / Time Window") },
+                            placeholder = { Text("e.g. Sat morning, Oct 18 afternoon") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("quote_preferred_date_input")
+                        )
 
-                    if (listing.price > 0) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            listOf(0.90 to "-10%", 0.85 to "-15%").forEach { (factor, pctLabel) ->
-                                val suggested = listing.price * factor
-                                val formatted = MarketplaceRegions.formatCurrencyAmount(
-                                    amount = suggested,
-                                    currencyCode = offerCurrencyCode,
-                                    countryCode = listing.countryCode
-                                )
+                            listOf("This Weekend", "Weekday Morning", "Flexible").forEach { slot ->
                                 SuggestionChip(
-                                    onClick = { offerText = formatEditablePrice(suggested) },
-                                    label = { Text("Offer $formatted ($pctLabel)", style = MaterialTheme.typography.labelSmall) }
+                                    onClick = { preferredDate = slot },
+                                    label = { Text(slot, style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = offerText,
-                        onValueChange = { offerText = sanitizeDecimalInput(it) },
-                        label = { Text("Optional Offer ($offerCurrencySymbol)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    quotePhotoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("quote_attach_photo_button")
+                            ) {
+                                Icon(Icons.Filled.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (quotePhotoDataUri.isBlank()) "Attach Photo" else "Change Photo")
+                            }
+                            if (quotePhotoDataUri.isNotBlank()) {
+                                IconButton(
+                                    onClick = { quotePhotoDataUri = "" },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Remove job photo")
+                                }
+                            }
+                        }
+
+                        if (quotePhotoDataUri.isNotBlank()) {
+                            AsyncImage(
+                                model = MediaPickerUtils.decodeDisplayModel(quotePhotoDataUri),
+                                contentDescription = "Attached job photo preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(120.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                    .testTag("quote_photo_preview")
+                            )
+                        }
+                        quotePhotoError?.let { err ->
+                            Text(err, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                "Is this still available?",
+                                "Can we meet today?",
+                                "Best price for pickup?"
+                            ).forEach { template ->
+                                SuggestionChip(
+                                    onClick = {
+                                        msg = template
+                                        showInquiryError = false
+                                    },
+                                    label = { Text(template, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = msg,
+                            onValueChange = {
+                                if (it.length <= 500) {
+                                    msg = it
+                                    if (it.isNotBlank()) showInquiryError = false
+                                }
+                            },
+                            label = { Text("Message") },
+                            isError = showInquiryError && msg.isBlank(),
+                            supportingText = if (showInquiryError && msg.isBlank()) {
+                                { Text("Enter a message to send") }
+                            } else null,
+                            minLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("inquiry_message_input")
+                        )
+
+                        if (listing.price > 0) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(0.90 to "-10%", 0.85 to "-15%").forEach { (factor, pctLabel) ->
+                                    val suggested = listing.price * factor
+                                    val formatted = MarketplaceRegions.formatCurrencyAmount(
+                                        amount = suggested,
+                                        currencyCode = offerCurrencyCode,
+                                        countryCode = listing.countryCode
+                                    )
+                                    SuggestionChip(
+                                        onClick = { offerText = formatEditablePrice(suggested) },
+                                        label = { Text("Offer $formatted ($pctLabel)", style = MaterialTheme.typography.labelSmall) }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = offerText,
+                            onValueChange = { offerText = sanitizeDecimalInput(it) },
+                            label = { Text("Optional Offer ($offerCurrencySymbol)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -1108,6 +1568,20 @@ fun ListingDetailScreen(
                     onClick = {
                         if (msg.isBlank()) {
                             showInquiryError = true
+                        } else if (isServiceQuote) {
+                            val dateLine = preferredDate.trim().ifBlank { "Flexible" }
+                            val composedQuoteRequest = buildString {
+                                append("Quote Request for \"${listing.title}\"")
+                                append("\nJob details: ${msg.trim()}")
+                                append("\nPreferred date: $dateLine")
+                            }.take(750)
+                            showInquiryDialog = false
+                            val withPhoto = onSendInquiryWithPhoto
+                            if (withPhoto != null) {
+                                withPhoto(composedQuoteRequest, null, quotePhotoDataUri)
+                            } else {
+                                onSendInquiry(composedQuoteRequest, null)
+                            }
                         } else {
                             val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 }
                             showInquiryDialog = false
@@ -1116,11 +1590,140 @@ fun ListingDetailScreen(
                     },
                     modifier = Modifier.testTag("confirm_send_inquiry_button")
                 ) {
-                    Text("Send")
+                    Text(if (isServiceQuote) "Send Quote Request" else "Send")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showInquiryDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showBundleDialog && canShowBundle) {
+        val selectedIds = remember(listing.id, bundleCandidates) {
+            mutableStateListOf<String>().apply {
+                bundleCandidates.firstOrNull()?.let { add(it.id) }
+            }
+        }
+        val selectedBundleItems = listOf(listing) + bundleCandidates.filter { it.id in selectedIds }
+        val combinedTotal = selectedBundleItems.sumOf { it.price.coerceAtLeast(0.0) }
+        val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
+            listingCurrencyCode = listing.effectiveCurrencyCode,
+            priceLabel = listing.formattedPrice,
+            countryCode = listing.countryCode
+        )
+        val offerCurrencySymbol = MarketplaceRegions.currencySymbolFor(
+            currencyCode = offerCurrencyCode,
+            countryCode = listing.countryCode
+        )
+        var bundleOfferText by remember(selectedBundleItems.size, combinedTotal) {
+            mutableStateOf(
+                if (combinedTotal > 0.0) formatEditablePrice(combinedTotal * 0.90) else ""
+            )
+        }
+        var bundleNote by remember { mutableStateOf("I can pick up all selected items together at one meetup.") }
+
+        AlertDialog(
+            onDismissRequest = { showBundleDialog = false },
+            title = { Text("Bundle 2–3 Items & Save") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "Included: ${listing.title} (${listing.formattedPrice})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Pick 1–2 more items from ${listing.sellerName}:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    bundleCandidates.take(8).forEach { candidate ->
+                        val checked = candidate.id in selectedIds
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    if (checked) {
+                                        selectedIds.remove(candidate.id)
+                                    } else if (selectedIds.size < 2) {
+                                        selectedIds.add(candidate.id)
+                                    }
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { want ->
+                                    if (!want) selectedIds.remove(candidate.id)
+                                    else if (selectedIds.size < 2 && candidate.id !in selectedIds) {
+                                        selectedIds.add(candidate.id)
+                                    }
+                                }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(candidate.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(candidate.formattedPrice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                    val formattedCombined = MarketplaceRegions.formatCurrencyAmount(
+                        amount = combinedTotal,
+                        currencyCode = offerCurrencyCode,
+                        countryCode = listing.countryCode
+                    )
+                    Text(
+                        text = "${selectedBundleItems.size} items total: $formattedCombined (suggested 10% bundle discount)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = bundleOfferText,
+                        onValueChange = { bundleOfferText = sanitizeDecimalInput(it) },
+                        label = { Text("Bundle Pickup Offer ($offerCurrencySymbol)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bundle_offer_price_input")
+                    )
+                    OutlinedTextField(
+                        value = bundleNote,
+                        onValueChange = { if (it.length <= 240) bundleNote = it },
+                        label = { Text("Pickup note") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val offer = bundleOfferText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val itemLines = selectedBundleItems.joinToString("\n") { "• ${it.title} (${it.formattedPrice})" }
+                        val message = buildString {
+                            append("Multi-Item Bundle Pickup Offer (${selectedBundleItems.size} items):\n")
+                            append(itemLines)
+                            if (bundleNote.isNotBlank()) {
+                                append("\nNote: ${bundleNote.trim()}")
+                            }
+                        }.take(750)
+                        showBundleDialog = false
+                        onSendInquiry(message, offer)
+                    },
+                    enabled = selectedBundleItems.size >= 2,
+                    modifier = Modifier.testTag("confirm_bundle_offer_button")
+                ) {
+                    Text("Send Bundle Offer")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBundleDialog = false }) { Text("Cancel") }
             }
         )
     }

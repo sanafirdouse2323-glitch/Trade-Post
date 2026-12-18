@@ -4,11 +4,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -30,6 +33,8 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.Listing
+import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
@@ -65,6 +74,7 @@ private enum class MyAdsStatusFilter(val label: String) {
     EXPIRED("Expired")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SellerStudioMyAdsTab(
     myListingsState: UiState<List<Listing>>,
@@ -79,9 +89,17 @@ internal fun SellerStudioMyAdsTab(
     onDuplicateListing: (Listing) -> Unit,
     onBoostClick: (Listing) -> Unit,
     onDeleteClick: (Listing) -> Unit,
-    onToggleAwayMode: (Boolean) -> Unit = {}
+    onToggleAwayMode: (Boolean) -> Unit = {},
+    onUpdateQuantity: (Listing, Int) -> Unit = { _, _ -> },
+    onSellOneUnit: (Listing) -> Unit = {},
+    onClaimBoostGuarantee: (Listing) -> Unit = {}
 ) {
     val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
+    val garageSaleGroups = remember(myItems) {
+        myItems.filter { it.hasGarageSale }
+            .groupBy { it.garageSaleTag.trim() }
+            .mapValues { it.value.size }
+    }
     var statusFilter by remember { mutableStateOf(MyAdsStatusFilter.ALL) }
     val filteredItems = remember(myItems, statusFilter) {
         myItems.filter { item ->
@@ -178,6 +196,41 @@ internal fun SellerStudioMyAdsTab(
                     }
                 }
             }
+            if (garageSaleGroups.isNotEmpty()) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                            .testTag("studio_garage_sale_groups_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Weekend Neighborhood Sales",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            garageSaleGroups.forEach { (saleTag, count) ->
+                                val statusNote = if (count >= 5) {
+                                    "5+ items bundled"
+                                } else {
+                                    "${5 - count} more for 5+ Sale badge"
+                                }
+                                Text(
+                                    text = "• $saleTag: $count item(s) · $statusNote",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (count >= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(MyAdsStatusFilter.entries) { filter ->
@@ -245,13 +298,17 @@ internal fun SellerStudioMyAdsTab(
                     onDropListingPrice = { onDropListingPrice(item) },
                     onDuplicateListing = { onDuplicateListing(item) },
                     onBoostClick = { onBoostClick(item) },
-                    onDeleteClick = { onDeleteClick(item) }
+                    onDeleteClick = { onDeleteClick(item) },
+                    onUpdateQuantity = { nextQty -> onUpdateQuantity(item, nextQty) },
+                    onSellOneUnit = { onSellOneUnit(item) },
+                    onClaimBoostGuarantee = { onClaimBoostGuarantee(item) }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SellerAdManagementItem(
     item: Listing,
@@ -263,7 +320,10 @@ private fun SellerAdManagementItem(
     onDropListingPrice: () -> Unit,
     onDuplicateListing: () -> Unit,
     onBoostClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onUpdateQuantity: (Int) -> Unit = {},
+    onSellOneUnit: () -> Unit = {},
+    onClaimBoostGuarantee: () -> Unit = {}
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -303,6 +363,92 @@ private fun SellerAdManagementItem(
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
+                }
+                if (item.effectiveStatusEnum() == ListingStatus.ACTIVE && item.categoryEnum != ListingCategory.SERVICES) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Stock: ${item.effectiveAvailableCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
+                            IconButton(
+                                onClick = { onUpdateQuantity((item.availableCount - 1).coerceAtLeast(1)) },
+                                enabled = !isBusy && item.availableCount > 1,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("stock_decrement_${item.id}")
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Decrease stock", modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onUpdateQuantity((item.availableCount + 1).coerceAtMost(9999)) },
+                                enabled = !isBusy && item.availableCount < 9999,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("stock_increment_${item.id}")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Increase stock", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (item.effectiveAvailableCount > 1) {
+                            OutlinedButton(
+                                onClick = onSellOneUnit,
+                                enabled = !isBusy,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("sell_one_button_${item.id}")
+                            ) {
+                                Text("-1 Sold", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+                if (item.boostGuaranteeCredits > 0L) {
+                    val refundEligible = BoostGuaranteePolicy.isEligibleForRefund(item)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("studio_boost_guarantee_${item.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = when {
+                                    item.boostGuaranteeRefunded -> "Guarantee: +1 cr refunded"
+                                    refundEligible -> "Guarantee: 0 inquiries (refund ready)"
+                                    else -> "Guarantee: ${item.boostGuaranteeCredits} cr backed · ${item.verifiedInquiryCount} inquiries"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (refundEligible) {
+                            TextButton(
+                                onClick = onClaimBoostGuarantee,
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("claim_guarantee_button_${item.id}")
+                            ) {
+                                Text("Claim +1 Credit", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -408,7 +554,7 @@ private fun SellerAdManagementItem(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Duplicate Ad") },
+                                text = { Text("Duplicate as Template") },
                                 leadingIcon = { Icon(Icons.Filled.ContentCopy, contentDescription = null) },
                                 onClick = {
                                     menuExpanded = false

@@ -281,14 +281,16 @@ interface MarketplaceDataSource {
         listing: Listing,
         buyerName: String,
         initialMessage: String,
-        offerAmount: Double?
+        offerAmount: Double?,
+        photoUrl: String = ""
     ): Result<String>
 
     suspend fun sendMessage(
         conversation: Conversation,
         senderName: String,
         text: String,
-        offerPrice: Double?
+        offerPrice: Double?,
+        photoUrl: String = ""
     ): Result<Unit>
 
     suspend fun markConversationRead(conversation: Conversation): Result<Unit> = Result.success(Unit)

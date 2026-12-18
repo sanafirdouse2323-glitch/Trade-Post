@@ -389,7 +389,8 @@ fun PostListingScreen(
         moderationFlagDetails: String?,
         moderationReportReason: ReportReason,
         extras: PostListingExtras
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    existingGarageSaleTags: Map<String, Int> = emptyMap()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1402,7 +1403,24 @@ fun PostListingScreen(
                                     .fillMaxWidth()
                                     .testTag("post_description_input")
                             )
-                            Text("Price Format", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = if (category == ListingCategory.SERVICES) "Quote & Rate Format" else "Price Format",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            if (category == ListingCategory.SERVICES) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Services use a Request Quote flow — clients send a job description, preferred date & photo so you can reply with an itemized quote.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 PriceType.entries.forEach { pt ->
                                     FilterChip(
@@ -1416,7 +1434,15 @@ fun PostListingScreen(
                                 OutlinedTextField(
                                     value = priceText,
                                     onValueChange = { priceText = sanitizeDecimalInput(it) },
-                                    label = { Text("Price ($activeCurrencySymbol · $activeCurrencyCode)") },
+                                    label = {
+                                        Text(
+                                            if (category == ListingCategory.SERVICES) {
+                                                "Starting Rate / Estimate ($activeCurrencySymbol · $activeCurrencyCode)"
+                                            } else {
+                                                "Price ($activeCurrencySymbol · $activeCurrencyCode)"
+                                            }
+                                        )
+                                    },
                                     placeholder = { Text("e.g. 45") },
                                     isError = showValidationErrors && priceInvalid,
                                     supportingText = if (showValidationErrors && priceInvalid) {
@@ -1524,7 +1550,8 @@ fun PostListingScreen(
                         garageSaleTag = garageSaleTag,
                         onGarageSaleTagChange = { garageSaleTag = it },
                         garageSaleWindow = garageSaleWindow,
-                        onGarageSaleWindowChange = { garageSaleWindow = it }
+                        onGarageSaleWindowChange = { garageSaleWindow = it },
+                        existingGarageSaleTags = existingGarageSaleTags
                     )
                 }
 

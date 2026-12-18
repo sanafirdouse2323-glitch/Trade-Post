@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -96,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.model.AdPlacement
 import com.example.model.AdvertisingCampaign
+import com.example.model.CarryabilityTier
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
@@ -172,7 +174,11 @@ fun DiscoverScreen(
     isLoadingMore: Boolean = false,
     allActiveListings: List<Listing> = emptyList(),
     advertisingCampaigns: List<AdvertisingCampaign> = emptyList(),
-    viewerProfile: SellerProfile? = null
+    viewerProfile: SellerProfile? = null,
+    availableExtractedSpecChips: List<Pair<String, List<String>>> = emptyList(),
+    availableGarageSales: List<Pair<String, Int>> = emptyList(),
+    onSelectCarryability: (CarryabilityTier?) -> Unit = {},
+    onToggleGarageSale: (tag: String?, onlyGarageSale: Boolean?) -> Unit = { _, _ -> }
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -284,6 +290,8 @@ fun DiscoverScreen(
             (if (filterState.onlyBusinessSellers) 1 else 0) +
             (if (filterState.onlySaved) 1 else 0) +
             (if (filterState.maxDistanceKm != null) 1 else 0) +
+            (if (filterState.carryabilityFilter != null) 1 else 0) +
+            (if (filterState.onlyGarageSale || !filterState.garageSaleTagFilter.isNullOrBlank()) 1 else 0) +
             filterState.attributeFilters.size +
             (if (filterState.sortOption != SortOption.FEATURED_FIRST) 1 else 0)
     }
@@ -590,6 +598,10 @@ fun DiscoverScreen(
                     onClearCategoryHierarchy = onClearCategoryHierarchy,
                     onHomeShortcutClick = onHomeShortcutClick,
                     onToggleAttribute = onToggleAttribute,
+                    availableExtractedSpecChips = availableExtractedSpecChips,
+                    availableGarageSales = availableGarageSales,
+                    onSelectCarryability = onSelectCarryability,
+                    onToggleGarageSale = onToggleGarageSale,
                     horizontalPadding = 0.dp
                 )
             }
@@ -689,6 +701,9 @@ fun DiscoverScreen(
                             filterState.onlyBusinessSellers ||
                             filterState.onlySaved ||
                             filterState.maxDistanceKm != null ||
+                            filterState.carryabilityFilter != null ||
+                            filterState.onlyGarageSale ||
+                            !filterState.garageSaleTagFilter.isNullOrBlank() ||
                             filterState.attributeFilters.isNotEmpty()
                         val promoted = marketplaceListings.filter { it.promoted }
                         val showFeaturedStrip = filterState.query.isBlank() &&
@@ -1266,6 +1281,10 @@ private fun DiscoverFilterBars(
     onClearCategoryHierarchy: () -> Unit,
     onHomeShortcutClick: (HomeCategoryShortcut) -> Unit,
     onToggleAttribute: (String, String) -> Unit,
+    availableExtractedSpecChips: List<Pair<String, List<String>>> = emptyList(),
+    availableGarageSales: List<Pair<String, Int>> = emptyList(),
+    onSelectCarryability: (CarryabilityTier?) -> Unit = {},
+    onToggleGarageSale: (String?, Boolean?) -> Unit = { _, _ -> },
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp
 ) {
     Column(
@@ -1301,32 +1320,161 @@ private fun DiscoverFilterBars(
             onHomeShortcutClick = onHomeShortcutClick
         )
 
-        AnimatedVisibility(visible = filterState.selectedCategory != null) {
-            val category = filterState.selectedCategory
-            if (category != null) {
-                val chipFields = category.customFields.filter { it.options.isNotEmpty() }
-                if (chipFields.isNotEmpty()) {
-                    Column(modifier = Modifier.padding(top = 6.dp)) {
-                        Text(
-                            text = "${category.label} attributes",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Pickup Size (Carryability) & Weekend Neighborhood Sales Quick Filter Strip
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .testTag("discover_transport_sales_row")
+        ) {
+            item(key = "garage_sale_all_chip") {
+                val active = filterState.onlyGarageSale && filterState.garageSaleTagFilter.isNullOrBlank()
+                FilterChip(
+                    selected = active,
+                    onClick = { onToggleGarageSale(null, null) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Storefront,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            chipFields.forEach { field ->
-                                items(field.options) { option ->
-                                    val isActive = filterState.attributeFilters[field.key] == option
-                                    FilterChip(
-                                        selected = isActive,
-                                        onClick = { onToggleAttribute(field.key, option) },
-                                        label = { Text("${field.label}: $option", style = MaterialTheme.typography.labelSmall) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    )
-                                }
+                    },
+                    label = { Text("Weekend Sales", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_garage_sales_all")
+                )
+            }
+            items(availableGarageSales, key = { "gs_${it.first}" }) { (saleTag, count) ->
+                val active = filterState.garageSaleTagFilter.equals(saleTag, ignoreCase = true)
+                FilterChip(
+                    selected = active,
+                    onClick = { onToggleGarageSale(saleTag, null) },
+                    label = {
+                        Text(
+                            text = "$saleTag ($count)",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_garage_sale_${saleTag.lowercase().replace(' ', '_')}")
+                )
+            }
+            items(
+                listOf(CarryabilityTier.BACKPACK, CarryabilityTier.CAR_TRUNK, CarryabilityTier.SUV_OR_VAN),
+                key = { "carry_${it.name}" }
+            ) { tier ->
+                val active = filterState.carryabilityFilter == tier
+                FilterChip(
+                    selected = active,
+                    onClick = { onSelectCarryability(tier) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.LocalShipping,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text(tier.shortLabel, style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_carryability_${tier.name.lowercase()}")
+                )
+            }
+        }
+
+        val category = filterState.selectedCategory
+        val categoryChipFields = remember(category) {
+            category?.customFields?.filter { it.options.isNotEmpty() }.orEmpty()
+        }
+        val categoryChipKeys = remember(categoryChipFields) {
+            categoryChipFields.map { it.key.lowercase() }.toSet()
+        }
+        val extractedSpecChipsFiltered = remember(availableExtractedSpecChips, categoryChipKeys) {
+            availableExtractedSpecChips.filter { (key, values) ->
+                key.lowercase() !in categoryChipKeys && values.isNotEmpty()
+            }
+        }
+
+        AnimatedVisibility(
+            visible = categoryChipFields.isNotEmpty() ||
+                extractedSpecChipsFiltered.isNotEmpty() ||
+                filterState.attributeFilters.isNotEmpty()
+        ) {
+            Column(modifier = Modifier.padding(top = 6.dp)) {
+                Text(
+                    text = if (category != null) "${category.label} specs & attributes" else "Filter by AI-extracted specs",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("discover_spec_chips_row")
+                ) {
+                    val emittedKeys = mutableSetOf<String>()
+                    // Show any active spec filters first so they remain visible & clearable
+                    filterState.attributeFilters.entries.forEach { (key, value) ->
+                        emittedKeys.add("${key.lowercase()}|${value.lowercase()}")
+                        item(key = "active_spec_${key}_$value") {
+                            val labelPrefix = category?.customFields
+                                ?.firstOrNull { it.key.equals(key, ignoreCase = true) }
+                                ?.label ?: key.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                            FilterChip(
+                                selected = true,
+                                onClick = { onToggleAttribute(key, value) },
+                                label = { Text("$labelPrefix: $value", style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                ),
+                                modifier = Modifier.testTag("spec_chip_${key.lowercase()}_${value.lowercase()}")
+                            )
+                        }
+                    }
+                    categoryChipFields.forEach { field ->
+                        items(field.options) { option ->
+                            val sig = "${field.key.lowercase()}|${option.lowercase()}"
+                            if (sig !in emittedKeys) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onToggleAttribute(field.key, option) },
+                                    label = { Text("${field.label}: $option", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
+                                    modifier = Modifier.testTag("spec_chip_${field.key.lowercase()}_${option.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                    extractedSpecChipsFiltered.forEach { (specKey, values) ->
+                        val specLabel = specKey.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        items(values, key = { "ext_${specKey}_$it" }) { specVal ->
+                            val sig = "${specKey.lowercase()}|${specVal.lowercase()}"
+                            if (sig !in emittedKeys) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onToggleAttribute(specKey, specVal) },
+                                    label = { Text("$specLabel: $specVal", style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                    ),
+                                    modifier = Modifier.testTag("spec_chip_${specKey.lowercase()}_${specVal.lowercase()}")
+                                )
                             }
                         }
                     }

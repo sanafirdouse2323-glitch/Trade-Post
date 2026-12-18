@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,13 +22,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
@@ -60,17 +65,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
 import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
@@ -562,6 +571,7 @@ internal fun ChatMessageBubbleItem(
     onAnalyzeFraud: (() -> Unit)? = null
 ) {
     val offerVal = msg.offerPrice
+    val isServiceListing = listing?.categoryEnum == ListingCategory.SERVICES
     val hasBlockedUrl = remember(msg.text, isMine) { !isMine && ScamSafetyDetector.containsExternalUrl(msg.text) }
     val displayText = remember(msg.text, isMine) {
         if (!isMine) ScamSafetyDetector.defangExternalUrls(msg.text) else msg.text
@@ -609,13 +619,26 @@ internal fun ChatMessageBubbleItem(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = "Offer: $formattedOfferVal",
+                            text = if (isServiceListing) "Quote: $formattedOfferVal" else "Offer: $formattedOfferVal",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
+                }
+                if (msg.photoUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = MediaPickerUtils.decodeDisplayModel(msg.photoUrl),
+                        contentDescription = "Job or item photo attached to message",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(148.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .testTag("chat_message_photo_${msg.id}")
+                    )
                 }
                 Text(
                     text = displayText,
@@ -766,6 +789,23 @@ internal fun ChatMessageBubbleItem(
                     label = { Text("Counter", style = MaterialTheme.typography.labelSmall) }
                 )
             }
+        } else if (isBuyer && !isMine && offerVal != null && isServiceListing &&
+            listing?.effectiveStatusEnum() == ListingStatus.ACTIVE
+        ) {
+            val formattedQuoteAction = MarketplaceRegions.formatCurrencyAmount(
+                amount = offerVal,
+                currencyCode = resolvedCurrencyCode,
+                countryCode = listing?.countryCode
+            )
+            SuggestionChip(
+                onClick = {
+                    onAcceptOffer("I accept your itemized quote of $formattedQuoteAction! Let's confirm the date.", offerVal)
+                },
+                enabled = !isSending,
+                icon = { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                label = { Text("Accept Quote $formattedQuoteAction", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("accept_service_quote_${msg.id}")
+            )
         }
     }
 }
@@ -793,7 +833,11 @@ internal fun ChatComposerBar(
     onSendClick: () -> Unit,
     customQuickReplies: List<String> = emptyList(),
     onAddCustomQuickReply: (String) -> Unit = {},
-    onRemoveCustomQuickReply: (String) -> Unit = {}
+    onRemoveCustomQuickReply: (String) -> Unit = {},
+    onOpenItemizedQuoteDialog: (() -> Unit)? = null,
+    attachedPhotoUrl: String = "",
+    onPickPhotoClick: (() -> Unit)? = null,
+    onClearAttachedPhoto: (() -> Unit)? = null
 ) {
     var showManageTemplates by remember { mutableStateOf(false) }
     val allReplies = remember(customQuickReplies, quickReplies) {
@@ -841,6 +885,7 @@ internal fun ChatComposerBar(
             }
 
             if (isBuyer && listing != null && listing.price > 0.0 &&
+                listing.categoryEnum != ListingCategory.SERVICES &&
                 listing.effectiveStatusEnum() == ListingStatus.ACTIVE
             ) {
                 Row(
@@ -875,6 +920,17 @@ internal fun ChatComposerBar(
                 val effectiveListingStatus = listing.effectiveStatusEnum()
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (effectiveListingStatus == ListingStatus.ACTIVE) {
+                        if (listing.categoryEnum == ListingCategory.SERVICES && onOpenItemizedQuoteDialog != null) {
+                            item(key = "seller_send_itemized_quote") {
+                                SuggestionChip(
+                                    onClick = onOpenItemizedQuoteDialog,
+                                    enabled = !isSending,
+                                    icon = { Icon(Icons.Filled.RequestQuote, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text("Send Itemized Quote", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("open_itemized_quote_dialog_button")
+                                )
+                            }
+                        }
                         conversationOfferAmount?.let { activeOffer ->
                             val formattedOffer = MarketplaceRegions.formatCurrencyAmount(
                                 amount = activeOffer,
@@ -939,11 +995,49 @@ internal fun ChatComposerBar(
                 }
             }
 
+            if (attachedPhotoUrl.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AsyncImage(
+                        model = MediaPickerUtils.decodeDisplayModel(attachedPhotoUrl),
+                        contentDescription = "Attached photo preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                            .testTag("chat_draft_photo_preview")
+                    )
+                    Text(
+                        text = "Photo ready to send",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onClearAttachedPhoto != null) {
+                        IconButton(
+                            onClick = onClearAttachedPhoto,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove attached photo")
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = showOfferInput) {
+                val offerLabel = if (listing?.categoryEnum == ListingCategory.SERVICES) {
+                    "Attach Quote Amount ($offerCurrencySymbol)"
+                } else {
+                    "Attach Offer Amount ($offerCurrencySymbol)"
+                }
                 OutlinedTextField(
                     value = offerText,
                     onValueChange = { onOfferTextChange(sanitizeDecimalInput(it)) },
-                    label = { Text("Attach Offer Amount ($offerCurrencySymbol)") },
+                    label = { Text(offerLabel) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier
@@ -954,7 +1048,7 @@ internal fun ChatComposerBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 FilterChip(
@@ -963,6 +1057,23 @@ internal fun ChatComposerBar(
                     label = { Icon(Icons.Filled.LocalOffer, contentDescription = "Attach offer", modifier = Modifier.size(18.dp)) },
                     modifier = Modifier.testTag("chat_offer_toggle")
                 )
+                if (onPickPhotoClick != null) {
+                    IconButton(
+                        onClick = onPickPhotoClick,
+                        enabled = !isSending,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .testTag("chat_attach_photo_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.AddAPhoto,
+                            contentDescription = "Attach photo",
+                            tint = if (attachedPhotoUrl.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = messageText,
                     onValueChange = { if (it.length <= 500) onMessageTextChange(it) },
@@ -979,10 +1090,10 @@ internal fun ChatComposerBar(
                         .testTag("chat_message_input")
                 )
                 Surface(
-                    color = if (messageText.isNotBlank() && !isSending) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if ((messageText.isNotBlank() || attachedPhotoUrl.isNotBlank()) && !isSending) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     shape = CircleShape,
                     onClick = onSendClick,
-                    enabled = messageText.isNotBlank() && !isSending,
+                    enabled = (messageText.isNotBlank() || attachedPhotoUrl.isNotBlank()) && !isSending,
                     modifier = Modifier
                         .size(48.dp)
                         .testTag("send_chat_button")
@@ -1143,3 +1254,169 @@ internal fun BlockUserDialog(
         }
     )
 }
+
+private data class QuoteLineItemDraft(
+    val label: String,
+    val priceText: String
+)
+
+@Composable
+internal fun ItemizedQuoteDialog(
+    listingTitle: String,
+    currencyCode: String,
+    currencySymbol: String,
+    countryCode: String?,
+    onDismiss: () -> Unit,
+    onSendQuote: (formattedQuoteMessage: String, totalAmount: Double) -> Unit
+) {
+    val lineItems = remember {
+        mutableStateListOf(
+            QuoteLineItemDraft("Labor & Service", ""),
+            QuoteLineItemDraft("Parts / Materials", "")
+        )
+    }
+    var availabilityNote by remember { mutableStateOf("") }
+    var showError by remember { mutableStateOf(false) }
+
+    val parsedValidItems = lineItems.mapNotNull { item ->
+        val amount = item.priceText.toDoubleOrNull()?.takeIf { it > 0.0 }
+        val cleanLabel = item.label.trim()
+        if (cleanLabel.isNotBlank() && amount != null) cleanLabel to amount else null
+    }
+    val totalQuoteAmount = parsedValidItems.sumOf { it.second }
+    val formattedTotal = MarketplaceRegions.formatCurrencyAmount(
+        amount = totalQuoteAmount,
+        currencyCode = currencyCode,
+        countryCode = countryCode
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Send Itemized Quote") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "For \"$listingTitle\" — enter 2–4 line items to auto-total your quote.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                lineItems.forEachIndexed { idx, draft ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = draft.label,
+                            onValueChange = { updated ->
+                                if (updated.length <= 45) {
+                                    lineItems[idx] = draft.copy(label = updated)
+                                }
+                            },
+                            label = { Text("Item ${idx + 1}") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .testTag("quote_line_label_$idx")
+                        )
+                        OutlinedTextField(
+                            value = draft.priceText,
+                            onValueChange = { updated ->
+                                lineItems[idx] = draft.copy(priceText = sanitizeDecimalInput(updated))
+                                showError = false
+                            },
+                            label = { Text(currencySymbol) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .testTag("quote_line_price_$idx")
+                        )
+                        if (lineItems.size > 2) {
+                            IconButton(
+                                onClick = { lineItems.removeAt(idx) },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove line item ${idx + 1}")
+                            }
+                        }
+                    }
+                }
+                if (lineItems.size < 4) {
+                    TextButton(
+                        onClick = { lineItems.add(QuoteLineItemDraft("Additional Item ${lineItems.size + 1}", "")) },
+                        modifier = Modifier.testTag("add_quote_line_item_button")
+                    ) {
+                        Text("+ Add Line Item")
+                    }
+                }
+                OutlinedTextField(
+                    value = availabilityNote,
+                    onValueChange = { if (it.length <= 160) availabilityNote = it },
+                    label = { Text("Schedule / Notes (optional)") },
+                    placeholder = { Text("e.g. Available Sat 10am · ~2h job") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Quote Total", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = formattedTotal,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                if (showError) {
+                    Text(
+                        text = "Enter at least one labeled line item with a price > 0.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (parsedValidItems.isEmpty() || totalQuoteAmount <= 0.0) {
+                        showError = true
+                    } else {
+                        val message = buildString {
+                            append("Itemized Quote for \"$listingTitle\":\n")
+                            parsedValidItems.forEach { (label, amount) ->
+                                val fmt = MarketplaceRegions.formatCurrencyAmount(amount, currencyCode, countryCode)
+                                append("• $label: $fmt\n")
+                            }
+                            append("Total Quote: $formattedTotal")
+                            if (availabilityNote.isNotBlank()) {
+                                append("\nAvailability: ${availabilityNote.trim()}")
+                            }
+                        }.take(750)
+                        onSendQuote(message, kotlin.math.round(totalQuoteAmount * 100.0) / 100.0)
+                    }
+                },
+                modifier = Modifier.testTag("confirm_send_itemized_quote_button")
+            ) {
+                Text("Send Quote")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

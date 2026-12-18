@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -1697,10 +1698,24 @@ test("Conversations & Account Deletion: validates listing sellerId/status, atomi
     senderId: BOB_UID,
     senderName: "Bob",
     text: "Can I pick up this lamp today?",
+    photoUrl: "data:image/webp;base64,lamp_quote_ref",
     participantUids: [BOB_UID, ALICE_UID],
     createdAt: ts,
   });
   await assertSucceeds(convBatch.commit());
+
+  // Oversized message photoUrl (> 140000 chars) MUST FAIL
+  await assertFails(
+    bobDb.collection("conversations").doc(convId).collection("messages").doc("msg_too_big").set({
+      conversationId: convId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      text: "Here is an oversized attachment",
+      photoUrl: "x".repeat(140005),
+      participantUids: [BOB_UID, ALICE_UID],
+      createdAt: ts,
+    })
+  );
 
   // Outsider Bob cannot delete Alice's checkout, business, seller, or listing
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_del_1").delete());
@@ -2448,7 +2463,8 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
   );
 
   // Admin quotes the request and provides payment instructions.
-  await assertSucceeds(campaignRef.update({
+  const adminCampaignRef = adminDb.collection("adCampaigns").doc("campaign_ads_1");
+  await assertSucceeds(adminCampaignRef.update({
     status: "PAYMENT_PENDING",
     paymentStatus: "AWAITING_MANUAL_CONFIRMATION",
     quotedPrice: 75,
@@ -2473,14 +2489,14 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
   }));
 
   // Payment verification is a separate admin action.
-  await assertSucceeds(campaignRef.update({
+  await assertSucceeds(adminCampaignRef.update({
     paymentStatus: "VERIFIED",
     reviewedBy: ADMIN_UID,
     updatedAt: pastDate(1800),
   }));
 
   // Publishing still requires a verified payment and a valid active window.
-  await assertSucceeds(campaignRef.update({
+  await assertSucceeds(adminCampaignRef.update({
     status: "LIVE",
     startAt: pastDate(1500),
     endAt: new Date(Date.now() + 7 * 86400000),
@@ -2501,12 +2517,13 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
 
   // A second campaign cannot be published until its payment is verified.
   const unpaidRef = aliceDb.collection("adCampaigns").doc("campaign_ads_unpaid");
+  const adminUnpaidRef = adminDb.collection("adCampaigns").doc("campaign_ads_unpaid");
   await assertSucceeds(unpaidRef.set({
     ...submittedCampaign,
     createdAt: pastDate(1300),
     updatedAt: pastDate(1300),
   }));
-  await assertSucceeds(unpaidRef.update({
+  await assertSucceeds(adminUnpaidRef.update({
     status: "PAYMENT_PENDING",
     paymentStatus: "AWAITING_MANUAL_CONFIRMATION",
     quotedPrice: 50,
@@ -2515,7 +2532,7 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     reviewedBy: ADMIN_UID,
     updatedAt: pastDate(1200),
   }));
-  await assertFails(unpaidRef.update({
+  await assertFails(adminUnpaidRef.update({
     status: "LIVE",
     startAt: pastDate(1000),
     endAt: new Date(Date.now() + 7 * 86400000),
@@ -2655,7 +2672,7 @@ test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", as
       createdAt: ts,
     }
   );
-  renewedInquiryBatch.update(expiredListingRef, {
+  renewedInquiryBatch.update(bobDb.collection("listings").doc("listing_expired_1"), {
     verifiedInquiryCount: 1,
     updatedAt: pastDate(700),
   });
@@ -2746,14 +2763,15 @@ test("Owner can delete a sold listing and its gallery in one atomic batch", asyn
   batch.delete(listingRef);
   await assertSucceeds(batch.commit());
 
-  const remaining = await testEnv.withSecurityRulesDisabled(async (ctx) => {
+  let remaining = { listingExists: true, galleryExists: true };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     const [listing, gallery] = await Promise.all([
       db.collection("listings").doc("listing_delete_gallery_atomic").get(),
       db.collection("listings").doc("listing_delete_gallery_atomic")
         .collection("media").doc("gallery").get(),
     ]);
-    return { listingExists: listing.exists, galleryExists: gallery.exists };
+    remaining = { listingExists: listing.exists, galleryExists: gallery.exists };
   });
   assert.equal(remaining.listingExists, false);
   assert.equal(remaining.galleryExists, false);

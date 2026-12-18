@@ -260,6 +260,15 @@ internal fun SellerStudioRoute(
         onModerateReportedListing = viewModel::moderateReportedListing,
         onReplyToReview = { reviewId, replyText ->
             viewModel.replyToProfileReview(currentUserId, reviewId, replyText)
+        },
+        onUpdateListingQuantity = { item, qty ->
+            viewModel.updateListingQuantity(item.id, qty)
+        },
+        onSellOneUnit = { item ->
+            viewModel.sellOneOrMarkSold(item.id)
+        },
+        onClaimBoostGuarantee = { item ->
+            viewModel.claimBoostGuaranteeRefund(item.id)
         }
     )
 }
@@ -434,7 +443,32 @@ internal fun ListingDetailRoute(
         },
         onRequestEscrow = { safeZone -> viewModel.createEscrowOrder(listing, safeZone) },
         onAdvanceEscrow = { order, nextStatus -> viewModel.advanceEscrowOrder(order, nextStatus) },
-        galleryPhotos = viewedListingGalleryPhotos
+        galleryPhotos = viewedListingGalleryPhotos,
+        onSendInquiryWithPhoto = { message, offer, photoUrl ->
+            viewModel.startInquiry(listing, message, offer, photoUrl) { convId ->
+                onNavigateSingleTop(TradePostDestinations.chat(convId))
+            }
+        },
+        onDuplicateListing = {
+            onNavigateSingleTop(TradePostDestinations.postListing(duplicateId = listing.id))
+        },
+        onSellOneUnit = {
+            viewModel.sellOneOrMarkSold(listing.id)
+        },
+        onClaimBoostGuarantee = {
+            viewModel.claimBoostGuaranteeRefund(listing.id)
+        },
+        onSpecChipClick = { key, value ->
+            viewModel.clearAllFilters()
+            viewModel.selectCategory(listing.categoryEnum)
+            viewModel.toggleAttributeFilter(key, value)
+            onJumpToCategory(listing.categoryEnum)
+        },
+        onGarageSaleTagClick = { tag ->
+            viewModel.clearAllFilters()
+            viewModel.toggleGarageSaleFilter(tag = tag, onlyGarageSale = true)
+            onJumpToCategory(null)
+        }
     )
 }
 
@@ -452,6 +486,7 @@ internal fun PostListingRoute(
         aiViewModel.clearListingSafetyCheck()
         aiViewModel.clearPhotoAssistance()
         aiViewModel.clearItemValuation()
+        aiViewModel.clearSnapSplit()
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -460,6 +495,7 @@ internal fun PostListingRoute(
             aiViewModel.clearListingSafetyCheck()
             aiViewModel.clearPhotoAssistance()
             aiViewModel.clearItemValuation()
+            aiViewModel.clearSnapSplit()
         }
     }
 
@@ -475,6 +511,7 @@ internal fun PostListingRoute(
     val onDevicePhotoReports by aiViewModel.onDevicePhotoReportsState.collectAsStateWithLifecycle()
     val photoAssistanceState by aiViewModel.photoAssistanceState.collectAsStateWithLifecycle()
     val itemValuationState by aiViewModel.itemValuationState.collectAsStateWithLifecycle()
+    val snapSplitState by aiViewModel.snapSplitState.collectAsStateWithLifecycle()
 
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
         it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
@@ -485,6 +522,13 @@ internal fun PostListingRoute(
     val sourceRegionListing = existing ?: duplicateFrom
     val otherSellerPhotoRefs = remember(myList, existing?.id) {
         myList.filter { it.id != existing?.id }.flatMap { it.photoUrls }
+    }
+    val existingGarageSaleTags = remember(myList, existing?.id) {
+        myList.filter {
+            it.id != existing?.id &&
+                it.hasGarageSale &&
+                it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+        }.groupingBy { it.garageSaleTag.trim() }.eachCount()
     }
 
     val defaultRegion = remember(
@@ -782,7 +826,119 @@ internal fun PostListingRoute(
         },
         itemValuationState = itemValuationState,
         onEstimateItemFairPrice = aiViewModel::estimateItemFairMarketPrice,
-        onClearItemValuation = aiViewModel::clearItemValuation
+        onClearItemValuation = aiViewModel::clearItemValuation,
+        snapSplitState = snapSplitState,
+        onRunSnapAndSplit = aiViewModel::runSnapAndSplit,
+        onClearSnapSplit = aiViewModel::clearSnapSplit,
+        onBatchPublishSnapSplit = { requests, loc, lat, lon, region, safeZone, buyerProt ->
+            val currency = MarketplaceRegions.currencyCodeForCountry(region.countryCode)
+            val specs = requests.map { req ->
+                MarketplaceViewModel.BatchListingDraftSpec(
+                    title = req.title,
+                    description = req.description,
+                    category = req.category,
+                    condition = req.condition,
+                    price = req.price,
+                    photoUrls = req.photoUrls,
+                    attributes = req.extractedSpecs,
+                    tags = req.tags,
+                    carryability = req.carryability,
+                    estimatedDimensions = req.estimatedDimensions,
+                    garageSaleTag = req.garageSaleTag,
+                    garageSaleWindow = req.garageSaleWindow
+                )
+            }
+            val result = viewModel.createBatchListings(
+                items = specs,
+                locationName = loc,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = currency,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt
+            )
+            if (result.isSuccess) {
+                onBack()
+            }
+            result
+        },
+        onSubmitModeratedNewWithExtras = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt, initialStatus, flagDetails, flagReason, extras ->
+            viewModel.createListing(
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                promotionTier = tier,
+                payOneTime = payOneTime,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                initialStatus = initialStatus,
+                carryability = extras.carryability,
+                estimatedDimensions = extras.estimatedDimensions,
+                garageSaleTag = extras.garageSaleTag,
+                garageSaleWindow = extras.garageSaleWindow,
+                availableCount = extras.availableCount,
+                moderationFlagDetails = flagDetails,
+                moderationReportReason = flagReason,
+                onSuccess = { onBack() }
+            )
+        },
+        onSubmitModeratedExistingWithExtras = { id, title, desc, cat, price, pt, loc, attrs, tags, st, lat, lon, region, photoUrls, safeZone, buyerProt, condition, expiresAt, flagDetails, flagReason, extras ->
+            viewModel.updateListing(
+                listingId = id,
+                title = title,
+                description = desc,
+                category = cat,
+                price = price,
+                priceType = pt,
+                locationName = loc,
+                attributes = attrs,
+                tags = tags,
+                status = st,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                currencyCode = MarketplaceRegions.currencyCodeForCountry(region.countryCode),
+                photoUrls = photoUrls,
+                safeZoneName = safeZone,
+                buyerProtectionEnabled = buyerProt,
+                condition = condition,
+                expiresAt = expiresAt,
+                carryability = extras.carryability,
+                estimatedDimensions = extras.estimatedDimensions,
+                garageSaleTag = extras.garageSaleTag,
+                garageSaleWindow = extras.garageSaleWindow,
+                availableCount = extras.availableCount,
+                moderationFlagDetails = flagDetails,
+                moderationReportReason = flagReason,
+                onSuccess = onBack
+            )
+        },
+        existingGarageSaleTags = existingGarageSaleTags
     )
 }
 
@@ -894,6 +1050,11 @@ internal fun StorefrontRoute(
                 negativeCount = neg,
                 reviewComments = comments
             )
+        },
+        onSendBundleInquiry = { anchorListing, message, offerAmount ->
+            viewModel.startInquiry(anchorListing, message, offerAmount) { convId ->
+                onNavigateSingleTop(TradePostDestinations.chat(convId))
+            }
         }
     )
 }
@@ -1033,7 +1194,10 @@ internal fun ChatRoute(
         onTranslateMessageBubble = aiViewModel::translateMessageBubble,
         onUpdateListingStatus = if (matchedListing != null) {
             { nextStatus -> viewModel.toggleListingStatus(matchedListing.id, nextStatus) }
-        } else null
+        } else null,
+        onSendWithPhotoResult = { text, offer, photoUrl, onSent ->
+            viewModel.sendMessage(conversation, text, offer, photoUrl, onSuccess = onSent)
+        }
     )
 }
 

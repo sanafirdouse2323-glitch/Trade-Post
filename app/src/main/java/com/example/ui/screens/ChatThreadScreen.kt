@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ai.LiveVoiceTranslator
+import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.ChatFraudAnalysis
 import com.example.model.ChatMessage
@@ -118,7 +120,8 @@ fun ChatThreadScreen(
     onClearChatFraud: () -> Unit = {},
     customQuickReplies: List<String> = emptyList(),
     onAddCustomQuickReply: (String) -> Unit = {},
-    onRemoveCustomQuickReply: (String) -> Unit = {}
+    onRemoveCustomQuickReply: (String) -> Unit = {},
+    onSendWithPhotoResult: ((text: String, offerPrice: Double?, photoUrl: String, onSuccess: () -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -128,6 +131,8 @@ fun ChatThreadScreen(
     var messageText by remember(conversation.id) { mutableStateOf("") }
     var showOfferInput by remember(conversation.id) { mutableStateOf(false) }
     var offerText by remember(conversation.id) { mutableStateOf("") }
+    var draftPhotoUrl by remember(conversation.id) { mutableStateOf("") }
+    var showItemizedQuoteDialog by remember(conversation.id) { mutableStateOf(false) }
     var messageToTranslate by remember(conversation.id) { mutableStateOf<String?>(null) }
     var selectedTargetLang by remember(conversation.id) { mutableStateOf("English") }
     var showSafetyMenu by remember { mutableStateOf(false) }
@@ -137,6 +142,22 @@ fun ChatThreadScreen(
     var isRecordingVoice by remember { mutableStateOf(false) }
     var voiceError by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+
+    val chatPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                MediaPickerUtils.encodeCompressedPhotoDataUri(
+                    context = context,
+                    uri = uri,
+                    isCoverThumbnail = true
+                ).onSuccess { encoded ->
+                    draftPhotoUrl = encoded
+                }
+            }
+        }
+    }
 
     val voiceTranslator = remember { LiveVoiceTranslator(context) }
     DisposableEffect(Unit) {
@@ -213,15 +234,24 @@ fun ChatThreadScreen(
         }
     }
 
-    fun sendTextOrOffer(text: String, offer: Double?, clearAfter: Boolean = false) {
+    fun sendTextOrOffer(
+        text: String,
+        offer: Double?,
+        photoUrl: String = "",
+        clearAfter: Boolean = false
+    ) {
         val clearDraft = {
             if (clearAfter) {
                 messageText = ""
                 offerText = ""
+                draftPhotoUrl = ""
                 showOfferInput = false
             }
         }
-        if (onSendWithResult != null) {
+        val withPhoto = onSendWithPhotoResult
+        if (withPhoto != null && photoUrl.isNotBlank()) {
+            withPhoto(text, offer, photoUrl, clearDraft)
+        } else if (onSendWithResult != null) {
             onSendWithResult(text, offer, clearDraft)
         } else {
             onSendMessage(text, offer)
@@ -401,14 +431,28 @@ fun ChatThreadScreen(
                 onUpdateListingStatus = onUpdateListingStatus,
                 onSendClick = {
                     val trimmed = messageText.trim()
-                    if (trimmed.isNotEmpty() && !isSending) {
+                    val hasPhoto = draftPhotoUrl.isNotBlank()
+                    if ((trimmed.isNotEmpty() || hasPhoto) && !isSending) {
+                        val effectiveText = trimmed.ifBlank { "Attached photo" }
                         val offer = if (showOfferInput) offerText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
-                        sendTextOrOffer(trimmed, offer, clearAfter = true)
+                        sendTextOrOffer(effectiveText, offer, photoUrl = draftPhotoUrl, clearAfter = true)
                     }
                 },
                 customQuickReplies = customQuickReplies,
                 onAddCustomQuickReply = onAddCustomQuickReply,
-                onRemoveCustomQuickReply = onRemoveCustomQuickReply
+                onRemoveCustomQuickReply = onRemoveCustomQuickReply,
+                onOpenItemizedQuoteDialog = if (!isBuyer && listing?.categoryEnum == ListingCategory.SERVICES) {
+                    { showItemizedQuoteDialog = true }
+                } else null,
+                attachedPhotoUrl = draftPhotoUrl,
+                onPickPhotoClick = if (onSendWithPhotoResult != null) {
+                    {
+                        chatPhotoLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                } else null,
+                onClearAttachedPhoto = { draftPhotoUrl = "" }
             )
         }
     ) { innerPadding ->
@@ -785,6 +829,20 @@ fun ChatThreadScreen(
             onConfirm = { reason ->
                 showBlockDialog = false
                 onBlockUser(reason)
+            }
+        )
+    }
+
+    if (showItemizedQuoteDialog && listing != null && !isBuyer) {
+        ItemizedQuoteDialog(
+            listingTitle = listing.title,
+            currencyCode = resolvedCurrencyCode,
+            currencySymbol = offerCurrencySymbol,
+            countryCode = listing.countryCode,
+            onDismiss = { showItemizedQuoteDialog = false },
+            onSendQuote = { formattedQuote, totalAmount ->
+                showItemizedQuoteDialog = false
+                sendTextOrOffer(formattedQuote, totalAmount)
             }
         )
     }

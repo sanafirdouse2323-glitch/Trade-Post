@@ -60,6 +60,8 @@ internal fun DiscoverRoute(
     val advertisingState by viewModel.liveAdvertisingCampaignsState.collectAsStateWithLifecycle()
     val advertisingCampaigns = (advertisingState as? UiState.Success)?.data.orEmpty()
     val viewerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val availableExtractedSpecChips by viewModel.availableExtractedSpecChips.collectAsStateWithLifecycle()
+    val availableGarageSales by viewModel.availableGarageSales.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
@@ -117,7 +119,11 @@ internal fun DiscoverRoute(
                 postedWithin = postedWithin
             )
         },
-        isLoadingMore = isLoadingMore
+        isLoadingMore = isLoadingMore,
+        availableExtractedSpecChips = availableExtractedSpecChips,
+        availableGarageSales = availableGarageSales,
+        onSelectCarryability = viewModel::selectCarryabilityFilter,
+        onToggleGarageSale = viewModel::toggleGarageSaleFilter
     )
 }
 

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +20,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
@@ -35,12 +40,14 @@ import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -55,9 +62,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -71,6 +80,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -85,13 +95,16 @@ import com.example.model.EscrowStatus
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
+import com.example.model.MarketplaceRegions
 import com.example.model.ProfileReview
 import com.example.model.ReviewReasonTag
 import com.example.model.ReviewRole
 import com.example.model.ReviewSentiment
 import com.example.model.SellerProfile
+import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
 import com.example.model.formatMemberSince
+import com.example.model.sanitizeDecimalInput
 import com.example.model.toSeoSlug
 import com.example.ui.components.BusinessBadge
 import com.example.ui.components.DistancePill
@@ -142,11 +155,13 @@ fun BusinessStorefrontScreen(
         negativeCount: Int,
         comments: List<String>
     ) -> Unit = { _, _, _, _, _, _ -> },
-    completedHandoffsCount: Int = 0
+    completedHandoffsCount: Int = 0,
+    onSendBundleInquiry: ((anchorListing: Listing, message: String, offerAmount: Double) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
     var showReviewDialog by remember { mutableStateOf(false) }
+    var showBundleDialog by remember { mutableStateOf(false) }
     var catalogQuery by rememberSaveable { mutableStateOf("") }
     var catalogCategoryFilter by remember { mutableStateOf<ListingCategory?>(null) }
 
@@ -209,6 +224,14 @@ fun BusinessStorefrontScreen(
             matchesCategory && matchesQuery
         }
     }
+    val bundleEligibleListings = remember(sellerListings) {
+        sellerListings.filter {
+            it.effectiveStatusEnum() == ListingStatus.ACTIVE && it.categoryEnum != ListingCategory.SERVICES
+        }
+    }
+    val canBundleFromStorefront = currentUserId != targetSellerId &&
+        bundleEligibleListings.size >= 2 &&
+        onSendBundleInquiry != null
 
     Scaffold(
         topBar = {
@@ -308,6 +331,55 @@ fun BusinessStorefrontScreen(
                         listings = featuredCatalog,
                         onListingClick = onListingClick
                     )
+                }
+            }
+
+            if (canBundleFromStorefront) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                            .testTag("storefront_bundle_card")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Storefront,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Multi-Item Pickup Bundle",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Pick 2–3 items from $effectiveDisplayTitle for one discounted meetup offer.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Button(
+                                onClick = { showBundleDialog = true },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("storefront_bundle_button")
+                            ) {
+                                Icon(Icons.Filled.LocalOffer, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Bundle")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -478,6 +550,18 @@ fun BusinessStorefrontScreen(
                 } else {
                     onSubmitReview(orderId, rating, sentiment, comment)
                 }
+            }
+        )
+    }
+
+    if (showBundleDialog && canBundleFromStorefront) {
+        StorefrontBundleOfferDialog(
+            sellerDisplayName = effectiveDisplayTitle,
+            candidates = bundleEligibleListings,
+            onDismiss = { showBundleDialog = false },
+            onSendBundle = { anchor, msg, offerAmount ->
+                showBundleDialog = false
+                onSendBundleInquiry?.invoke(anchor, msg, offerAmount)
             }
         )
     }
@@ -1300,3 +1384,134 @@ fun ProfileReviewCard(
         }
     }
 }
+
+@Composable
+private fun StorefrontBundleOfferDialog(
+    sellerDisplayName: String,
+    candidates: List<Listing>,
+    onDismiss: () -> Unit,
+    onSendBundle: (anchorListing: Listing, message: String, offerAmount: Double) -> Unit
+) {
+    val selectedIds = remember(candidates) {
+        mutableStateListOf<String>().apply {
+            candidates.take(2).forEach { add(it.id) }
+        }
+    }
+    val selectedItems = candidates.filter { it.id in selectedIds }
+    val firstItem = selectedItems.firstOrNull() ?: candidates.first()
+    val combinedTotal = selectedItems.sumOf { it.price.coerceAtLeast(0.0) }
+    val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
+        listingCurrencyCode = firstItem.effectiveCurrencyCode,
+        priceLabel = firstItem.formattedPrice,
+        countryCode = firstItem.countryCode
+    )
+    val offerCurrencySymbol = MarketplaceRegions.currencySymbolFor(
+        currencyCode = offerCurrencyCode,
+        countryCode = firstItem.countryCode
+    )
+    var offerText by remember(selectedItems.size, combinedTotal) {
+        mutableStateOf(
+            if (combinedTotal > 0.0) formatEditablePrice(combinedTotal * 0.90) else ""
+        )
+    }
+    var note by remember { mutableStateOf("I'd like to bundle these items for a single pickup.") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bundle 2–3 Items & Save") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Select 2–3 active items from $sellerDisplayName:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                candidates.take(10).forEach { item ->
+                    val checked = item.id in selectedIds
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable {
+                                if (checked) {
+                                    selectedIds.remove(item.id)
+                                } else if (selectedIds.size < 3) {
+                                    selectedIds.add(item.id)
+                                }
+                            }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { want ->
+                                if (!want) selectedIds.remove(item.id)
+                                else if (selectedIds.size < 3 && item.id !in selectedIds) {
+                                    selectedIds.add(item.id)
+                                }
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.formattedPrice, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                val formattedCombined = MarketplaceRegions.formatCurrencyAmount(
+                    amount = combinedTotal,
+                    currencyCode = offerCurrencyCode,
+                    countryCode = firstItem.countryCode
+                )
+                Text(
+                    text = "${selectedItems.size} selected · Total $formattedCombined (10% bundle suggestion)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = offerText,
+                    onValueChange = { offerText = sanitizeDecimalInput(it) },
+                    label = { Text("Bundle Pickup Offer ($offerCurrencySymbol)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("storefront_bundle_offer_input")
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { if (it.length <= 240) note = it },
+                    label = { Text("Pickup note") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (combinedTotal * 0.90)
+                    val lines = selectedItems.joinToString("\n") { "• ${it.title} (${it.formattedPrice})" }
+                    val message = buildString {
+                        append("Storefront Bundle Pickup Offer (${selectedItems.size} items):\n")
+                        append(lines)
+                        if (note.isNotBlank()) {
+                            append("\nNote: ${note.trim()}")
+                        }
+                    }.take(750)
+                    onSendBundle(firstItem, message, offer)
+                },
+                enabled = selectedItems.size in 2..3 && (offerText.toDoubleOrNull() ?: 0.0) > 0.0,
+                modifier = Modifier.testTag("confirm_storefront_bundle_button")
+            ) {
+                Text("Send Bundle Offer")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

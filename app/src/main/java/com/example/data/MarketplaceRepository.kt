@@ -2230,7 +2230,8 @@ class MarketplaceRepository(
         listing: Listing,
         buyerName: String,
         initialMessage: String,
-        offerAmount: Double?
+        offerAmount: Double?,
+        photoUrl: String
     ): Result<String> {
         val buyerId = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val conversationId = "${listing.id}_$buyerId"
@@ -2244,6 +2245,12 @@ class MarketplaceRepository(
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanBuyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" }
             val participants = listOf(buyerId, listing.sellerId)
+            val cleanPhotoUrl = photoUrl.trim()
+                .takeIf {
+                    it.isNotEmpty() &&
+                        it.length <= 140_000 &&
+                        (it.startsWith("data:image/") || it.startsWith("https://"))
+                }
 
             val cleanOffer = offerAmount?.takeIf { it >= 0.0 }?.coerceAtMost(10_000_000.0)
             val convRef = db.collection("conversations").document(conversationId)
@@ -2266,6 +2273,9 @@ class MarketplaceRepository(
             )
             if (cleanOffer != null) {
                 msgPayload["offerPrice"] = cleanOffer
+            }
+            if (cleanPhotoUrl != null) {
+                msgPayload["photoUrl"] = cleanPhotoUrl
             }
 
             val batch = db.batch()
@@ -2332,7 +2342,8 @@ class MarketplaceRepository(
         conversation: Conversation,
         senderName: String,
         text: String,
-        offerPrice: Double?
+        offerPrice: Double?,
+        photoUrl: String
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "conversations/${conversation.id}/messages"
@@ -2341,6 +2352,12 @@ class MarketplaceRepository(
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanSender = senderName.trim().take(60).ifBlank { "Member" }
             val cleanOffer = offerPrice?.takeIf { it >= 0.0 }?.coerceAtMost(10_000_000.0)
+            val cleanPhotoUrl = photoUrl.trim()
+                .takeIf {
+                    it.isNotEmpty() &&
+                        it.length <= 140_000 &&
+                        (it.startsWith("data:image/") || it.startsWith("https://"))
+                }
             val convRef = db.collection("conversations").document(conversation.id)
             val msgRef = convRef.collection("messages").document()
 
@@ -2354,6 +2371,9 @@ class MarketplaceRepository(
             )
             if (cleanOffer != null) {
                 msgPayload["offerPrice"] = cleanOffer
+            }
+            if (cleanPhotoUrl != null) {
+                msgPayload["photoUrl"] = cleanPhotoUrl
             }
 
             val convUpdates = mutableMapOf<String, Any>(

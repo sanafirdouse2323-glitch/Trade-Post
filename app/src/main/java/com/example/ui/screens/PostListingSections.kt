@@ -1112,7 +1112,8 @@ internal fun PostListingAttributesAndSeoSection(
     garageSaleTag: String = "",
     onGarageSaleTagChange: (String) -> Unit = {},
     garageSaleWindow: String = "",
-    onGarageSaleWindowChange: (String) -> Unit = {}
+    onGarageSaleWindowChange: (String) -> Unit = {},
+    existingGarageSaleTags: Map<String, Int> = emptyMap()
 ) {
     var showTagsAndSeo by remember(isEditing) { mutableStateOf(tagsText.isNotBlank() || isEditing) }
     LaunchedEffect(tagsText) {
@@ -1459,6 +1460,26 @@ internal fun PostListingAttributesAndSeoSection(
             }
             AnimatedVisibility(visible = showGarageSaleFields) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (existingGarageSaleTags.isNotEmpty()) {
+                        Text(
+                            text = "Your active neighborhood sales (link 5+ for highlighted bundle):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            existingGarageSaleTags.entries.forEach { (tag, count) ->
+                                val selected = garageSaleTag.equals(tag, ignoreCase = true)
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onGarageSaleTagChange(tag) },
+                                    label = { Text("$tag ($count)", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = garageSaleTag,
                         onValueChange = { if (it.length <= 50) onGarageSaleTagChange(it) },
@@ -1469,6 +1490,22 @@ internal fun PostListingAttributesAndSeoSection(
                             .fillMaxWidth()
                             .testTag("post_garage_sale_tag_input")
                     )
+                    val trimmedSale = garageSaleTag.trim()
+                    if (trimmedSale.isNotEmpty()) {
+                        val existingCount = existingGarageSaleTags.entries
+                            .firstOrNull { it.key.equals(trimmedSale, ignoreCase = true) }
+                            ?.value ?: 0
+                        val projected = existingCount + 1
+                        Text(
+                            text = if (projected >= 5) {
+                                "$projected+ items linked in \"$trimmedSale\" — qualifies for Weekend Neighborhood Sale Spotlight!"
+                            } else {
+                                "$projected item(s) in \"$trimmedSale\" (${5 - projected} more to reach 5+ Weekend Sale bundle)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (projected >= 5) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     OutlinedTextField(
                         value = garageSaleWindow,
                         onValueChange = { if (it.length <= 40) onGarageSaleWindowChange(it) },

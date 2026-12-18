@@ -144,7 +144,10 @@ fun SellerStudioScreen(
     onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
     onPublishAdvertisingCampaign: (String) -> Unit = {},
     onPauseAdvertisingCampaign: (String) -> Unit = {},
-    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> }
+    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> },
+    onUpdateListingQuantity: (Listing, Int) -> Unit = { _, _ -> },
+    onSellOneUnit: (Listing) -> Unit = {},
+    onClaimBoostGuarantee: (Listing) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -350,7 +353,10 @@ fun SellerStudioScreen(
                 onDuplicateListing = onDuplicateListing,
                 onBoostClick = { pendingBoostListing = it },
                 onDeleteClick = { pendingDeleteListing = it },
-                onToggleAwayMode = onToggleAwayMode
+                onToggleAwayMode = onToggleAwayMode,
+                onUpdateQuantity = onUpdateListingQuantity,
+                onSellOneUnit = onSellOneUnit,
+                onClaimBoostGuarantee = onClaimBoostGuarantee
             )
 
             1 -> SellerStudioSavedTab(

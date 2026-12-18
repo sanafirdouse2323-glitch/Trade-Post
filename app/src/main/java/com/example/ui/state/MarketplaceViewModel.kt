@@ -11,6 +11,7 @@ import com.example.model.AccountType
 import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
 import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
@@ -780,6 +781,7 @@ class MarketplaceViewModel(
     val guestSyncSummary: StateFlow<GuestSyncSummary> = _guestSyncSummary.asStateFlow()
 
     private var regionInitializedFromPrefs = false
+    private val attemptedGuaranteeRefundIds = mutableSetOf<String>()
 
     init {
         if (searchDebounceMs > 0L) {
@@ -816,6 +818,28 @@ class MarketplaceViewModel(
             repository.ensureSellerProfile(currentUserDisplayName)
             repository.touchLastSeen()
             refreshGuestSyncSummary()
+        }
+        viewModelScope.launch {
+            myListingsState.collect { state ->
+                if (state is UiState.Success) {
+                    val nowMs = System.currentTimeMillis()
+                    val eligible = state.data.filter { listing ->
+                        listing.id.isNotBlank() &&
+                            listing.id !in attemptedGuaranteeRefundIds &&
+                            BoostGuaranteePolicy.isEligibleForRefund(listing, nowMs)
+                    }
+                    eligible.forEach { listing ->
+                        attemptedGuaranteeRefundIds.add(listing.id)
+                        repository.claimBoostGuaranteeRefund(listing.id)
+                            .onSuccess { refunded ->
+                                if (refunded > 0L) {
+                                    _statusBanner.value =
+                                        "Inquiry Guarantee: +$refunded credit auto-refunded for \"${listing.title}\" (0 verified inquiries during boost window)."
+                                }
+                            }
+                    }
+                }
+            }
         }
     }
 
@@ -2500,6 +2524,7 @@ class MarketplaceViewModel(
         listing: Listing,
         initialMessage: String,
         offerAmount: Double?,
+        photoUrl: String = "",
         onConversationReady: (String) -> Unit
     ) {
         if (_isBusy.value) return
@@ -2512,7 +2537,8 @@ class MarketplaceViewModel(
                     listing = listing,
                     buyerName = buyerName,
                     initialMessage = initialMessage,
-                    offerAmount = offerAmount
+                    offerAmount = offerAmount,
+                    photoUrl = photoUrl
                 )
                 res.onSuccess { convId ->
                     onConversationReady(convId)
@@ -2533,6 +2559,7 @@ class MarketplaceViewModel(
         conversation: Conversation,
         text: String,
         offerPrice: Double?,
+        photoUrl: String = "",
         onSuccess: () -> Unit = {}
     ) {
         if (_isSendingMessage.value) return
@@ -2541,7 +2568,7 @@ class MarketplaceViewModel(
         viewModelScope.launch {
             _isSendingMessage.value = true
             try {
-                val res = repository.sendMessage(conversation, senderName, text, offerPrice)
+                val res = repository.sendMessage(conversation, senderName, text, offerPrice, photoUrl)
                 res.onSuccess {
                     onSuccess()
                 }.onFailure { err ->

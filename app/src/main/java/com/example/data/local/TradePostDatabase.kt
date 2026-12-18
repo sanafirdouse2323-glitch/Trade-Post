@@ -459,6 +459,7 @@ data class ChatMessageEntity(
     val senderName: String,
     val text: String,
     val offerPrice: Double?,
+    val photoUrl: String = "",
     val participantUids: List<String>,
     val createdAtMillis: Long
 ) {
@@ -469,6 +470,7 @@ data class ChatMessageEntity(
         senderName = senderName,
         text = text,
         offerPrice = offerPrice,
+        photoUrl = photoUrl,
         participantUids = participantUids,
         createdAt = createdAtMillis.toTimestamp()
     )
@@ -901,7 +903,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1098,6 +1100,12 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12: Migration = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "chat_messages", "photoUrl", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1108,7 +1116,8 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_7_8,
             MIGRATION_8_9,
             MIGRATION_9_10,
-            MIGRATION_10_11
+            MIGRATION_10_11,
+            MIGRATION_11_12
         )
 
         fun getInstance(context: Context): TradePostDatabase {
