@@ -13,6 +13,7 @@ import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.CheckoutItemType
+import com.example.model.CheckoutReceipt
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
@@ -2026,7 +2027,7 @@ class LocalMarketplaceRepository(
                         amount = pendingBoostAmount,
                         currencyCode = resolvedCurrency,
                         formattedTotal = MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
-                        paymentMethodLabel = "Google Play Billing · Pending Server Verification",
+                        paymentMethodLabel = CheckoutReceipt.PENDING_BILLING_LABEL,
                         status = "PENDING_PAYMENT_VERIFICATION",
                         createdAtMillis = now
                     )
@@ -2245,7 +2246,7 @@ class LocalMarketplaceRepository(
                         amount = paid,
                         currencyCode = resolvedCurrency,
                         formattedTotal = MarketplaceRegions.formatCurrencyAmount(paid, resolvedCurrency, resolvedCountry),
-                        paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Play Billing · Pending Server Verification" },
+                        paymentMethodLabel = paymentMethodLabel.ifBlank { CheckoutReceipt.PENDING_BILLING_LABEL },
                         status = "PENDING_PAYMENT_VERIFICATION",
                         createdAtMillis = now
                     )
@@ -2432,7 +2433,7 @@ class LocalMarketplaceRepository(
                     amount = localizedAmount,
                     currencyCode = resolvedCurrency,
                     formattedTotal = plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
-                    paymentMethodLabel = paymentMethodLabel.ifBlank { "Google Play Billing · Pending Server Verification" },
+                    paymentMethodLabel = paymentMethodLabel.ifBlank { CheckoutReceipt.PENDING_BILLING_LABEL },
                     status = "PENDING_PAYMENT_VERIFICATION",
                     createdAtMillis = now
                 )

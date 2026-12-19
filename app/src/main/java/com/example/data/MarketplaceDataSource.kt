@@ -239,7 +239,7 @@ interface MarketplaceDataSource {
         payOneTime: Boolean = false,
         currencyCode: String = "",
         countryCode: String = "",
-        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout"
+        paymentMethodLabel: String = CheckoutReceipt.PENDING_BILLING_LABEL
     ): Result<Unit>
 
     suspend fun markListingSold(listingId: String): Result<Unit>
@@ -251,7 +251,7 @@ interface MarketplaceDataSource {
         hasBusinessPage: Boolean,
         currencyCode: String = "",
         countryCode: String = "",
-        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout"
+        paymentMethodLabel: String = CheckoutReceipt.PENDING_BILLING_LABEL
     ): Result<Unit>
 
     suspend fun submitProfileReview(

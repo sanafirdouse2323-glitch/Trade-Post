@@ -2010,7 +2010,7 @@ class MarketplaceViewModel(
         payOneTime: Boolean = false,
         currencyCode: String = "",
         countryCode: String = "",
-        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout"
+        paymentMethodLabel: String = CheckoutReceipt.PENDING_BILLING_LABEL
     ) {
         if (_isBusy.value) return
         val profile = mySellerProfile.value ?: SellerProfile(
@@ -2388,7 +2388,7 @@ class MarketplaceViewModel(
             ?: MarketplaceRegions.defaultCountry().currencyCode,
         countryCode: String = mySellerProfile.value?.countryCode?.ifBlank { null }
             ?: MarketplaceRegions.defaultCountryCode(),
-        paymentMethodLabel: String = "Google Pay · LocalTrust Checkout",
+        paymentMethodLabel: String = CheckoutReceipt.PENDING_BILLING_LABEL,
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return

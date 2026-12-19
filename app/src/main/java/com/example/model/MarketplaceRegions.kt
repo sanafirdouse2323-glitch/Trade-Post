@@ -1310,7 +1310,7 @@ object MarketplaceRegions {
                 name = "$areaLabel Police Precinct Safe-Exchange Zone",
                 zoneType = "24/7 Monitored Station Lobby",
                 areaLabel = areaLabel,
-                safetyNote = "Public CCTV, staffed desk, well-lit entry for cash or escrow handoff.",
+                safetyNote = "Public CCTV, staffed desk, well-lit entry for cash or verified safe-meetup handoff.",
                 latitude = baseLat + 0.004,
                 longitude = baseLon + 0.003
             ),

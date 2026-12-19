@@ -10,6 +10,7 @@ import com.example.model.PriceType
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
 import com.example.model.safeEnum
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -199,6 +200,8 @@ class GuestToCloudMigrator(
                 syncedListingsCount = syncedListingsCount,
                 syncedSavedCount = syncedSavedCount
             )
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
         }
     }
 }

@@ -8,6 +8,11 @@ import android.util.Log
 private const val TAG = "MapsLauncher"
 
 object MapsLauncher {
+    private fun hasValidCoords(latitude: Double?, longitude: Double?): Boolean =
+        latitude != null && longitude != null &&
+            latitude.isFinite() && longitude.isFinite() &&
+            latitude in -90.0..90.0 && longitude in -180.0..180.0
+
     fun openLocationInGoogleMaps(
         context: Context,
         latitude: Double?,
@@ -17,7 +22,8 @@ object MapsLauncher {
     ) {
         try {
             val encodedLabel = Uri.encode(label.ifBlank { "Neighborhood" })
-            val uri = if (latitude != null && longitude != null) {
+            val validCoords = hasValidCoords(latitude, longitude)
+            val uri = if (validCoords) {
                 Uri.parse("geo:$latitude,$longitude?q=$latitude,$longitude($encodedLabel)")
             } else {
                 Uri.parse("https://www.google.com/maps/search/?api=1&query=$encodedLabel")
@@ -28,7 +34,7 @@ object MapsLauncher {
             if (mapIntent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(mapIntent)
             } else {
-                val webUri = if (latitude != null && longitude != null) {
+                val webUri = if (validCoords) {
                     Uri.parse("https://www.google.com/maps/search/?api=1&query=$latitude,$longitude")
                 } else {
                     Uri.parse("https://www.google.com/maps/search/?api=1&query=$encodedLabel")
@@ -54,7 +60,8 @@ object MapsLauncher {
     ) {
         try {
             val encoded = Uri.encode(destinationLabel.ifBlank { "Meetup Spot" })
-            val navUri = if (latitude != null && longitude != null) {
+            val validCoords = hasValidCoords(latitude, longitude)
+            val navUri = if (validCoords) {
                 Uri.parse("google.navigation:q=$latitude,$longitude")
             } else {
                 Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded")
@@ -65,7 +72,7 @@ object MapsLauncher {
             if (navIntent.resolveActivity(context.packageManager) != null) {
                 context.startActivity(navIntent)
             } else {
-                val webDirUri = if (latitude != null && longitude != null) {
+                val webDirUri = if (validCoords) {
                     Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude")
                 } else {
                     Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded")

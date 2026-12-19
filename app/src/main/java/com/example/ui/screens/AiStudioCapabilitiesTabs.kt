@@ -98,7 +98,7 @@ internal fun AiDeepResearchTab(
 
     val sampleTopics = listOf(
         "Compare refurbished OLED TVs vs Mini-LED resale reliability in 2025-2026",
-        "Consumer protection rules & escrow best practices for peer-to-peer bike sales",
+        "Consumer protection rules & safe-meetup best practices for peer-to-peer bike sales",
         "What factors drive battery health & depreciation in used electric scooters?"
     )
 

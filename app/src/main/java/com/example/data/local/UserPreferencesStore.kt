@@ -158,8 +158,8 @@ class UserPreferencesStore(context: Context) {
         if (clean.length < 2) return
         dataStore.edit { prefs ->
             val current = prefs[Keys.SAVED_SEARCHES].orEmpty().toMutableSet()
-            if (current.size >= 8) {
-                current.remove(current.first())
+            if (clean !in current && current.size >= 8) {
+                current.firstOrNull()?.let { current.remove(it) }
             }
             current.add(clean)
             prefs[Keys.SAVED_SEARCHES] = current

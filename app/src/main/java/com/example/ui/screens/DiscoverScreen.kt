@@ -98,6 +98,7 @@ import com.example.model.AdPlacement
 import com.example.model.AdvertisingCampaign
 import com.example.model.BusinessPage
 import com.example.model.CarryabilityTier
+import com.example.model.LocationPrivacyHelper
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComplianceJurisdiction
@@ -604,11 +605,16 @@ fun DiscoverScreen(
                 HomeFeedTab.NEARBY -> {
                     val uLat = filterState.userLatitude
                     val uLon = filterState.userLongitude
-                    if (uLat != null && uLon != null) {
-                        val withCoords = marketplaceListings.filter { it.latitude != null && it.longitude != null }
-                            .sortedBy { haversineDistanceKm(uLat, uLon, it.latitude!!, it.longitude!!) }
-                        val withoutCoords = marketplaceListings.filter { it.latitude == null || it.longitude == null }
-                        withCoords + withoutCoords
+                    if (LocationPrivacyHelper.isValidCoordinate(uLat, uLon) && uLat != null && uLon != null) {
+                        val (withCoords, withoutCoords) = marketplaceListings.partition {
+                            LocationPrivacyHelper.isValidCoordinate(it.latitude, it.longitude)
+                        }
+                        val sorted = withCoords.sortedBy { listing ->
+                            val lat = listing.latitude ?: return@sortedBy Double.MAX_VALUE
+                            val lon = listing.longitude ?: return@sortedBy Double.MAX_VALUE
+                            haversineDistanceKm(uLat, uLon, lat, lon)
+                        }
+                        sorted + withoutCoords
                     } else if (!filterState.selectedCity.isNullOrBlank()) {
                         marketplaceListings.sortedByDescending {
                             it.city.equals(filterState.selectedCity, ignoreCase = true) ||

@@ -25,7 +25,7 @@ LocalTrust (`com.aistudio.tradepost.mrxkqp`) has been updated across Firestore r
    - Precise coordinates are isolated to owner-only `/users/{userId}/private/location` and never exposed on public marketplace cards or profiles.
 
 6. **Local Storage Migrations, Backup Exclusions & Guest Sync**
-   - Removed destructive database fallback; bumped `TradePostDatabase` to version `5` with explicit `MIGRATION_1_2` through `MIGRATION_4_5`.
+   - Removed destructive database fallback; bumped `TradePostDatabase` to version `14` with explicit `MIGRATION_1_2` through `MIGRATION_13_14`.
    - Updated `backup_rules.xml` and `data_extraction_rules.xml` to exclude `tradepost_local.db`, `tradepost_local.db-wal`, `tradepost_local.db-shm`, `localtrust_appcheck.xml`, and `guest_sync_prefs.xml` from cloud backups and device transfers.
    - Added idempotent `GuestToCloudMigrator` to sync guest profile edits, guest listings, and saved bookmarks upon Google Sign-In.
 

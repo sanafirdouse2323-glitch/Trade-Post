@@ -66,8 +66,18 @@ class RoomTypeConverters {
     }
 }
 
-private fun Long.toTimestamp(): Timestamp =
-    Timestamp(this / 1000L, ((this % 1000L) * 1_000_000L).toInt())
+private fun Long.toTimestamp(): Timestamp {
+    val rawSeconds = Math.floorDiv(this, 1000L)
+    val minSeconds = -62135596800L
+    val maxSeconds = 253402300799L
+    val seconds = rawSeconds.coerceIn(minSeconds, maxSeconds)
+    val nanos = if (seconds == rawSeconds) {
+        (Math.floorMod(this, 1000L) * 1_000_000L).toInt()
+    } else {
+        0
+    }
+    return Timestamp(seconds, nanos)
+}
 
 @Entity(tableName = "seller_profiles")
 data class SellerProfileEntity(

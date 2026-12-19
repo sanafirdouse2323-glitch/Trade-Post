@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.model.CheckoutReceipt
 import com.example.model.Listing
 import com.example.model.MonetizationPlan
 import com.example.model.PromotionTier
@@ -161,7 +162,7 @@ internal fun PlanUpgradeCheckoutDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text("Preferred Payment Method", style = MaterialTheme.typography.labelLarge)
+                Text("Preferred Payment Method (when billing launches)", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     paymentMethods.forEach { method ->
                         FilterChip(
@@ -230,7 +231,7 @@ internal fun BoostListingDialog(
                                     Text("Use ${tier.creditCost} cr")
                                 }
                                 Button(
-                                    onClick = { onPromoteListing(target, tier, true, "Google Pay · LocalTrust Checkout") },
+                                    onClick = { onPromoteListing(target, tier, true, CheckoutReceipt.PENDING_BILLING_LABEL) },
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Text(fee)

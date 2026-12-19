@@ -1,6 +1,6 @@
 {
   "name": "LocalTrust",
-  "description": "LocalTrust — a safety-first, localized neighborhood classifieds marketplace with buyer-protected escrow, safe meetup zones, live voice translation, and AI valuation & branding tools.",
+  "description": "LocalTrust — a safety-first, localized neighborhood classifieds marketplace with safe-meetup order tracking (pay on pickup), safe meetup zones, live voice translation, and AI valuation & branding tools.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

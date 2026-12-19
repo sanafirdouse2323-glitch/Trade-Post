@@ -111,7 +111,7 @@ object PhotoQualityAnalyzer {
                 severity = PhotoQualitySeverity.WARNING
             )
         }
-        if (sharpnessScore < BLUR_LAPLACIAN_VARIANCE_THRESHOLD) {
+        if (sharpnessScore.isFinite() && sharpnessScore < BLUR_LAPLACIAN_VARIANCE_THRESHOLD) {
             issues += PhotoQualityIssue(
                 slotIndex = slotIndex,
                 code = "BLURRY",
@@ -119,14 +119,14 @@ object PhotoQualityAnalyzer {
                 severity = PhotoQualitySeverity.WARNING
             )
         }
-        if (meanBrightness < DARK_LUMA_THRESHOLD) {
+        if (meanBrightness.isFinite() && meanBrightness < DARK_LUMA_THRESHOLD) {
             issues += PhotoQualityIssue(
                 slotIndex = slotIndex,
                 code = "LOW_LIGHT",
                 message = "Photo ${slotIndex + 1} is very dark. Shoot in brighter natural light so buyers can inspect details.",
                 severity = PhotoQualitySeverity.WARNING
             )
-        } else if (meanBrightness > OVEREXPOSED_LUMA_THRESHOLD) {
+        } else if (meanBrightness.isFinite() && meanBrightness > OVEREXPOSED_LUMA_THRESHOLD) {
             issues += PhotoQualityIssue(
                 slotIndex = slotIndex,
                 code = "OVEREXPOSED",
@@ -308,13 +308,26 @@ object PhotoQualityAnalyzer {
         }
     }
 
+    private const val MAX_ANALYSIS_DATA_URI_CHARS = 6 * 1024 * 1024
+    private const val MAX_ANALYSIS_DECODE_DIM = 512
+
     private fun decodeRefWithBytes(ref: String): Pair<ByteArray, Bitmap>? {
         if (!ref.startsWith("data:image", ignoreCase = true)) return null
+        if (ref.length > MAX_ANALYSIS_DATA_URI_CHARS) return null
         val commaIdx = ref.indexOf(',')
         if (commaIdx == -1 || commaIdx + 1 >= ref.length) return null
         return runCatching {
             val bytes = Base64.decode(ref.substring(commaIdx + 1), Base64.DEFAULT)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sampleSize = 1
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sampleSize > MAX_ANALYSIS_DECODE_DIM * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
             bytes to bmp
         }.getOrNull()
     }

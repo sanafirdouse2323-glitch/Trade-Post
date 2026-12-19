@@ -52,6 +52,23 @@ data class ParsedSvgDocument(
 )
 
 object SvgStudioUtils {
+    private const val MAX_SVG_DEPTH = 16
+    private const val MAX_SVG_LAYERS = 64
+    private val SUPPORTED_TAGS = setOf("rect", "circle", "text")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val HEX_COLOR_REGEX = Regex("^#[0-9a-fA-F]{6}$")
+
+    private fun finiteOr(value: Float?, fallback: Float): Float =
+        if (value != null && value.isFinite()) value else fallback
+
+    private fun defaultParsedSvg(): ParsedSvgDocument = ParsedSvgDocument(
+        viewBoxWidth = 800f,
+        viewBoxHeight = 450f,
+        layers = listOf(
+            EditableSvgLayer("bg_canvas", "rect", "background", "", "#1E293B", 0f, 0f, 800f, 450f, 28f, 28f),
+            EditableSvgLayer("headline_text", "text", "typography", "LocalTrust", "#FAF7F2", 52f, 170f, 200f, 80f, 16f, 48f)
+        )
+    )
 
     fun defaultTemplateSvg(
         title: String,
@@ -105,32 +122,40 @@ object SvgStudioUtils {
             val root = doc.documentElement
             val viewBoxParts = root.getAttribute("viewBox")
                 .trim()
-                .split(Regex("\\s+"))
+                .split(WHITESPACE_REGEX)
                 .mapNotNull { it.toFloatOrNull() }
-            val vbWidth = viewBoxParts.getOrNull(2)?.takeIf { it > 10f } ?: 800f
-            val vbHeight = viewBoxParts.getOrNull(3)?.takeIf { it > 10f } ?: 450f
+                .filter { it.isFinite() }
+            val vbWidth = viewBoxParts.getOrNull(2)?.takeIf { it > 10f }?.coerceAtMost(4096f) ?: 800f
+            val vbHeight = viewBoxParts.getOrNull(3)?.takeIf { it > 10f }?.coerceAtMost(4096f) ?: 450f
 
             val layers = mutableListOf<EditableSvgLayer>()
             var autoIdx = 1
 
-            fun walk(el: Element, currentGroup: String) {
+            fun walk(el: Element, currentGroup: String, depth: Int) {
+                if (depth > MAX_SVG_DEPTH || layers.size >= MAX_SVG_LAYERS) return
                 val tag = el.tagName.lowercase()
                 val group = if (tag == "g") el.getAttribute("id").ifBlank { currentGroup } else currentGroup
-                if (tag in listOf("rect", "circle", "text")) {
+                if (tag in SUPPORTED_TAGS) {
                     val id = el.getAttribute("id").ifBlank { "${tag}_${autoIdx++}" }
                     val fill = el.getAttribute("fill").ifBlank {
                         if (tag == "text") "#FFFFFF" else "#0F766E"
                     }
-                    val x = (el.getAttribute("x").toFloatOrNull()
-                        ?: el.getAttribute("cx").toFloatOrNull() ?: 40f)
-                    val y = (el.getAttribute("y").toFloatOrNull()
-                        ?: el.getAttribute("cy").toFloatOrNull() ?: 40f)
-                    val w = el.getAttribute("width").toFloatOrNull() ?: 200f
-                    val h = el.getAttribute("height").toFloatOrNull() ?: 80f
-                    val r = el.getAttribute("r").toFloatOrNull()
-                        ?: el.getAttribute("rx").toFloatOrNull() ?: 16f
-                    val fs = el.getAttribute("font-size").toFloatOrNull() ?: 28f
-                    val txt = if (tag == "text") el.textContent.trim() else ""
+                    val x = finiteOr(
+                        el.getAttribute("x").toFloatOrNull() ?: el.getAttribute("cx").toFloatOrNull(),
+                        40f
+                    ).coerceIn(-10_000f, 10_000f)
+                    val y = finiteOr(
+                        el.getAttribute("y").toFloatOrNull() ?: el.getAttribute("cy").toFloatOrNull(),
+                        40f
+                    ).coerceIn(-10_000f, 10_000f)
+                    val w = finiteOr(el.getAttribute("width").toFloatOrNull(), 200f).coerceIn(0f, 10_000f)
+                    val h = finiteOr(el.getAttribute("height").toFloatOrNull(), 80f).coerceIn(0f, 10_000f)
+                    val r = finiteOr(
+                        el.getAttribute("r").toFloatOrNull() ?: el.getAttribute("rx").toFloatOrNull(),
+                        16f
+                    ).coerceIn(0f, 5_000f)
+                    val fs = finiteOr(el.getAttribute("font-size").toFloatOrNull(), 28f).coerceIn(1f, 240f)
+                    val txt = if (tag == "text") el.textContent.orEmpty().trim().take(240) else ""
                     layers += EditableSvgLayer(
                         id = id,
                         tag = tag,
@@ -147,19 +172,20 @@ object SvgStudioUtils {
                 }
                 val children = el.childNodes
                 for (i in 0 until children.length) {
+                    if (layers.size >= MAX_SVG_LAYERS) break
                     val node = children.item(i)
-                    if (node is Element) walk(node, group)
+                    if (node is Element) walk(node, group, depth + 1)
                 }
             }
 
-            walk(root, "root")
+            walk(root, "root", 0)
             if (layers.isEmpty()) {
-                parseSvg(defaultTemplateSvg("LocalTrust", "Local Deals", "$99", "Local Area"))
+                defaultParsedSvg()
             } else {
                 ParsedSvgDocument(vbWidth, vbHeight, layers)
             }
         }.getOrElse {
-            ParsedSvgDocument(800f, 450f, emptyList())
+            defaultParsedSvg()
         }
     }
 
@@ -234,31 +260,36 @@ object SvgStudioUtils {
                 when (layer.tag) {
                     "rect" -> {
                         shapePaint.color = colorInt
+                        val safeW = finiteOr(layer.width, 0f).coerceAtLeast(0f)
+                        val safeH = finiteOr(layer.height, 0f).coerceAtLeast(0f)
                         val rect = RectF(
-                            dx + layer.x * scale,
-                            dy + layer.y * scale,
-                            dx + (layer.x + layer.width) * scale,
-                            dy + (layer.y + layer.height) * scale
+                            dx + finiteOr(layer.x, 0f) * scale,
+                            dy + finiteOr(layer.y, 0f) * scale,
+                            dx + (finiteOr(layer.x, 0f) + safeW) * scale,
+                            dy + (finiteOr(layer.y, 0f) + safeH) * scale
                         )
-                        val radius = layer.radius * scale
+                        val radius = finiteOr(layer.radius, 0f).coerceAtLeast(0f) * scale
                         canvas.drawRoundRect(rect, radius, radius, shapePaint)
                     }
                     "circle" -> {
                         shapePaint.color = colorInt
-                        canvas.drawCircle(
-                            dx + layer.x * scale,
-                            dy + layer.y * scale,
-                            layer.radius * scale,
-                            shapePaint
-                        )
+                        val radius = finiteOr(layer.radius, 0f).coerceAtLeast(0f) * scale
+                        if (radius > 0f) {
+                            canvas.drawCircle(
+                                dx + finiteOr(layer.x, 0f) * scale,
+                                dy + finiteOr(layer.y, 0f) * scale,
+                                radius,
+                                shapePaint
+                            )
+                        }
                     }
                     "text" -> {
                         textPaint.color = colorInt
-                        textPaint.textSize = (layer.fontSize * scale).coerceAtLeast(14f)
+                        textPaint.textSize = (finiteOr(layer.fontSize, 24f) * scale).coerceIn(14f, 180f)
                         canvas.drawText(
                             layer.textContent,
-                            dx + layer.x * scale,
-                            dy + layer.y * scale,
+                            dx + finiteOr(layer.x, 0f) * scale,
+                            dy + finiteOr(layer.y, 0f) * scale,
                             textPaint
                         )
                     }
@@ -334,7 +365,7 @@ object SvgStudioUtils {
 
     private fun normalizeHex(raw: String): String {
         val cleaned = raw.trim()
-        return if (Regex("^#[0-9a-fA-F]{6}$").matches(cleaned)) cleaned else "#0F766E"
+        return if (HEX_COLOR_REGEX.matches(cleaned)) cleaned else "#0F766E"
     }
 
     private fun escapeXml(raw: String): String =
@@ -342,6 +373,7 @@ object SvgStudioUtils {
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
+            .replace("'", "&apos;")
 }
 
 private fun parseColorSafe(hex: String, fallback: Color = Color(0xFF0F766E)): Color =

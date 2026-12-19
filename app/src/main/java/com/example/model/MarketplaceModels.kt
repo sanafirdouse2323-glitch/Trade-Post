@@ -378,8 +378,8 @@ object LocationPrivacyHelper {
         saltId: String = ""
     ): Pair<Double, Double>? {
         if (!isValidCoordinate(lat, lon)) return null
-        val roundedLat = roundCoordinate(lat)!!
-        val roundedLon = roundCoordinate(lon)!!
+        val roundedLat = roundCoordinate(lat) ?: return null
+        val roundedLon = roundCoordinate(lon) ?: return null
         if (saltId.isBlank()) {
             return roundedLat.coerceIn(-90.0, 90.0) to roundedLon.coerceIn(-180.0, 180.0)
         }
@@ -508,6 +508,8 @@ object ScamSafetyDetector {
         "tinyurl" to "Contains shortened external URL"
     )
 
+    private val spacedLettersRegex = Regex("""(?<=\b[a-z])\s+(?=[a-z]\b)""")
+
     private fun normalizeObfuscation(raw: String): String {
         return raw.lowercase(Locale.US)
             .replace('@', 'a')
@@ -515,7 +517,7 @@ object ScamSafetyDetector {
             .replace('1', 'i')
             .replace('3', 'e')
             .replace('$', 's')
-            .replace(Regex("""(?<=\b[a-z])\s+(?=[a-z]\b)"""), "")
+            .replace(spacedLettersRegex, "")
     }
 
     private val externalUrlRegex = Regex(
@@ -532,10 +534,19 @@ object ScamSafetyDetector {
     )
 
     private fun isAllowlistedHost(url: String): Boolean {
-        val lower = url.lowercase(Locale.US)
-        return lower.contains("localtrust.app") ||
-            lower.contains("maps.google.com") ||
-            lower.contains("google.com/maps")
+        val candidate = url.trim()
+        val withScheme = if (candidate.contains("://")) candidate else "https://$candidate"
+        val parsed = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase(Locale.US)
+        if (scheme != "http" && scheme != "https") return false
+        val host = parsed.host?.lowercase(Locale.US)?.trimEnd('.') ?: return false
+        if (!parsed.rawUserInfo.isNullOrEmpty()) return false
+        val path = parsed.rawPath.orEmpty().lowercase(Locale.US)
+        return host == "localtrust.app" ||
+            host == "www.localtrust.app" ||
+            host == "maps.google.com" ||
+            ((host == "google.com" || host == "www.google.com") &&
+                (path == "/maps" || path.startsWith("/maps/")))
     }
 
     fun extractExternalUrls(text: String): List<String> {
@@ -852,8 +863,18 @@ data class PresenceStatus(
     val label: String
 )
 
+private fun Timestamp.toEpochMillis(): Long = seconds * 1000L + nanoseconds / 1_000_000L
+
+internal fun resolveEffectiveCurrencyCode(currencyCode: String, countryCode: String): String {
+    return if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
+        MarketplaceRegions.currencyCodeForCountry(countryCode)
+    } else {
+        currencyCode.ifBlank { MarketplaceRegions.defaultCountry().currencyCode }
+    }
+}
+
 fun formatLastSeen(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
-    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Recently active"
+    val tsMillis = timestamp?.toEpochMillis() ?: return "Recently active"
     val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
     val mins = diffMs / 60_000L
     val hours = diffMs / 3_600_000L
@@ -875,7 +896,7 @@ fun formatPresenceStatus(
     if (!showLastSeen) {
         return PresenceStatus(PresenceState.HIDDEN, "Active status hidden")
     }
-    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+    val tsMillis = timestamp?.toEpochMillis()
         ?: return PresenceStatus(PresenceState.OFFLINE, "Offline")
     val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
     val mins = diffMs / 60_000L
@@ -972,7 +993,7 @@ fun formatAccountAge(timestamp: Timestamp?, nowMillis: Long = System.currentTime
 }
 
 fun formatPostedDate(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
-    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Listed recently"
+    val tsMillis = timestamp?.toEpochMillis() ?: return "Listed recently"
     val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
     val mins = diffMs / 60_000L
     val hours = diffMs / 3_600_000L
@@ -1210,12 +1231,17 @@ data class Listing(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val hasPriceDrop: Boolean
-        get() = previousPrice != null && previousPrice > price && price > 0.0 && priceTypeEnum != PriceType.FREE
+        get() = previousPrice != null &&
+            previousPrice.isFinite() &&
+            price.isFinite() &&
+            previousPrice > price &&
+            price > 0.0 &&
+            priceTypeEnum != PriceType.FREE
     val priceDropPercent: Int
-        get() = if (hasPriceDrop) {
-            (((previousPrice!! - price) / previousPrice) * 100.0).toInt().coerceIn(1, 99)
-        } else {
-            0
+        get() {
+            val prev = previousPrice ?: return 0
+            if (!hasPriceDrop || prev <= 0.0) return 0
+            return (((prev - price) / prev) * 100.0).toInt().coerceIn(1, 99)
         }
     val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
     val categorySelection: CategorySelection get() = MarketplaceCategories.fromAttributes(attributes)
@@ -1238,16 +1264,16 @@ data class Listing(
     val effectiveAvailableCount: Int
         get() = if (statusEnum == ListingStatus.SOLD) 0 else availableCount.coerceAtLeast(1)
     val expiresAtMillis: Long?
-        get() = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+        get() = expiresAt?.toEpochMillis()
     val boostGuaranteeExpiresAtMillis: Long?
-        get() = boostGuaranteeExpiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+        get() = boostGuaranteeExpiresAt?.toEpochMillis()
     val isGuaranteedCreditBoostActive: Boolean
         get() = promoted && boostGuaranteeCredits > 0L && !boostGuaranteeRefunded
     fun isEligibleForGuaranteeRefund(nowMillis: Long = System.currentTimeMillis()): Boolean =
         BoostGuaranteePolicy.isEligibleForRefund(this, nowMillis)
     fun effectiveStatusEnum(nowMillis: Long = System.currentTimeMillis()): ListingStatus {
         val base = statusEnum
-        val expMs = expiresAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+        val expMs = expiresAt?.toEpochMillis()
         return if (
             (base == ListingStatus.ACTIVE || base == ListingStatus.PAUSED) &&
             expMs != null &&
@@ -1260,11 +1286,7 @@ data class Listing(
     }
     val sellerAccountTypeEnum: AccountType get() = safeEnum(sellerAccountType, AccountType.PERSONAL)
     val effectiveCurrencyCode: String
-        get() = if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
-            MarketplaceRegions.currencyCodeForCountry(countryCode)
-        } else {
-            currencyCode.ifBlank { MarketplaceRegions.defaultCountry().currencyCode }
-        }
+        get() = resolveEffectiveCurrencyCode(currencyCode, countryCode)
     val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
     val formattedPostedDate: String get() = formatPostedDate(createdAt)
     val formattedLocation: String
@@ -1591,7 +1613,7 @@ data class SavedListing(
     val title: String = "",
     val price: Double = 0.0,
     val priceType: String = PriceType.FIXED.name,
-    val currencyCode: String = "USD",
+    val currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
     val category: String = ListingCategory.PRODUCTS.name,
     val sellerName: String = "",
     val locationName: String = "",
@@ -1605,11 +1627,7 @@ data class SavedListing(
     val categoryEnum: ListingCategory get() = safeEnum(category, ListingCategory.PRODUCTS)
     val priceTypeEnum: PriceType get() = safeEnum(priceType, PriceType.FIXED)
     val effectiveCurrencyCode: String
-        get() = if (countryCode.isNotBlank() && (currencyCode.isBlank() || currencyCode == "USD")) {
-            MarketplaceRegions.currencyCodeForCountry(countryCode)
-        } else {
-            currencyCode.ifBlank { "USD" }
-        }
+        get() = resolveEffectiveCurrencyCode(currencyCode, countryCode)
     val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
     val shortLocation: String
         get() = MarketplaceRegions.formatShortLocation(
@@ -1619,109 +1637,6 @@ data class SavedListing(
             locality = locality,
             fallbackLocation = locationName
         )
-
-    fun assessCrossBorder(businessPage: BusinessPage? = null): CrossBorderAssessment =
-        CrossBorderHelper.assess(this, businessPage)
-}
-
-enum class OriginConfidence {
-    GPS,
-    SIM_NETWORK,
-    LOCALE,
-    UNVERIFIED;
-
-    val buyerLabel: String
-        get() = when (this) {
-            GPS -> "Location signal"
-            SIM_NETWORK -> "Regional network signal"
-            LOCALE -> "Device region signal"
-            UNVERIFIED -> "Account region"
-        }
-}
-
-enum class CrossBorderSeverity {
-    NONE,
-    NOTICE,
-    WARNING
-}
-
-data class CrossBorderAssessment(
-    val severity: CrossBorderSeverity,
-    val listingCountryCode: String = "",
-    val sellerCountryCode: String = "",
-    val confidence: OriginConfidence = OriginConfidence.UNVERIFIED,
-    val isVerifiedLocalBusiness: Boolean = false
-) {
-    val shouldWarnBuyer: Boolean get() = severity != CrossBorderSeverity.NONE
-
-    val listingCountryName: String
-        get() = MarketplaceRegions.findCountry(listingCountryCode)?.name
-            ?: listingCountryCode.ifBlank { "this country" }
-
-    val sellerCountryName: String
-        get() = MarketplaceRegions.findCountry(sellerCountryCode)?.name
-            ?: sellerCountryCode.ifBlank { "another country" }
-
-    val badgeText: String
-        get() = when {
-            severity == CrossBorderSeverity.NONE -> ""
-            isVerifiedLocalBusiness -> "Cross-border HQ"
-            severity == CrossBorderSeverity.WARNING -> {
-                if (sellerCountryCode.isNotBlank()) "Posted from $sellerCountryCode" else "Different country"
-            }
-            else -> "Cross-border seller"
-        }
-
-    val bannerTitle: String
-        get() = when {
-            isVerifiedLocalBusiness -> "Headquartered outside $listingCountryName"
-            severity == CrossBorderSeverity.WARNING -> "Cross-border listing notice"
-            else -> "Seller account registered in $sellerCountryName"
-        }
-
-    val bannerBody: String
-        get() = when {
-            isVerifiedLocalBusiness ->
-                "Listed in $listingCountryName by a verified business with a registered local address. Origin signal indicates $sellerCountryName."
-            severity == CrossBorderSeverity.WARNING ->
-                "Listed in $listingCountryName · Seller appears to be in $sellerCountryName (${confidence.buyerLabel})."
-            else ->
-                "Listed in $listingCountryName · Seller profile is registered in $sellerCountryName."
-        }
-}
-
-object CrossBorderHelper {
-    fun assess(listing: Listing, businessPage: BusinessPage? = null): CrossBorderAssessment {
-        val listingCC = listing.countryCode.trim().uppercase(Locale.US)
-        if (listingCC.isEmpty()) return CrossBorderAssessment(CrossBorderSeverity.NONE)
-
-        val postedCC = listing.postedFromCountryCode.trim().uppercase(Locale.US)
-        val sellerHomeCC = listing.sellerHomeCountryCode.trim().uppercase(Locale.US)
-        val confidence = safeEnum(listing.originConfidence, OriginConfidence.UNVERIFIED)
-
-        val isVerifiedLocalBiz = businessPage != null &&
-            businessPage.verified &&
-            businessPage.businessAddress.isNotBlank() &&
-            businessPage.countryCode.equals(listingCC, ignoreCase = true)
-
-        return when {
-            postedCC.isNotEmpty() && postedCC != listingCC -> CrossBorderAssessment(
-                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NOTICE else CrossBorderSeverity.WARNING,
-                listingCountryCode = listingCC,
-                sellerCountryCode = postedCC,
-                confidence = if (confidence == OriginConfidence.UNVERIFIED) OriginConfidence.LOCALE else confidence,
-                isVerifiedLocalBusiness = isVerifiedLocalBiz
-            )
-            sellerHomeCC.isNotEmpty() && sellerHomeCC != listingCC -> CrossBorderAssessment(
-                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NONE else CrossBorderSeverity.NOTICE,
-                listingCountryCode = listingCC,
-                sellerCountryCode = sellerHomeCC,
-                confidence = OriginConfidence.UNVERIFIED,
-                isVerifiedLocalBusiness = isVerifiedLocalBiz
-            )
-            else -> CrossBorderAssessment(CrossBorderSeverity.NONE)
-        }
-    }
 }
 
 @Keep
@@ -1825,7 +1740,12 @@ data class CheckoutReceipt(
     val paymentMethodLabel: String = "",
     val status: String = "PENDING_PAYMENT_VERIFICATION",
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    companion object {
+        // Must stay <= 60 chars to satisfy firestore.rules checkout paymentMethodLabel validation.
+        const val PENDING_BILLING_LABEL = "Pending Verification · Lemon Squeezy (Planned)"
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -2307,14 +2307,14 @@ class ExampleRobolectricTest {
                 }
             }
         }
-        // Buyer sees badge on ListingCard
+        // Buyer sees badge on ListingCard (unmerged tree because clickable ListingCard Surface merges descendants)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1", useUnmergedTree = true).assertIsDisplayed()
 
         // Seller viewing their own ListingCard MUST NOT see badge
         isOwn = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1", useUnmergedTree = true).assertDoesNotExist()
 
         // Buyer sees warning banner on ListingDetailScreen
         isOwn = false

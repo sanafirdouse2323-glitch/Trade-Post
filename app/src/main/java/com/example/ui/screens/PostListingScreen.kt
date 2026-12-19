@@ -1162,9 +1162,9 @@ fun PostListingScreen(
                         conditionOverrideNote,
                         hasUnconfirmedVisualMismatch
                     )
-                } else {
+                } else if (evaluator != null) {
                     val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
-                    evaluator!!.invoke(
+                    evaluator.invoke(
                         title,
                         description,
                         category,
@@ -1176,6 +1176,8 @@ fun PostListingScreen(
                         conditionOverrideNote,
                         hasUnconfirmedVisualMismatch
                     )
+                } else {
+                    null
                 }
                 dispatchListingSubmission(forceOneTime, outcome)
             } finally {

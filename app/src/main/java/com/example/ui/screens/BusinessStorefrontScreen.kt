@@ -1499,7 +1499,7 @@ private fun StorefrontBundleOfferDialog(
         }
     }
     val selectedItems = candidates.filter { it.id in selectedIds }
-    val firstItem = selectedItems.firstOrNull() ?: candidates.first()
+    val firstItem = selectedItems.firstOrNull() ?: candidates.firstOrNull() ?: return
     val combinedTotal = selectedItems.sumOf { it.price.coerceAtLeast(0.0) }
     val offerCurrencyCode = MarketplaceRegions.inferCurrencyCode(
         listingCurrencyCode = firstItem.effectiveCurrencyCode,

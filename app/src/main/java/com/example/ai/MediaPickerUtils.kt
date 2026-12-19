@@ -8,6 +8,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -72,7 +73,10 @@ object MediaPickerUtils {
                 BitmapFactory.decodeStream(stream, null, bounds)
             } ?: throw IllegalArgumentException("Could not open selected image.")
 
-            val maxSide = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                throw IllegalArgumentException("Selected file is not a valid image.")
+            }
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
             var sampleSize = 1
             while (maxSide / sampleSize > MAX_AI_VISION_DIM) {
                 sampleSize *= 2
@@ -97,7 +101,7 @@ object MediaPickerUtils {
             } else {
                 oriented
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     /**
@@ -121,7 +125,10 @@ object MediaPickerUtils {
                 BitmapFactory.decodeStream(stream, null, bounds)
             } ?: throw IllegalArgumentException("Could not open selected photo.")
 
-            val maxSide = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                throw IllegalArgumentException("Selected file is not a valid photo.")
+            }
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
             var sampleSize = 1
             while (maxSide / sampleSize > maxDim * 2) {
                 sampleSize *= 2
@@ -139,7 +146,7 @@ object MediaPickerUtils {
                     oriented.recycle()
                 }
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun encodeCoverThumbnailDataUri(context: Context, uri: Uri): Result<String> =
@@ -227,6 +234,6 @@ object MediaPickerUtils {
                 mimeType = mimeType,
                 displayName = name
             )
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 }

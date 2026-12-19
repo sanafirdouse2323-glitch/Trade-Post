@@ -1586,20 +1586,30 @@ class TradePostAiService {
         return extractGroundedAnswer(response)
     }
 
+    private fun safeHttpUrlOrNull(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val parsed = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = parsed.scheme?.lowercase()
+        val host = parsed.host
+        return if ((scheme == "https" || scheme == "http") && !host.isNullOrBlank()) trimmed else null
+    }
+
     private fun extractGroundingSources(response: com.google.firebase.ai.type.GenerateContentResponse): List<GroundingSource> {
         val chunks = response.candidates.firstOrNull()?.groundingMetadata?.groundingChunks.orEmpty()
         return chunks.mapNotNull { chunk ->
             val web = chunk.web
             val maps = chunk.maps
+            val mapsUri = safeHttpUrlOrNull(maps?.uri)
+            val webUri = safeHttpUrlOrNull(web?.uri)
             when {
-                maps != null && !maps.uri.isNullOrBlank() -> GroundingSource(
+                maps != null && mapsUri != null -> GroundingSource(
                     title = maps.title?.takeIf { it.isNotBlank() } ?: "Google Maps Place",
-                    uri = maps.uri!!,
+                    uri = mapsUri,
                     isMaps = true
                 )
-                web != null && !web.uri.isNullOrBlank() -> GroundingSource(
+                web != null && webUri != null -> GroundingSource(
                     title = web.title?.takeIf { it.isNotBlank() } ?: web.domain ?: "Web Source",
-                    uri = web.uri!!,
+                    uri = webUri,
                     isMaps = false
                 )
                 else -> null

@@ -937,13 +937,15 @@ class MarketplaceRepository(
         longitude: Double?
     ) {
         if (!LocationPrivacyHelper.isValidCoordinate(latitude, longitude)) return
+        val lat = latitude ?: return
+        val lon = longitude ?: return
         runCatching {
             db.collection("users").document(uid).collection("private").document("location")
                 .set(
                     mapOf(
                         "userId" to uid,
-                        "latitude" to latitude!!.coerceIn(-90.0, 90.0),
-                        "longitude" to longitude!!.coerceIn(-180.0, 180.0),
+                        "latitude" to lat.coerceIn(-90.0, 90.0),
+                        "longitude" to lon.coerceIn(-180.0, 180.0),
                         "accuracyLabel" to "Exact GPS (owner-private only)",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1449,7 +1451,7 @@ class MarketplaceRepository(
                         "amount" to pendingBoostAmount,
                         "currencyCode" to resolvedCurrency,
                         "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
-                        "paymentMethodLabel" to "Google Play Billing · Pending Server Verification",
+                        "paymentMethodLabel" to CheckoutReceipt.PENDING_BILLING_LABEL,
                         "status" to "PENDING_PAYMENT_VERIFICATION",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -1917,7 +1919,7 @@ class MarketplaceRepository(
                         "amount" to oneTimeAmount,
                         "currencyCode" to resolvedCurrency,
                         "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(oneTimeAmount, resolvedCurrency, resolvedCountry),
-                        "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { "Google Play Billing · Pending Server Verification" },
+                        "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { CheckoutReceipt.PENDING_BILLING_LABEL },
                         "status" to "PENDING_PAYMENT_VERIFICATION",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
@@ -2051,7 +2053,7 @@ class MarketplaceRepository(
                     "amount" to localizedAmount,
                     "currencyCode" to resolvedCurrency,
                     "formattedTotal" to plan.localizedMonthlyLabel(resolvedCurrency, resolvedCountry),
-                    "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { "Google Play Billing · Pending Server Verification" },
+                    "paymentMethodLabel" to paymentMethodLabel.trim().take(60).ifBlank { CheckoutReceipt.PENDING_BILLING_LABEL },
                     "status" to "PENDING_PAYMENT_VERIFICATION",
                     "createdAt" to FieldValue.serverTimestamp()
                 )

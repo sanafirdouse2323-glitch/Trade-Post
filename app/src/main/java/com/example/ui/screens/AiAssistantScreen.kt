@@ -521,7 +521,7 @@ private fun AiMatchAndGroundTab(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Smart Search & Match against TradePost Listings
+        // 1. Smart Search & Match against LocalTrust Listings
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(18.dp),
