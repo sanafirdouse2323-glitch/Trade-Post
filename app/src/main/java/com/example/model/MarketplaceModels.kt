@@ -1244,7 +1244,7 @@ object ComparablePriceCalculator {
         val targetCurrency = currencyCode.trim().uppercase(Locale.US).ifBlank { "USD" }
         val baseMatches = allListings.filter { item ->
             item.id != excludeListingId &&
-                (item.statusEnum == ListingStatus.ACTIVE || item.statusEnum == ListingStatus.RESERVED) &&
+                (item.effectiveStatusEnum() == ListingStatus.ACTIVE || item.effectiveStatusEnum() == ListingStatus.RESERVED) &&
                 item.categoryEnum == category &&
                 item.effectiveCurrencyCode.equals(targetCurrency, ignoreCase = true) &&
                 item.priceTypeEnum != PriceType.FREE &&

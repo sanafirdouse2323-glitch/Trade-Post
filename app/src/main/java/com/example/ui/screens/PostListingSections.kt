@@ -163,7 +163,7 @@ internal fun PostListingPhotosCard(
 
             if (photoUrls.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    itemsIndexed(photoUrls) { index, photoRef ->
+                    itemsIndexed(photoUrls, key = { index, ref -> "${index}_${ref.take(40)}" }) { index, photoRef ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)

@@ -3114,3 +3114,61 @@ test("Listings: allows up to 20 country/category attributes on create and update
     })
   );
 });
+
+test("Account deletion collectionGroup queries only expose caller-authored comments and reviews", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("listings").doc("cg_listing_1").set({
+      sellerId: BOB_UID,
+      sellerName: "Bob Seller",
+      sellerAccountType: "PERSONAL",
+      title: "Vintage Desk Lamp",
+      description: "Warm brass desk lamp in great shape.",
+      category: "PRODUCTS",
+      price: 45,
+      priceType: "FIXED",
+      locationName: "Downtown",
+      attributes: {},
+      tags: [],
+      seoSlug: "vintage-desk-lamp",
+      promotionTier: "NONE",
+      promoted: false,
+      status: "ACTIVE",
+      inquiriesCount: 0,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("listings").doc("cg_listing_1").collection("comments").doc("c_alice").set({
+      listingId: "cg_listing_1",
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      text: "Is the cord intact?",
+      commentKind: "QUESTION",
+      createdAt: pastDate(3000),
+    });
+    await db.collection("sellers").doc(BOB_UID).collection("reviews").doc("o1_" + ALICE_UID).set({
+      targetUserId: BOB_UID,
+      reviewerId: ALICE_UID,
+      reviewerName: "Alice",
+      orderId: "o1",
+      rating: 5,
+      sentiment: "POSITIVE",
+      comment: "Smooth pickup and exact match.",
+      createdAt: pastDate(2000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  // Owner can list own authored comments and reviews across collection groups
+  await assertSucceeds(aliceDb.collectionGroup("comments").where("authorId", "==", ALICE_UID).get());
+  await assertSucceeds(aliceDb.collectionGroup("reviews").where("reviewerId", "==", ALICE_UID).get());
+
+  // Outsider cannot read another user's comments/reviews or run unfiltered collectionGroup queries
+  await assertFails(charlieDb.collectionGroup("comments").where("authorId", "==", ALICE_UID).get());
+  await assertFails(charlieDb.collectionGroup("reviews").where("reviewerId", "==", ALICE_UID).get());
+  await assertFails(charlieDb.collectionGroup("comments").get());
+  await assertFails(charlieDb.collectionGroup("reviews").get());
+});
+

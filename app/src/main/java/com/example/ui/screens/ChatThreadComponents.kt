@@ -1140,7 +1140,7 @@ internal fun TranslateMessageDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(original, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("English", "German", "Spanish", "French", "Arabic", "Hindi")) { lang ->
+                    items(listOf("English", "German", "Spanish", "French", "Arabic", "Hindi"), key = { it }) { lang ->
                         FilterChip(
                             selected = selectedTargetLang == lang,
                             onClick = { onSelectLang(lang) },

@@ -244,7 +244,7 @@ fun MessagesInboxScreen(
                     )
 
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(InboxFilter.entries) { filter ->
+                        items(InboxFilter.entries, key = { it.name }) { filter ->
                             val count = filterCounts[filter] ?: 0
                             FilterChip(
                                 selected = selectedFilter == filter,

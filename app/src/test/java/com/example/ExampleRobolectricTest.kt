@@ -1,9 +1,13 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -45,7 +49,10 @@ import com.example.model.PromotionTier
 import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatListingPrice
+import com.example.ai.ListingDescriptionDraft
+import com.example.ai.ListingDescriptionTone
 import com.example.ui.components.CategoryFormSelector
+import com.example.ui.components.PostListingAiDescriptionCard
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.screens.AiAssistantScreen
@@ -1743,5 +1750,144 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Reihenhaus").assertIsDisplayed()
         assertEquals("Terrace / Link House", selection.level4)
+    }
+
+    @Test
+    fun `seeded local community sellers have matching profile review rows and averages`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalMarketplaceRepository(db.dao(), localUserId = "local_member")
+            repo.ensureSellerProfile("Test Neighbor").getOrThrow()
+
+            val sellers = repo.observeAllSellers().first().filter { it.userId.startsWith("community_") }
+            assertTrue(sellers.isNotEmpty())
+            sellers.forEach { seller ->
+                val sellerReviews = repo.observeProfileReviews(seller.userId).first()
+                assertEquals(
+                    "Review count mismatch for ${seller.userId}",
+                    seller.reviewCount,
+                    sellerReviews.size
+                )
+                if (sellerReviews.isNotEmpty()) {
+                    val computedAvg = sellerReviews.map { it.rating }.average()
+                    assertEquals(
+                        "Rating average mismatch for ${seller.userId}",
+                        computedAvg,
+                        seller.ratingAverage,
+                        0.05
+                    )
+                }
+            }
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `post listing ai description card switches tones and triggers apply copy and apply and price`() {
+        var requestedTone: ListingDescriptionTone? = null
+        var requestedNotes: String? = null
+        var appliedDraft: ListingDescriptionDraft? = null
+        var appliedWithValuation: Boolean? = null
+
+        val sampleDraft = ListingDescriptionDraft(
+            headline = "Sony WH-1000XM5 Headphones · Mint",
+            description = "Clean noise-canceling headphones with hard case and USB-C cable.",
+            sellingPoints = listOf("30h battery life", "Carrying case included"),
+            detectedCondition = "Like New",
+            extractedSpecs = mapOf("Brand" to "Sony"),
+            suggestedTags = listOf("sony", "headphones"),
+            meetupTip = "Pair via Bluetooth at pickup.",
+            tone = ListingDescriptionTone.QUICK_SALE
+        )
+
+        composeRule.setContent {
+            TradePostTheme {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    PostListingAiDescriptionCard(
+                        photoCount = 1,
+                        hasDetails = true,
+                        hasExistingDescription = false,
+                        descriptionState = AiTaskState.Success(sampleDraft),
+                        onGenerateDescription = { tone, notes ->
+                            requestedTone = tone
+                            requestedNotes = notes
+                        },
+                        onApplyDescriptionDraft = { draft, alsoEstimatePrice ->
+                            appliedDraft = draft
+                            appliedWithValuation = alsoEstimatePrice
+                        },
+                        onClearDescription = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("desc_tone_quick_sale").performScrollTo().performClick()
+        composeRule.onNodeWithTag("ai_description_notes_input").performScrollTo().performTextInput("Includes receipt")
+        composeRule.onNodeWithTag("generate_ai_description_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(ListingDescriptionTone.QUICK_SALE, requestedTone)
+        assertEquals("Includes receipt", requestedNotes)
+
+        composeRule.onNodeWithTag("apply_ai_description_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(sampleDraft.headline, appliedDraft?.headline)
+        assertEquals(false, appliedWithValuation)
+
+        composeRule.onNodeWithTag("apply_description_and_price_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(true, appliedWithValuation)
+    }
+
+    @Test
+    fun `ai assistant valuation tab exposes category and condition selectors`() {
+        var passedCategory: ListingCategory? = null
+        var passedCondition: String? = null
+        composeRule.setContent {
+            TradePostTheme {
+                AiAssistantScreen(
+                    activeListings = emptyList(),
+                    userLatitude = null,
+                    userLongitude = null,
+                    chatMessages = emptyList(),
+                    chatState = AiTaskState.Idle,
+                    smartMatchState = AiTaskState.Idle,
+                    groundedState = AiTaskState.Idle,
+                    docAnalysisState = AiTaskState.Idle,
+                    translateState = AiTaskState.Idle,
+                    imageGenState = AiTaskState.Idle,
+                    initialTab = AiStudioTab.MATCH_GROUND,
+                    onBack = {},
+                    onListingClick = {},
+                    onSendChat = {},
+                    onClearChat = {},
+                    onRunSmartMatch = {},
+                    onRunGroundedQuery = { _, _ -> },
+                    onAnalyzeDocOrPhoto = { _, _, _ -> },
+                    onTranscribeOrTranslate = { _, _, _ -> },
+                    onGenerateImage = { _, _ -> },
+                    onClearGeneratedImage = {},
+                    onRunItemValuation = { _, _, cat, cond, _ ->
+                        passedCategory = cat
+                        passedCondition = cond
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("valuation_category_vehicles").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("valuation_condition_good").performScrollTo().performClick()
+        composeRule.onNodeWithTag("ai_studio_estimate_price_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(ListingCategory.VEHICLES, passedCategory)
+        assertEquals("Good", passedCondition)
     }
 }

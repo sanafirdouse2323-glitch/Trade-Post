@@ -1055,5 +1055,15 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // Scoped collection-group read rules supporting account-deletion cleanup
+    // (deleteMyAccount queries comments where authorId == uid and reviews where reviewerId == uid).
+    match /{path=**}/comments/{commentId} {
+      allow list: if isSignedIn() && resource.data.authorId == request.auth.uid;
+    }
+
+    match /{path=**}/reviews/{reviewId} {
+      allow list: if isSignedIn() && resource.data.reviewerId == request.auth.uid;
+    }
   }
 }

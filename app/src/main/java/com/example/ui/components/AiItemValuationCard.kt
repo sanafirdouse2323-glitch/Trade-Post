@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,17 +16,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.PriceCheck
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,9 +41,214 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ai.ItemValuationEstimate
+import com.example.ai.ListingDescriptionDraft
+import com.example.ai.ListingDescriptionTone
 import com.example.location.MapsLauncher
 import com.example.model.MarketplaceRegions
 import com.example.ui.state.AiTaskState
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun PostListingAiDescriptionCard(
+    photoCount: Int,
+    hasDetails: Boolean,
+    hasExistingDescription: Boolean,
+    descriptionState: AiTaskState<ListingDescriptionDraft>,
+    onGenerateDescription: (tone: ListingDescriptionTone, sellerNotes: String) -> Unit,
+    onApplyDescriptionDraft: (ListingDescriptionDraft, alsoEstimatePrice: Boolean) -> Unit,
+    onClearDescription: () -> Unit
+) {
+    var selectedTone by rememberSaveable { mutableStateOf(ListingDescriptionTone.BALANCED) }
+    var sellerNotes by rememberSaveable { mutableStateOf("") }
+
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.28f),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+            .testTag("post_ai_description_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.EditNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Item Description Writer",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (photoCount > 0) {
+                            "Drafts or polishes your headline, buyer-ready description, specs, and tags using your $photoCount photo(s) & notes."
+                        } else {
+                            "Turns brief notes into a clear, trustworthy listing description (add photos in Step 1 for automatic spec detection)."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                ListingDescriptionTone.entries.forEach { tone ->
+                    FilterChip(
+                        selected = selectedTone == tone,
+                        onClick = { selectedTone = tone },
+                        label = { Text(tone.label, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("desc_tone_${tone.name.lowercase()}")
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = sellerNotes,
+                onValueChange = { if (it.length <= 400) sellerNotes = it },
+                label = { Text("Quick notes or extras to mention (optional)") },
+                placeholder = { Text("e.g. Bought in 2023, includes box & charger, tiny mark on corner") },
+                minLines = 1,
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_description_notes_input")
+            )
+
+            OutlinedButton(
+                onClick = { onGenerateDescription(selectedTone, sellerNotes) },
+                enabled = descriptionState !is AiTaskState.Loading && (hasDetails || sellerNotes.isNotBlank() || photoCount > 0),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("generate_ai_description_button")
+            ) {
+                if (descriptionState is AiTaskState.Loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Writing description with AI...")
+                } else {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        when {
+                            descriptionState is AiTaskState.Success -> "Regenerate ${selectedTone.label} Copy"
+                            hasExistingDescription -> "Polish Description (${selectedTone.label})"
+                            else -> "Write Description (${selectedTone.label})"
+                        }
+                    )
+                }
+            }
+
+            when (descriptionState) {
+                is AiTaskState.Error -> {
+                    Text(
+                        text = descriptionState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                is AiTaskState.Success -> {
+                    val draft = descriptionState.data
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .testTag("ai_description_result_panel")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${draft.tone.label} Draft",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                TextButton(onClick = onClearDescription) {
+                                    Text("Dismiss", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Text(
+                                text = draft.headline,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = draft.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (draft.sellingPoints.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    draft.sellingPoints.forEach { point ->
+                                        Text("• $point", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            if (draft.detectedCondition.isNotBlank() || draft.extractedSpecs.isNotEmpty() || draft.suggestedTags.isNotEmpty()) {
+                                HorizontalDivider()
+                                val metaParts = buildList {
+                                    if (draft.detectedCondition.isNotBlank()) add("Condition: ${draft.detectedCondition}")
+                                    if (draft.extractedSpecs.isNotEmpty()) add("${draft.extractedSpecs.size} specs")
+                                    if (draft.suggestedTags.isNotEmpty()) add("${draft.suggestedTags.size} tags")
+                                }
+                                Text(
+                                    text = metaParts.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onApplyDescriptionDraft(draft, false) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("apply_ai_description_button")
+                                ) {
+                                    Text("Apply Copy")
+                                }
+                                Button(
+                                    onClick = { onApplyDescriptionDraft(draft, true) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("apply_description_and_price_button")
+                                ) {
+                                    Text("Apply & Price")
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PostListingAiValuationCard(
@@ -313,7 +526,9 @@ private fun PriceTierChipCard(
             onClick = onClick,
             color = containerColor,
             shape = RoundedCornerShape(10.dp),
-            modifier = modifier.border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            modifier = modifier
+                .heightIn(min = 48.dp)
+                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

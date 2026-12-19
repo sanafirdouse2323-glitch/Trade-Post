@@ -148,6 +148,24 @@ data class SnapSplitBatchResult(
     val drafts: List<SnapSplitDraftItem>
 )
 
+enum class ListingDescriptionTone(val label: String, val guidance: String) {
+    BALANCED("Balanced", "Clear, neighborly, and honest overview with key condition and pickup details."),
+    NEIGHBORLY("Friendly", "Warm, conversational neighborhood tone emphasizing care and easy safe meetup."),
+    SPEC_FOCUSED("Spec-Focused", "Crisp technical facts, exact model/measurements, accessories, and flaws first."),
+    QUICK_SALE("Quick Sale", "Punchy, high-clarity pitch emphasizing value and fast local pickup availability.")
+}
+
+data class ListingDescriptionDraft(
+    val headline: String,
+    val description: String,
+    val detectedCondition: String = "",
+    val extractedSpecs: Map<String, String> = emptyMap(),
+    val suggestedTags: List<String> = emptyList(),
+    val sellingPoints: List<String> = emptyList(),
+    val tone: ListingDescriptionTone = ListingDescriptionTone.BALANCED,
+    val meetupTip: String = ""
+)
+
 internal object AiCapabilitiesJsonParser {
 
     fun stripMarkdownFences(raw: String): String {
@@ -461,6 +479,50 @@ internal object AiCapabilitiesJsonParser {
         return SnapSplitBatchResult(
             summary = summary,
             drafts = drafts
+        )
+    }
+
+    fun parseListingDescriptionDraft(
+        rawJson: String,
+        fallbackTitle: String,
+        tone: ListingDescriptionTone,
+        supportsCondition: Boolean
+    ): ListingDescriptionDraft {
+        val cleaned = stripMarkdownFences(rawJson)
+        val obj = MiniJsonReader(cleaned).parseObject()
+
+        val headline = obj.string("headline")
+            .ifBlank { fallbackTitle }
+            .take(100)
+        val description = obj.string("description")
+            .take(1000)
+        if (headline.isBlank() && description.isBlank()) {
+            throw IllegalStateException("Description generator returned an empty draft.")
+        }
+
+        val detectedCondition = if (supportsCondition) {
+            ConditionWordingAudit.normalizeConditionLabel(obj.string("detectedCondition"))
+        } else {
+            ""
+        }
+        val specs = parseExtractedSpecsList(obj.array("extractedSpecs"))
+        val tags = obj.array("suggestedTags").orEmpty().mapNotNull { entry ->
+            (entry as? String)?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }?.take(30)
+        }.distinct().take(6)
+        val points = obj.array("sellingPoints").orEmpty().mapNotNull { entry ->
+            (entry as? String)?.trim()?.takeIf { it.isNotBlank() }?.take(120)
+        }.distinct().take(4)
+
+        return ListingDescriptionDraft(
+            headline = headline.ifBlank { "Local Marketplace Listing" },
+            description = description.ifBlank {
+                "$headline — available for local pickup. Message in chat for inspection or meetup details."
+            },
+            detectedCondition = detectedCondition,
+            extractedSpecs = specs,
+            suggestedTags = tags,
+            sellingPoints = points,
+            tone = tone
         )
     }
 }

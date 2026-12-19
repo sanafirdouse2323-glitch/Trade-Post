@@ -3,6 +3,7 @@ package com.example
 import com.example.ai.AiCapabilitiesJsonParser
 import com.example.ai.DeepResearchFocus
 import com.example.ai.GroundingSource
+import com.example.ai.ListingDescriptionTone
 import com.example.ai.PhotoQualityAnalyzer
 import com.example.ai.SearchAgentMode
 import com.example.ai.SortScoreMode
@@ -1578,6 +1579,124 @@ class ExampleUnitTest {
         assertEquals(2, updatedMessages.size)
         assertEquals(60.0, updatedMessages.last().offerPrice!!, 0.001)
         assertEquals(samplePhoto, updatedMessages.last().photoUrl)
+    }
+
+    @Test
+    fun aiCapabilitiesJsonParser_parsesListingDescriptionDraftAndValuationSanitization() {
+        val rawDraft = """
+            ```json
+            {
+              "headline": "MacBook Air M2 16GB Midnight",
+              "description": "Carefully owned MacBook Air M2 with 16GB RAM and 512GB SSD. Battery health sits at 96% with zero screen dead pixels.",
+              "sellingPoints": ["16GB unified memory", "512GB fast SSD", "Original MagSafe 3 charger included"],
+              "detectedCondition": "Like New",
+              "extractedSpecs": [
+                {"key": "chip", "value": "Apple M2"},
+                {"key": "ram", "value": "16GB"}
+              ],
+              "suggestedTags": ["macbook", "laptop", "m2", "apple", "portable", "ultrabook", "extra-ignored"]
+            }
+            ```
+        """.trimIndent()
+        val parsed = AiCapabilitiesJsonParser.parseListingDescriptionDraft(
+            rawJson = rawDraft,
+            fallbackTitle = "MacBook",
+            tone = ListingDescriptionTone.SPEC_FOCUSED,
+            supportsCondition = true
+        )
+        assertEquals(ListingDescriptionTone.SPEC_FOCUSED, parsed.tone)
+        assertEquals("MacBook Air M2 16GB Midnight", parsed.headline)
+        assertTrue(parsed.description.contains("96%"))
+        assertEquals(3, parsed.sellingPoints.size)
+        assertEquals("Like New", parsed.detectedCondition)
+        assertEquals(2, parsed.extractedSpecs.size)
+        assertEquals("Apple M2", parsed.extractedSpecs["chip"])
+        assertEquals(6, parsed.suggestedTags.size)
+
+        val rawValuation = """
+            {
+              "identifiedItem": "Espresso Burr Grinder",
+              "detectedCondition": "Good",
+              "quickSalePrice": 180.0,
+              "fairMarketPrice": 150.0,
+              "topConditionPrice": 160.0,
+              "marketSummary": "Active local grinders sit between 140 and 210.",
+              "pricingFactors": ["Stepless adjustment", "Box included"],
+              "confidenceScore": 140
+            }
+        """.trimIndent()
+        val valuation = AiCapabilitiesJsonParser.parseItemValuationEstimate(
+            rawJson = rawValuation,
+            fallbackItemLabel = "Grinder",
+            currencyCode = "EUR",
+            currencySymbol = "€"
+        )
+        assertEquals("EUR", valuation.currencyCode)
+        assertEquals("€", valuation.currencySymbol)
+        assertTrue(valuation.quickSalePrice <= valuation.fairMarketPrice)
+        assertTrue(valuation.fairMarketPrice <= valuation.topConditionPrice)
+        assertEquals(100, valuation.confidenceScore)
+        assertTrue(valuation.marketSummary.contains("140"))
+    }
+
+    @Test
+    fun comparablePriceCalculator_ignoresExpiredActiveListings() {
+        val nowSeconds = System.currentTimeMillis() / 1_000L
+        val valid = (1..5).map { idx ->
+            Listing(
+                id = "valid_$idx",
+                category = ListingCategory.PRODUCTS.name,
+                currencyCode = "USD",
+                price = 100.0 + idx * 10.0,
+                priceType = PriceType.FIXED.name,
+                status = ListingStatus.ACTIVE.name,
+                expiresAt = Timestamp(nowSeconds + 3600L, 0)
+            )
+        }
+        val expiredButRawActive = Listing(
+            id = "expired_outlier",
+            category = ListingCategory.PRODUCTS.name,
+            currencyCode = "USD",
+            price = 9999.0,
+            priceType = PriceType.FIXED.name,
+            status = ListingStatus.ACTIVE.name,
+            expiresAt = Timestamp(nowSeconds - 3600L, 0)
+        )
+        val guidance = ComparablePriceCalculator.calculate(
+            allListings = valid + expiredButRawActive,
+            category = ListingCategory.PRODUCTS,
+            currencyCode = "USD"
+        )
+        assertTrue(guidance.isReliable)
+        assertEquals(5, guidance.sampleCount)
+        assertEquals(130.0, guidance.medianPrice!!, 0.01)
+    }
+
+    @Test
+    fun viewModel_paginationCache_syncsMutationsAndClearsOnDelete() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource().apply {
+            addBulkListingsForTest(count = 26)
+        }
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+        val activeCollector = backgroundScope.launch { vm.activeListingsState.collect {} }
+        val myCollector = backgroundScope.launch { vm.myListingsState.collect {} }
+
+        vm.loadMoreListings()
+        val page2Id = "bulk_26"
+        assertTrue((vm.activeListingsState.value as UiState.Success).data.any { it.id == page2Id })
+
+        vm.toggleListingStatus(page2Id, ListingStatus.SOLD)
+        assertFalse((vm.activeListingsState.value as UiState.Success).data.any { it.id == page2Id })
+
+        val stillActivePage2Id = "bulk_25"
+        vm.deleteListing(stillActivePage2Id)
+        assertFalse((vm.activeListingsState.value as UiState.Success).data.any { it.id == stillActivePage2Id })
+
+        vm.deleteAccountAndData(isCloudAccount = false)
+        assertTrue(repo.deleteMyAccountCalled)
+
+        activeCollector.cancel()
+        myCollector.cancel()
     }
 }
 

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -238,7 +239,16 @@ fun ListingDetailScreen(
                                 putExtra(Intent.EXTRA_TEXT, shareText)
                             }
                             runCatching {
-                                context.startActivity(Intent.createChooser(intent, "Share Listing"))
+                                val chooser = Intent.createChooser(intent, "Share Listing").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(chooser)
+                            }.onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "No sharing app is available on this device.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         },
                         modifier = Modifier.testTag("share_listing_button")

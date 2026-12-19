@@ -55,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -139,13 +140,26 @@ fun SnapSplitDeclutterDialog(
     ) -> Unit,
     onClearSnapSplit: () -> Unit,
     onApplySingleDraftToForm: (SnapSplitPublishRequest) -> Unit,
-    onBatchPublishDrafts: suspend (List<SnapSplitPublishRequest>) -> Result<Int>
+    onBatchPublishDrafts: suspend (List<SnapSplitPublishRequest>) -> Result<Int>,
+    onRunSnapAndSplitFromRefs: ((
+        photoRefs: List<String>,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String,
+        locationLabel: String
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     val pickedPhotoDataUris = remember { mutableStateListOf<String>() }
     val pickedBitmaps = remember { mutableStateListOf<Bitmap>() }
+    DisposableEffect(Unit) {
+        onDispose {
+            pickedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            pickedBitmaps.clear()
+        }
+    }
     var isEncodingPhotos by remember { mutableStateOf(false) }
     var pickerError by remember { mutableStateOf<String?>(null) }
 
@@ -199,33 +213,51 @@ fun SnapSplitDeclutterDialog(
                 val nextUris = mutableListOf<String>()
                 val nextBmps = mutableListOf<Bitmap>()
                 try {
+                    val useRefs = onRunSnapAndSplitFromRefs != null
                     uris.take(10).forEachIndexed { idx, uri ->
-                        val bmp = MediaPickerUtils.loadScaledBitmap(context, uri).getOrNull()
                         val dataUri = MediaPickerUtils.encodeCompressedPhotoDataUri(
                             context = context,
                             uri = uri,
                             isCoverThumbnail = idx == 0
                         ).getOrNull()
-                        if (bmp != null && dataUri != null) {
-                            nextBmps.add(bmp)
-                            nextUris.add(dataUri)
+                        if (dataUri != null) {
+                            if (useRefs) {
+                                nextUris.add(dataUri)
+                            } else {
+                                val bmp = MediaPickerUtils.loadScaledBitmap(context, uri).getOrNull()
+                                if (bmp != null) {
+                                    nextBmps.add(bmp)
+                                    nextUris.add(dataUri)
+                                }
+                            }
                         }
                     }
-                    if (nextBmps.isEmpty()) {
+                    if (nextUris.isEmpty()) {
                         pickerError = "Could not load selected photos. Try JPG or PNG images."
                     } else {
                         pickedPhotoDataUris.clear()
                         pickedPhotoDataUris.addAll(nextUris)
+                        pickedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
                         pickedBitmaps.clear()
                         pickedBitmaps.addAll(nextBmps)
                         editableDrafts.clear()
-                        onRunSnapAndSplit(
-                            nextBmps.toList(),
-                            activeCountryName,
-                            activeCurrencyCode,
-                            activeCurrencySymbol,
-                            locationLabel
-                        )
+                        if (onRunSnapAndSplitFromRefs != null) {
+                            onRunSnapAndSplitFromRefs(
+                                nextUris.toList(),
+                                activeCountryName,
+                                activeCurrencyCode,
+                                activeCurrencySymbol,
+                                locationLabel
+                            )
+                        } else {
+                            onRunSnapAndSplit(
+                                nextBmps.toList(),
+                                activeCountryName,
+                                activeCurrencyCode,
+                                activeCurrencySymbol,
+                                locationLabel
+                            )
+                        }
                     }
                 } finally {
                     isEncodingPhotos = false
@@ -367,7 +399,7 @@ fun SnapSplitDeclutterDialog(
 
                                 if (pickedPhotoDataUris.isNotEmpty()) {
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        itemsIndexed(pickedPhotoDataUris) { idx, ref ->
+                                        itemsIndexed(pickedPhotoDataUris, key = { idx, ref -> "${idx}_${ref.take(40)}" }) { idx, ref ->
                                             Box(modifier = Modifier.size(64.dp)) {
                                                 AsyncImage(
                                                     model = MediaPickerUtils.decodeDisplayModel(ref),
@@ -398,13 +430,23 @@ fun SnapSplitDeclutterDialog(
                                     if (snapSplitState !is AiTaskState.Loading) {
                                         TextButton(
                                             onClick = {
-                                                onRunSnapAndSplit(
-                                                    pickedBitmaps.toList(),
-                                                    activeCountryName,
-                                                    activeCurrencyCode,
-                                                    activeCurrencySymbol,
-                                                    locationLabel
-                                                )
+                                                if (onRunSnapAndSplitFromRefs != null) {
+                                                    onRunSnapAndSplitFromRefs(
+                                                        pickedPhotoDataUris.toList(),
+                                                        activeCountryName,
+                                                        activeCurrencyCode,
+                                                        activeCurrencySymbol,
+                                                        locationLabel
+                                                    )
+                                                } else {
+                                                    onRunSnapAndSplit(
+                                                        pickedBitmaps.toList(),
+                                                        activeCountryName,
+                                                        activeCurrencyCode,
+                                                        activeCurrencySymbol,
+                                                        locationLabel
+                                                    )
+                                                }
                                             },
                                             modifier = Modifier.testTag("rerun_snap_split_button")
                                         ) {

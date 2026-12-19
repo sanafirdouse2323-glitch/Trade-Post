@@ -69,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -115,6 +116,9 @@ import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import com.example.util.SvgStudioUtils
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -678,7 +682,9 @@ private fun StorefrontCredibilityCard(
     onOpenMaps: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var flyerError by remember { mutableStateOf<String?>(null) }
+    var isRenderingFlyer by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -834,35 +840,52 @@ private fun StorefrontCredibilityCard(
                 }
                 if (businessPage != null) {
                     OutlinedButton(
+                        enabled = !isRenderingFlyer,
                         onClick = {
-                            val doc = SvgStudioUtils.parseSvg(
-                                SvgStudioUtils.defaultTemplateSvg(
-                                    title = effectiveDisplayTitle,
-                                    subtitle = businessPage.tagline.ifBlank { effectiveNeighborhood },
-                                    priceLabel = "$activeDealsCount Active Deals",
-                                    locationLabel = effectiveNeighborhood
-                                )
-                            )
-                            val qrUrl = "https://localtrust.app/b/${businessPage.seoSlug.ifBlank { toSeoSlug(effectiveDisplayTitle) }}"
-                            SvgStudioUtils.renderFlyerWithQrToPngUri(
-                                context = context,
-                                parsedSvg = doc,
-                                qrUrl = qrUrl,
-                                fileNamePrefix = businessPage.seoSlug.ifBlank { "storefront_flyer" }
-                            ).onSuccess { uri ->
-                                flyerError = null
-                                SvgStudioUtils.shareFlyerPng(context, uri, effectiveDisplayTitle) { err ->
-                                    flyerError = err
+                            if (isRenderingFlyer) return@OutlinedButton
+                            isRenderingFlyer = true
+                            scope.launch {
+                                try {
+                                    val slugPrefix = businessPage.seoSlug.ifBlank { "storefront_flyer" }
+                                    val qrUrl = "https://localtrust.app/b/${businessPage.seoSlug.ifBlank { toSeoSlug(effectiveDisplayTitle) }}"
+                                    val renderResult = withContext(Dispatchers.Default) {
+                                        val doc = SvgStudioUtils.parseSvg(
+                                            SvgStudioUtils.defaultTemplateSvg(
+                                                title = effectiveDisplayTitle,
+                                                subtitle = businessPage.tagline.ifBlank { effectiveNeighborhood },
+                                                priceLabel = "$activeDealsCount Active Deals",
+                                                locationLabel = effectiveNeighborhood
+                                            )
+                                        )
+                                        SvgStudioUtils.renderFlyerWithQrToPngUri(
+                                            context = context,
+                                            parsedSvg = doc,
+                                            qrUrl = qrUrl,
+                                            fileNamePrefix = slugPrefix
+                                        )
+                                    }
+                                    renderResult.onSuccess { uri ->
+                                        flyerError = null
+                                        SvgStudioUtils.shareFlyerPng(context, uri, effectiveDisplayTitle) { err ->
+                                            flyerError = err
+                                        }
+                                    }.onFailure { err ->
+                                        flyerError = err.localizedMessage ?: "Unable to share storefront flyer."
+                                    }
+                                } finally {
+                                    isRenderingFlyer = false
                                 }
-                            }.onFailure { err ->
-                                flyerError = err.localizedMessage ?: "Unable to share storefront flyer."
                             }
                         },
                         modifier = Modifier.testTag("storefront_share_flyer_button")
                     ) {
-                        Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                        if (isRenderingFlyer) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share Storefront Flyer")
+                        Text(if (isRenderingFlyer) "Preparing..." else "Share Storefront Flyer")
                     }
                 }
             }

@@ -100,6 +100,10 @@ class LiveVoiceTranslator(context: Context) {
                 require(wasRecording && elapsedMs >= 650L && file != null && file.exists()) {
                     "Recording was too short. Hold and speak for at least 1 second."
                 }
+                val fileLength = file.length()
+                require(fileLength <= 2L * 1024L * 1024L) {
+                    "Recording exceeded maximum size (2 MB). Please record a shorter message."
+                }
                 val m4aBytes = file.readBytes()
                 require(m4aBytes.size >= 512) {
                     "Recording was too short. Hold and speak for at least 1 second."

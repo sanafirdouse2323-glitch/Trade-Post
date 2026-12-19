@@ -67,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -100,6 +101,9 @@ import com.example.ai.SearchAgentTurn
 import com.example.ai.SortScoreDecisionResult
 import com.example.ai.SortScoreMode
 import com.example.location.MapsLauncher
+import com.example.model.CategoryAttributeRegistry
+import com.example.model.CategorySelection
+import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
@@ -109,7 +113,9 @@ import com.example.ui.state.AiTaskState
 import com.example.util.ParsedSvgDocument
 import com.example.util.SvgPreviewCanvas
 import com.example.util.SvgStudioUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AiStudioTab(val label: String) {
     CHAT("Advisor Chat"),
@@ -484,6 +490,8 @@ private fun AiMatchAndGroundTab(
     var useMapsGrounding by remember { mutableStateOf(false) }
     var valuationQuery by remember { mutableStateOf("") }
     var valuationDescription by remember { mutableStateOf("") }
+    var valuationCategory by remember { mutableStateOf(ListingCategory.PRODUCTS) }
+    var valuationCondition by remember { mutableStateOf("") }
     var valuationBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var valuationPickerError by remember { mutableStateOf<String?>(null) }
     var meetupArea by remember(activeCountryName) { mutableStateOf(activeCountryName) }
@@ -692,6 +700,37 @@ private fun AiMatchAndGroundTab(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("Category", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ListingCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = valuationCategory == cat,
+                            onClick = {
+                                valuationCategory = cat
+                                if (!CategoryAttributeRegistry.supportsProductCondition(cat, CategorySelection())) {
+                                    valuationCondition = ""
+                                }
+                            },
+                            label = { Text(cat.shortLabel, style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("valuation_category_${cat.name.lowercase()}")
+                        )
+                    }
+                }
+                if (CategoryAttributeRegistry.supportsProductCondition(valuationCategory, CategorySelection())) {
+                    Text("Condition (optional)", style = MaterialTheme.typography.labelMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LISTING_CONDITION_OPTIONS.forEach { condOption ->
+                            FilterChip(
+                                selected = valuationCondition == condOption,
+                                onClick = {
+                                    valuationCondition = if (valuationCondition == condOption) "" else condOption
+                                },
+                                label = { Text(condOption, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("valuation_condition_${condOption.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
                         onClick = {
@@ -724,8 +763,8 @@ private fun AiMatchAndGroundTab(
                         onRunItemValuation(
                             valuationQuery,
                             valuationDescription,
-                            ListingCategory.PRODUCTS,
-                            "",
+                            valuationCategory,
+                            valuationCondition,
                             valuationBitmap
                         )
                     },
@@ -1168,12 +1207,15 @@ private fun AiDocsAndStudioTab(
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text("Fill:", style = MaterialTheme.typography.labelSmall)
                                         palette.forEach { hex ->
-                                            val swatchColor = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.Gray)
+                                            val swatchColor = remember(hex) {
+                                                runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color.Gray)
+                                            }
                                             Surface(
                                                 onClick = { onUpdateSvgLayer(layer.id, null, hex) },
                                                 color = swatchColor,
                                                 shape = CircleShape,
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .size(26.dp)
                                                     .border(
                                                         width = if (layer.fillHex.equals(hex, ignoreCase = true)) 2.5.dp else 1.dp,
@@ -1187,6 +1229,7 @@ private fun AiDocsAndStudioTab(
                             }
                         }
                         var pngShareError by remember(doc) { mutableStateOf<String?>(null) }
+                        var isRenderingPngFlyer by remember(doc) { mutableStateOf(false) }
                         OutlinedButton(
                             onClick = {
                                 val exported = SvgStudioUtils.buildSvgFromLayers(doc)
@@ -1202,28 +1245,51 @@ private fun AiDocsAndStudioTab(
                         }
                         Button(
                             onClick = {
-                                val qrUrl = "https://localtrust.app/b/${toSeoSlug(flyerHeadline.ifBlank { "localtrust-deal" })}"
-                                SvgStudioUtils.renderFlyerWithQrToPngUri(
-                                    context = context,
-                                    parsedSvg = doc,
-                                    qrUrl = qrUrl,
-                                    fileNamePrefix = toSeoSlug(flyerHeadline).ifBlank { "localtrust_flyer" }
-                                ).onSuccess { uri ->
-                                    pngShareError = null
-                                    SvgStudioUtils.shareFlyerPng(context, uri, flyerHeadline) { err ->
-                                        pngShareError = err
+                                if (isRenderingPngFlyer) return@Button
+                                scope.launch {
+                                    isRenderingPngFlyer = true
+                                    try {
+                                        val qrUrl = "https://localtrust.app/b/${toSeoSlug(flyerHeadline.ifBlank { "localtrust-deal" })}"
+                                        val prefix = toSeoSlug(flyerHeadline).ifBlank { "localtrust_flyer" }
+                                        val result = withContext(Dispatchers.Default) {
+                                            SvgStudioUtils.renderFlyerWithQrToPngUri(
+                                                context = context,
+                                                parsedSvg = doc,
+                                                qrUrl = qrUrl,
+                                                fileNamePrefix = prefix
+                                            )
+                                        }
+                                        result.onSuccess { uri ->
+                                            pngShareError = null
+                                            SvgStudioUtils.shareFlyerPng(context, uri, flyerHeadline) { err ->
+                                                pngShareError = err
+                                            }
+                                        }.onFailure { err ->
+                                            pngShareError = err.localizedMessage ?: "Failed to render PNG flyer."
+                                        }
+                                    } finally {
+                                        isRenderingPngFlyer = false
                                     }
-                                }.onFailure { err ->
-                                    pngShareError = err.localizedMessage ?: "Failed to render PNG flyer."
                                 }
                             },
+                            enabled = !isRenderingPngFlyer,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("share_flyer_png_button")
                         ) {
-                            Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Share Flyer + QR PNG")
+                            if (isRenderingPngFlyer) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Rendering PNG...")
+                            } else {
+                                Icon(Icons.Filled.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share Flyer + QR PNG")
+                            }
                         }
                         if (!pngShareError.isNullOrBlank()) {
                             Text(

@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -92,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.location.LocationHelper
+import com.example.location.MapsLauncher
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -241,8 +240,8 @@ fun DiscoverScreen(
         }
     }
     fun openAdvertisingDestination(campaign: AdvertisingCampaign) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(campaign.destinationUrl)))
+        MapsLauncher.openUrl(context, campaign.destinationUrl) { err ->
+            onGpsError(err)
         }
     }
 
@@ -576,6 +575,46 @@ fun DiscoverScreen(
 
         }
 
+        val rawSuccessListings = (listingsState as? UiState.Success)?.data
+        val marketplaceListings = remember(rawSuccessListings) {
+            rawSuccessListings?.filter {
+                it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+            }.orEmpty()
+        }
+        val promoted = remember(marketplaceListings) {
+            marketplaceListings.filter { it.promoted }
+        }
+        val displayedListings = remember(
+            marketplaceListings,
+            activeFeedTab,
+            filterState.userLatitude,
+            filterState.userLongitude,
+            filterState.selectedCity
+        ) {
+            when (activeFeedTab) {
+                HomeFeedTab.ALL -> marketplaceListings
+                HomeFeedTab.RECENT -> MarketplaceFeedPolicy.recentListings(marketplaceListings)
+                HomeFeedTab.NEARBY -> {
+                    val uLat = filterState.userLatitude
+                    val uLon = filterState.userLongitude
+                    if (uLat != null && uLon != null) {
+                        val withCoords = marketplaceListings.filter { it.latitude != null && it.longitude != null }
+                            .sortedBy { haversineDistanceKm(uLat, uLon, it.latitude!!, it.longitude!!) }
+                        val withoutCoords = marketplaceListings.filter { it.latitude == null || it.longitude == null }
+                        withCoords + withoutCoords
+                    } else if (!filterState.selectedCity.isNullOrBlank()) {
+                        marketplaceListings.sortedByDescending {
+                            it.city.equals(filterState.selectedCity, ignoreCase = true) ||
+                                it.locationName.contains(filterState.selectedCity, ignoreCase = true)
+                        }
+                    } else {
+                        marketplaceListings
+                    }
+                }
+                HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(marketplaceListings)
+            }
+        }
+
         // Unified LazyColumn feed keeps index 0 = DiscoverFilterBars across Loading/Error/Empty/Success
         LazyColumn(
             contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
@@ -652,10 +691,6 @@ fun DiscoverScreen(
                 }
 
                 is UiState.Success -> {
-                    val listings = listingsState.data
-                    val marketplaceListings = listings.filter {
-                        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
-                    }
                     if (marketplaceListings.isEmpty()) {
                         item(key = "empty_discover_state", contentType = "empty_state") {
                             Column(
@@ -707,7 +742,6 @@ fun DiscoverScreen(
                             filterState.onlyGarageSale ||
                             !filterState.garageSaleTagFilter.isNullOrBlank() ||
                             filterState.attributeFilters.isNotEmpty()
-                        val promoted = marketplaceListings.filter { it.promoted }
                         val showFeaturedStrip = filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
                             !filterState.hasCategoryHierarchyFilter &&
@@ -798,29 +832,6 @@ fun DiscoverScreen(
                                     }
                                 }
                             }
-                        }
-
-                        val displayedListings = when (activeFeedTab) {
-                            HomeFeedTab.ALL -> marketplaceListings
-                            HomeFeedTab.RECENT -> MarketplaceFeedPolicy.recentListings(marketplaceListings)
-                            HomeFeedTab.NEARBY -> {
-                                val uLat = filterState.userLatitude
-                                val uLon = filterState.userLongitude
-                                if (uLat != null && uLon != null) {
-                                    val withCoords = marketplaceListings.filter { it.latitude != null && it.longitude != null }
-                                        .sortedBy { haversineDistanceKm(uLat, uLon, it.latitude!!, it.longitude!!) }
-                                    val withoutCoords = marketplaceListings.filter { it.latitude == null || it.longitude == null }
-                                    withCoords + withoutCoords
-                                } else if (!filterState.selectedCity.isNullOrBlank()) {
-                                    marketplaceListings.sortedByDescending {
-                                        it.city.equals(filterState.selectedCity, ignoreCase = true) ||
-                                            it.locationName.contains(filterState.selectedCity, ignoreCase = true)
-                                    }
-                                } else {
-                                    marketplaceListings
-                                }
-                            }
-                            HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(marketplaceListings)
                         }
 
                         item(key = "discover_count_row") {
@@ -1493,7 +1504,7 @@ private fun DiscoverFilterBars(
                         }
                     }
                     categoryChipFields.forEach { field ->
-                        items(field.options) { option ->
+                        items(field.options, key = { "cat_${field.key}_$it" }) { option ->
                             val sig = "${field.key.lowercase()}|${option.lowercase()}"
                             if (sig !in emittedKeys) {
                                 FilterChip(

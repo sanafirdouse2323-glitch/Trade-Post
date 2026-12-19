@@ -155,8 +155,13 @@ fun TradePostApp(
             viewModel.clearStatusBanner()
         }
     }
-    var previousUnreadCount by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(0) }
-    LaunchedEffect(totalUnreadMessagesCount, currentRoute) {
+    var previousUnreadCount by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(-1) }
+    LaunchedEffect(totalUnreadMessagesCount, conversationsState, currentRoute) {
+        if (conversationsState !is UiState.Success) return@LaunchedEffect
+        if (previousUnreadCount < 0) {
+            previousUnreadCount = totalUnreadMessagesCount
+            return@LaunchedEffect
+        }
         if (totalUnreadMessagesCount > previousUnreadCount &&
             currentRoute != TradePostDestinations.MESSAGES &&
             currentRoute != TradePostDestinations.CHAT

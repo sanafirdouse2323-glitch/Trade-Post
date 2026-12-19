@@ -31,6 +31,7 @@ import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
+import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
 import com.example.model.ProfileReview
 import com.example.model.PromotionTier
@@ -171,18 +172,36 @@ class MarketplaceViewModel(
                 initialValue = UiState.Loading
             )
 
+    val myListingsState: StateFlow<UiState<List<Listing>>> =
+        repository.observeMyListings(currentUserId).asUiState("Failed to load your listings")
+
     private val _cursorExtraListings = MutableStateFlow<List<Listing>>(emptyList())
     private val _nextCursor = MutableStateFlow<String?>(null)
     private val _cursorHasMore = MutableStateFlow<Boolean?>(null)
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
+    private fun syncCursorExtraListing(listingId: String, transform: (Listing) -> Listing?) {
+        _cursorExtraListings.update { list ->
+            if (list.isEmpty()) return@update list
+            list.mapNotNull { item ->
+                if (item.id == listingId) transform(item) else item
+            }
+        }
+    }
+
+    fun clearPaginationCache() {
+        _cursorExtraListings.value = emptyList()
+        _nextCursor.value = null
+        _cursorHasMore.value = null
+    }
+
     private val liveFirstPageState: StateFlow<UiState<List<Listing>>> =
         repository.observeActiveListingsPaged(INITIAL_PAGE_LIMIT + 1)
             .asUiState("Failed to load marketplace listings")
 
     val activeListingsState: StateFlow<UiState<List<Listing>>> =
-        combine(liveFirstPageState, _cursorExtraListings) { liveUi, extra ->
+        combine(liveFirstPageState, _cursorExtraListings, myListingsState) { liveUi, extra, myUi ->
             when (liveUi) {
                 is UiState.Loading -> UiState.Loading
                 is UiState.Error -> liveUi
@@ -192,7 +211,21 @@ class MarketplaceViewModel(
                         UiState.Success(firstPage)
                     } else {
                         val firstIds = firstPage.mapTo(HashSet(firstPage.size)) { it.id }
-                        UiState.Success(firstPage + extra.filter { it.id !in firstIds })
+                        val myById = (myUi as? UiState.Success)?.data?.associateBy { it.id }.orEmpty()
+                        val syncedExtra = extra.mapNotNull { item ->
+                            if (item.id in firstIds) return@mapNotNull null
+                            val ownUpdated = myById[item.id]
+                            if (ownUpdated != null) {
+                                ownUpdated.takeIf {
+                                    it.effectiveStatusEnum() in setOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+                                }
+                            } else {
+                                item.takeIf {
+                                    it.effectiveStatusEnum() in setOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+                                }
+                            }
+                        }
+                        UiState.Success(firstPage + syncedExtra)
                     }
                 }
             }
@@ -235,9 +268,6 @@ class MarketplaceViewModel(
             }
         }
     }
-
-    val myListingsState: StateFlow<UiState<List<Listing>>> =
-        repository.observeMyListings(currentUserId).asUiState("Failed to load your listings")
 
     val savedListingsState: StateFlow<UiState<List<SavedListing>>> =
         repository.observeSavedListings(currentUserId).asUiState("Failed to load saved listings")
@@ -1692,6 +1722,13 @@ class MarketplaceViewModel(
             try {
                 val res = repository.toggleListingStatus(listingId, nextStatus)
                 res.onSuccess {
+                    syncCursorExtraListing(listingId) { item ->
+                        if (nextStatus in setOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)) {
+                            item.copy(status = nextStatus.name)
+                        } else {
+                            null
+                        }
+                    }
                     _statusBanner.value = "Listing set to ${nextStatus.label}"
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Could not update status"
@@ -1713,6 +1750,11 @@ class MarketplaceViewModel(
             try {
                 val res = repository.setAwayMode(pauseAll)
                 res.onSuccess { count ->
+                    if (pauseAll) {
+                        _cursorExtraListings.update { list ->
+                            list.filter { it.sellerId != currentUserId || it.statusEnum != ListingStatus.ACTIVE }
+                        }
+                    }
                     _statusBanner.value = if (pauseAll) {
                         if (count > 0) "Away Mode enabled: paused $count active listing(s)."
                         else "Away Mode checked: no active listings to pause."
@@ -1740,6 +1782,11 @@ class MarketplaceViewModel(
             try {
                 val res = repository.updateListingPrice(listingId, newPrice)
                 res.onSuccess {
+                    syncCursorExtraListing(listingId) { item ->
+                        val prev = item.price
+                        val dropped = if (prev > 0.0 && newPrice < prev) prev else item.previousPrice
+                        item.copy(price = newPrice, previousPrice = dropped)
+                    }
                     _statusBanner.value = bannerMessage
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Could not update price"
@@ -1785,6 +1832,15 @@ class MarketplaceViewModel(
                     paymentMethodLabel = paymentMethodLabel
                 )
                 res.onSuccess {
+                    if (!payOneTime) {
+                        syncCursorExtraListing(listingId) { item ->
+                            item.copy(
+                                promoted = true,
+                                promotionTier = tier.name,
+                                premiumPaymentMode = PremiumPaymentMode.PLAN_CREDIT.name
+                            )
+                        }
+                    }
                     _statusBanner.value = if (payOneTime) {
                         "One-time ${tier.badgeText} boost (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) logged as Pending Payment Verification."
                     } else {
@@ -1878,6 +1934,7 @@ class MarketplaceViewModel(
             _isBusy.value = true
             try {
                 repository.updateListingQuantity(listingId, availableCount).onSuccess {
+                    syncCursorExtraListing(listingId) { it.copy(availableCount = availableCount.coerceIn(1, 9999)) }
                     _statusBanner.value = "Stock updated to ${availableCount.coerceIn(1, 9999)} available"
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Could not update stock quantity"
@@ -1898,6 +1955,9 @@ class MarketplaceViewModel(
             _isBusy.value = true
             try {
                 repository.sellOneOrMarkSold(listingId).onSuccess { remaining ->
+                    syncCursorExtraListing(listingId) { item ->
+                        if (remaining > 0) item.copy(availableCount = remaining) else null
+                    }
                     _statusBanner.value = if (remaining > 0) {
                         "Marked 1 sold — $remaining unit(s) still available"
                     } else {
@@ -1922,6 +1982,13 @@ class MarketplaceViewModel(
             _isBusy.value = true
             try {
                 repository.claimBoostGuaranteeRefund(listingId).onSuccess { refunded ->
+                    syncCursorExtraListing(listingId) { item ->
+                        item.copy(
+                            promoted = false,
+                            promotionTier = PromotionTier.NONE.name,
+                            boostGuaranteeRefunded = true
+                        )
+                    }
                     _statusBanner.value = "Inquiry Guarantee: +$refunded promo credit refunded to your account!"
                     onSuccess()
                 }.onFailure { err ->
@@ -1944,6 +2011,7 @@ class MarketplaceViewModel(
             try {
                 val res = repository.deleteListing(listingId)
                 res.onSuccess {
+                    syncCursorExtraListing(listingId) { null }
                     _statusBanner.value = "Listing removed"
                     onSuccess()
                 }.onFailure { err ->
@@ -2617,6 +2685,7 @@ class MarketplaceViewModel(
                 val res = repository.deleteMyAccount()
                 res.onSuccess {
                     runCatching { preferencesStore?.clearAll() }
+                    clearPaginationCache()
                     clearAllFilters()
                     refreshGuestSyncSummary()
                     _statusBanner.value = if (isCloudAccount) {

@@ -10,6 +10,8 @@ import com.example.ai.DeepResearchFocus
 import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
 import com.example.ai.ItemValuationEstimate
+import com.example.ai.ListingDescriptionDraft
+import com.example.ai.ListingDescriptionTone
 import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.MediaPickerUtils
 import com.example.ai.PhotoQualityAnalyzer
@@ -32,12 +34,14 @@ import com.example.model.VisualConditionAssessment
 import com.example.util.ParsedSvgDocument
 import com.example.util.SvgStudioUtils
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TAG = "AiViewModel"
 private const val CACHE_TTL_MS = 5 * 60 * 1000L
@@ -159,6 +163,9 @@ class AiViewModel : ViewModel() {
 
     private val _itemValuationState = MutableStateFlow<AiTaskState<ItemValuationEstimate>>(AiTaskState.Idle)
     val itemValuationState: StateFlow<AiTaskState<ItemValuationEstimate>> = _itemValuationState.asStateFlow()
+
+    private val _listingDescriptionState = MutableStateFlow<AiTaskState<ListingDescriptionDraft>>(AiTaskState.Idle)
+    val listingDescriptionState: StateFlow<AiTaskState<ListingDescriptionDraft>> = _listingDescriptionState.asStateFlow()
 
     private val _snapSplitState = MutableStateFlow<AiTaskState<SnapSplitBatchResult>>(AiTaskState.Idle)
     val snapSplitState: StateFlow<AiTaskState<SnapSplitBatchResult>> = _snapSplitState.asStateFlow()
@@ -405,6 +412,74 @@ class AiViewModel : ViewModel() {
         }
     }
 
+    fun analyzeCoverPhotoForListingForm(
+        photoRef: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        priceText: String,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        categorySelection: CategorySelection = CategorySelection(),
+        countryCode: String = ""
+    ) {
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _listingAnalysisState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _listingAnalysisState.value = AiTaskState.Loading
+            var decoded: Bitmap? = null
+            try {
+                decoded = withContext(Dispatchers.IO) {
+                    MediaPickerUtils.decodeBitmapFromDataUri(photoRef)
+                }
+                if (decoded == null) {
+                    _listingAnalysisState.value = AiTaskState.Error("Unable to decode selected cover photo for AI analysis.")
+                    return@launch
+                }
+                val analysis = aiService.scoreAndAnalyzeListing(
+                    title = title,
+                    description = description,
+                    category = category,
+                    priceText = priceText,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    countryName = countryName,
+                    photoBitmap = decoded,
+                    categorySelection = categorySelection,
+                    countryCode = countryCode
+                )
+                _listingAnalysisState.value = AiTaskState.Success(analysis)
+                if (analysis.detectedCondition.isNotBlank() &&
+                    CategoryAttributeRegistry.supportsProductCondition(analysis.suggestedCategory, categorySelection)
+                ) {
+                    _visualConditionState.value = AiTaskState.Success(
+                        VisualConditionAssessment(
+                            detectedCondition = analysis.detectedCondition,
+                            looksBrandNew = analysis.looksBrandNew ?: (analysis.detectedCondition == "New"),
+                            confidence = "HIGH",
+                            evidence = analysis.visualConditionEvidence.ifBlank {
+                                "Visual AI assessed photo condition as ${analysis.detectedCondition}."
+                            }
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Listing analysis timed out", e)
+                _listingAnalysisState.value = AiTaskState.Error("Listing analysis timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Listing analysis failed", e)
+                _listingAnalysisState.value = AiTaskState.Error(e.localizedMessage ?: "Listing analysis failed.")
+            } finally {
+                decoded?.let { if (!it.isRecycled) it.recycle() }
+            }
+        }
+    }
+
     fun clearListingAnalysis() {
         _listingAnalysisState.value = AiTaskState.Idle
     }
@@ -445,6 +520,58 @@ class AiViewModel : ViewModel() {
             } catch (e: Exception) {
                 Log.e(TAG, "Visual condition check failed", e)
                 _visualConditionState.value = AiTaskState.Error(e.localizedMessage ?: "Visual condition check failed.")
+            }
+        }
+    }
+
+    fun inspectPhotoConditionFromRefs(
+        photoRefs: List<String>,
+        photoKey: String,
+        selectedCondition: String = "",
+        title: String = "",
+        description: String = "",
+        sellerOverrideNote: String = ""
+    ) {
+        if (photoRefs.isEmpty()) {
+            _visualConditionState.value = AiTaskState.Error("Add at least one photo first so Visual AI can inspect condition.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _visualConditionState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _visualConditionState.value = AiTaskState.Loading
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                withContext(Dispatchers.IO) {
+                    photoRefs.take(3).forEach { ref ->
+                        MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                    }
+                }
+                if (bitmaps.isEmpty()) {
+                    _visualConditionState.value = AiTaskState.Error("Unable to decode uploaded photo for visual inspection.")
+                    return@launch
+                }
+                val assessment = aiService.inspectPhotoConditionAndWording(
+                    photoBitmaps = bitmaps,
+                    photoKey = photoKey,
+                    selectedCondition = selectedCondition,
+                    title = title,
+                    description = description,
+                    sellerOverrideNote = sellerOverrideNote
+                )
+                _visualConditionState.value = AiTaskState.Success(assessment)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Visual condition check timed out", e)
+                _visualConditionState.value = AiTaskState.Error("Visual condition check timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Visual condition check failed", e)
+                _visualConditionState.value = AiTaskState.Error(e.localizedMessage ?: "Visual condition check failed.")
+            } finally {
+                bitmaps.forEach { if (!it.isRecycled) it.recycle() }
             }
         }
     }
@@ -529,6 +656,83 @@ class AiViewModel : ViewModel() {
         }
     }
 
+    fun runDuplicateAndSafetyCheckFromRef(
+        photoRef: String?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        existingListings: List<Listing>,
+        editingListingId: String? = null,
+        selectedCondition: String = "",
+        sellerOverrideNote: String = ""
+    ) {
+        if (title.trim().length < 3) {
+            _listingSafetyState.value = AiTaskState.Error("Add a title first before checking for duplicates.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            runDuplicateAndSafetyCheck(
+                title = title,
+                description = description,
+                category = category,
+                price = price,
+                currencyCode = currencyCode,
+                existingListings = existingListings,
+                editingListingId = editingListingId,
+                selectedCondition = selectedCondition,
+                photoBitmap = null,
+                sellerOverrideNote = sellerOverrideNote
+            )
+            return
+        }
+        viewModelScope.launch {
+            _listingSafetyState.value = AiTaskState.Loading
+            var decoded: Bitmap? = null
+            try {
+                decoded = if (!photoRef.isNullOrBlank()) {
+                    withContext(Dispatchers.IO) { MediaPickerUtils.decodeBitmapFromDataUri(photoRef) }
+                } else null
+                val result = aiService.checkDuplicateAndSafetyRisk(
+                    title = title,
+                    description = description,
+                    category = category,
+                    price = price,
+                    currencyCode = currencyCode,
+                    existingListings = existingListings,
+                    editingListingId = editingListingId,
+                    selectedCondition = selectedCondition,
+                    photoBitmap = decoded,
+                    sellerOverrideNote = sellerOverrideNote
+                )
+                _listingSafetyState.value = AiTaskState.Success(result)
+                if (decoded != null && result.visualDetectedCondition.isNotBlank()) {
+                    _visualConditionState.value = AiTaskState.Success(
+                        VisualConditionAssessment(
+                            detectedCondition = result.visualDetectedCondition,
+                            looksBrandNew = result.visualDetectedCondition == "New" && !result.visualConditionMismatch,
+                            confidence = "HIGH",
+                            evidence = result.visualEvidence.ifBlank {
+                                "Visual AI assessed cover photo as ${result.visualDetectedCondition}."
+                            }
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Listing safety check timed out", e)
+                _listingSafetyState.value = AiTaskState.Error("Safety check timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Listing safety check failed", e)
+                _listingSafetyState.value = AiTaskState.Error(e.localizedMessage ?: "Safety check failed.")
+            } finally {
+                decoded?.let { if (!it.isRecycled) it.recycle() }
+            }
+        }
+    }
+
     fun clearListingSafetyCheck() {
         _listingSafetyState.value = AiTaskState.Idle
     }
@@ -574,8 +778,10 @@ class AiViewModel : ViewModel() {
             }
             val bitmaps = mutableListOf<Bitmap>()
             try {
-                photoRefs.take(5).forEach { ref ->
-                    MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                withContext(Dispatchers.IO) {
+                    photoRefs.take(5).forEach { ref ->
+                        MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                    }
                 }
                 if (bitmaps.isEmpty()) {
                     _photoAssistanceState.value = AiTaskState.Error("On-device checks finished, but no photos could be decoded for AI review.")
@@ -638,6 +844,46 @@ class AiViewModel : ViewModel() {
             recentListingsLast24hCount = recentListingsLast24hCount,
             comparableMedianPrice = comparableMedianPrice
         )
+    }
+
+    suspend fun evaluatePublishModerationFromRef(
+        photoRef: String?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        existingListings: List<Listing>,
+        editingListingId: String? = null,
+        selectedCondition: String = "",
+        sellerOverrideNote: String = "",
+        unconfirmedVisualMismatch: Boolean = false,
+        recentListingsLast24hCount: Int = 0,
+        comparableMedianPrice: Double? = null
+    ): ModerationTriageOutcome {
+        var decoded: Bitmap? = null
+        return try {
+            decoded = if (!photoRef.isNullOrBlank()) {
+                withContext(Dispatchers.IO) { MediaPickerUtils.decodeBitmapFromDataUri(photoRef) }
+            } else null
+            evaluatePublishModeration(
+                title = title,
+                description = description,
+                category = category,
+                price = price,
+                currencyCode = currencyCode,
+                existingListings = existingListings,
+                editingListingId = editingListingId,
+                selectedCondition = selectedCondition,
+                photoBitmap = decoded,
+                sellerOverrideNote = sellerOverrideNote,
+                unconfirmedVisualMismatch = unconfirmedVisualMismatch,
+                recentListingsLast24hCount = recentListingsLast24hCount,
+                comparableMedianPrice = comparableMedianPrice
+            )
+        } finally {
+            decoded?.let { if (!it.isRecycled) it.recycle() }
+        }
     }
 
     fun analyzeDocumentOrPhoto(
@@ -1088,8 +1334,126 @@ class AiViewModel : ViewModel() {
         }
     }
 
+    fun estimateItemFairMarketPriceFromRefs(
+        title: String,
+        description: String,
+        category: ListingCategory,
+        claimedCondition: String = "",
+        locationLabel: String = "",
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        photoRefs: List<String> = emptyList(),
+        localComparableSummary: String = ""
+    ) {
+        if (title.isBlank() && description.isBlank() && photoRefs.isEmpty()) {
+            _itemValuationState.value = AiTaskState.Error("Add a title, description, or photo to estimate a fair price.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _itemValuationState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _itemValuationState.value = AiTaskState.Loading
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                withContext(Dispatchers.IO) {
+                    photoRefs.take(3).forEach { ref ->
+                        MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                    }
+                }
+                val estimate = aiService.evaluateItemFairMarketPrice(
+                    title = title,
+                    description = description,
+                    category = category,
+                    claimedCondition = claimedCondition,
+                    locationLabel = locationLabel,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    photoBitmaps = bitmaps,
+                    localComparableSummary = localComparableSummary
+                )
+                _itemValuationState.value = AiTaskState.Success(estimate)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Item valuation timed out", e)
+                _itemValuationState.value = AiTaskState.Error("Price estimation timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Item valuation failed", e)
+                _itemValuationState.value = AiTaskState.Error(e.localizedMessage ?: "Price estimation failed.")
+            } finally {
+                bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            }
+        }
+    }
+
     fun clearItemValuation() {
         _itemValuationState.value = AiTaskState.Idle
+    }
+
+    fun generateListingDescriptionFromRefs(
+        title: String,
+        existingDescription: String,
+        sellerNotes: String = "",
+        category: ListingCategory,
+        categorySelection: CategorySelection = CategorySelection(),
+        claimedCondition: String = "",
+        tone: ListingDescriptionTone = ListingDescriptionTone.BALANCED,
+        countryCode: String = MarketplaceRegions.defaultCountryCode(),
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        photoRefs: List<String> = emptyList()
+    ) {
+        if (title.isBlank() && existingDescription.isBlank() && sellerNotes.isBlank() && photoRefs.isEmpty()) {
+            _listingDescriptionState.value = AiTaskState.Error("Add a photo, headline, or brief notes first.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _listingDescriptionState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _listingDescriptionState.value = AiTaskState.Loading
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                withContext(Dispatchers.IO) {
+                    photoRefs.take(3).forEach { ref ->
+                        MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                    }
+                }
+                val draft = aiService.generateListingDescription(
+                    title = title,
+                    existingDescription = existingDescription,
+                    sellerNotes = sellerNotes,
+                    category = category,
+                    categorySelection = categorySelection,
+                    claimedCondition = claimedCondition,
+                    tone = tone,
+                    countryCode = countryCode,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    photoBitmaps = bitmaps
+                )
+                _listingDescriptionState.value = AiTaskState.Success(draft)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Listing description generation timed out", e)
+                _listingDescriptionState.value = AiTaskState.Error("Description generation timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Listing description generation failed", e)
+                _listingDescriptionState.value = AiTaskState.Error(e.localizedMessage ?: "Description generation failed.")
+            } finally {
+                bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            }
+        }
+    }
+
+    fun clearListingDescription() {
+        _listingDescriptionState.value = AiTaskState.Idle
     }
 
     fun runSnapAndSplit(
@@ -1126,6 +1490,56 @@ class AiViewModel : ViewModel() {
             } catch (e: Exception) {
                 Log.e(TAG, "Snap & Split failed", e)
                 _snapSplitState.value = AiTaskState.Error(e.localizedMessage ?: "Snap & Split could not group those photos.")
+            }
+        }
+    }
+
+    fun runSnapAndSplitFromRefs(
+        photoRefs: List<String>,
+        countryName: String = MarketplaceRegions.defaultCountry().name,
+        currencyCode: String = MarketplaceRegions.defaultCountry().currencyCode,
+        currencySymbol: String = MarketplaceRegions.defaultCountry().currencySymbol,
+        locationLabel: String = ""
+    ) {
+        if (photoRefs.isEmpty()) {
+            _snapSplitState.value = AiTaskState.Error("Pick up to 10 photos to group into separate drafts.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _snapSplitState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        viewModelScope.launch {
+            _snapSplitState.value = AiTaskState.Loading
+            val bitmaps = mutableListOf<Bitmap>()
+            try {
+                withContext(Dispatchers.IO) {
+                    photoRefs.take(10).forEach { ref ->
+                        MediaPickerUtils.decodeBitmapFromDataUri(ref)?.let { bitmaps += it }
+                    }
+                }
+                if (bitmaps.isEmpty()) {
+                    _snapSplitState.value = AiTaskState.Error("Unable to decode selected photos.")
+                    return@launch
+                }
+                val result = aiService.snapAndSplitListings(
+                    photoBitmaps = bitmaps,
+                    countryName = countryName,
+                    currencyCode = currencyCode,
+                    currencySymbol = currencySymbol,
+                    locationLabel = locationLabel
+                )
+                _snapSplitState.value = AiTaskState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Snap & Split timed out", e)
+                _snapSplitState.value = AiTaskState.Error("Snap & Split timed out. Try fewer photos or retry.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Snap & Split failed", e)
+                _snapSplitState.value = AiTaskState.Error(e.localizedMessage ?: "Snap & Split could not group those photos.")
+            } finally {
+                bitmaps.forEach { if (!it.isRecycled) it.recycle() }
             }
         }
     }

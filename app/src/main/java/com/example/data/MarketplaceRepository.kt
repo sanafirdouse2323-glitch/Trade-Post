@@ -1942,12 +1942,12 @@ class MarketplaceRepository(
                 EscrowStatus.DISPUTED.name
             )
             val ordersSnap = db.collection("orders")
-                .whereEqualTo("listingId", listingId)
                 .whereArrayContains("participantUids", uid)
                 .get()
                 .await()
             val hasActiveOrder = ordersSnap.documents.any { doc ->
-                doc.getString("status") in activeStatuses
+                doc.getString("listingId") == listingId &&
+                    doc.getString("status") in activeStatuses
             }
             require(!hasActiveOrder) {
                 "Cannot delete listing while a Safe-Meetup order is active or disputed."
@@ -3197,12 +3197,15 @@ class MarketplaceRepository(
                 otherRefs += sellerRef
             }
 
-            for (chunk in mediaRefs.distinctBy { it.path }.chunked(400)) {
+            val distinctMediaRefs = mediaRefs.distinctBy { it.path }
+            val mediaPaths = distinctMediaRefs.mapTo(HashSet()) { it.path }
+            for (chunk in distinctMediaRefs.chunked(400)) {
                 val batch = db.batch()
                 chunk.forEach { batch.delete(it) }
                 batch.commit().await()
             }
-            for (chunk in otherRefs.distinctBy { it.path }.chunked(400)) {
+            val remainingOtherRefs = otherRefs.distinctBy { it.path }.filterNot { it.path in mediaPaths }
+            for (chunk in remainingOtherRefs.chunked(400)) {
                 val batch = db.batch()
                 chunk.forEach { batch.delete(it) }
                 batch.commit().await()

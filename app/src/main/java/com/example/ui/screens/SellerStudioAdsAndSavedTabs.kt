@@ -233,7 +233,7 @@ internal fun SellerStudioMyAdsTab(
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(MyAdsStatusFilter.entries) { filter ->
+                    items(MyAdsStatusFilter.entries, key = { it.name }) { filter ->
                         val count = filterCounts[filter] ?: 0
                         FilterChip(
                             selected = statusFilter == filter,

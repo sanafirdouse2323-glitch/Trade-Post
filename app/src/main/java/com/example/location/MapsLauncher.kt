@@ -87,13 +87,22 @@ object MapsLauncher {
         url: String,
         onError: (String) -> Unit = {}
     ) {
+        val trimmed = url.trim()
+        val parsed = runCatching { Uri.parse(trimmed) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        val host = parsed?.host
+        if (parsed == null || (scheme != "https" && scheme != "http") || host.isNullOrBlank()) {
+            Log.w(TAG, "Blocked invalid or unsupported URL scheme: $trimmed")
+            onError("Invalid or unsupported web link.")
+            return
+        }
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
         } catch (e: Exception) {
-            Log.e(TAG, "Unable to open URL: $url", e)
+            Log.e(TAG, "Unable to open URL: $trimmed", e)
             onError(e.localizedMessage ?: "Unable to open link.")
         }
     }

@@ -63,6 +63,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.ai.AiListingAnalysis
 import com.example.ai.ItemValuationEstimate
+import com.example.ai.ListingDescriptionDraft
+import com.example.ai.ListingDescriptionTone
 import com.example.ai.ListingSafetyCheckResult
 import com.example.ai.LoadedDocumentBytes
 import com.example.ai.MediaPickerUtils
@@ -92,6 +94,7 @@ import com.example.model.VisualConditionAssessment
 import com.example.model.formatEditablePrice
 import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFormSelector
+import com.example.ui.components.PostListingAiDescriptionCard
 import com.example.ui.components.PostListingAiValuationCard
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
@@ -404,6 +407,83 @@ fun PostListingScreen(
         countryName: String,
         bitmap: Bitmap?,
         doc: LoadedDocumentBytes?
+    ) -> Unit)? = null,
+    listingDescriptionState: AiTaskState<ListingDescriptionDraft> = AiTaskState.Idle,
+    onGenerateListingDescription: ((
+        title: String,
+        existingDescription: String,
+        sellerNotes: String,
+        category: ListingCategory,
+        categorySelection: CategorySelection,
+        condition: String,
+        tone: ListingDescriptionTone,
+        countryCode: String,
+        countryName: String,
+        currencyCode: String,
+        photoRefs: List<String>
+    ) -> Unit)? = null,
+    onClearListingDescription: () -> Unit = {},
+    onEstimateItemFairPriceFromRefs: ((
+        title: String,
+        description: String,
+        category: ListingCategory,
+        condition: String,
+        locationLabel: String,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String,
+        photoRefs: List<String>,
+        localComparableSummary: String
+    ) -> Unit)? = null,
+    onInspectPhotoConditionFromRefs: ((
+        photoRefs: List<String>,
+        photoKey: String,
+        condition: String,
+        title: String,
+        description: String,
+        overrideNote: String
+    ) -> Unit)? = null,
+    onAnalyzeCoverPhotoFromRef: ((
+        photoRef: String,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        categorySelection: CategorySelection,
+        countryCode: String,
+        priceText: String,
+        currencyCode: String,
+        currencySymbol: String,
+        countryName: String
+    ) -> Unit)? = null,
+    onCheckSafetyAndDuplicatesFromRef: ((
+        photoRef: String?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        editingId: String?,
+        condition: String,
+        overrideNote: String
+    ) -> Unit)? = null,
+    onEvaluatePublishModerationFromRef: (suspend (
+        photoRef: String?,
+        title: String,
+        description: String,
+        category: ListingCategory,
+        price: Double,
+        currencyCode: String,
+        editingId: String?,
+        condition: String,
+        overrideNote: String,
+        unconfirmedMismatch: Boolean
+    ) -> ModerationTriageOutcome)? = null,
+    onRunSnapAndSplitFromRefs: ((
+        photoRefs: List<String>,
+        countryName: String,
+        currencyCode: String,
+        currencySymbol: String,
+        locationLabel: String
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -564,6 +644,19 @@ fun PostListingScreen(
         val coverRef = photoUrls.firstOrNull() ?: return
         val key = "${photoUrls.size}:${coverRef.hashCode()}"
         if (!forceReInspect && lastAutoInspectedPhotoKey == key) return
+        val fromRefs = onInspectPhotoConditionFromRefs
+        if (fromRefs != null) {
+            lastAutoInspectedPhotoKey = key
+            fromRefs(
+                photoUrls.take(3),
+                key,
+                condition,
+                title,
+                description,
+                conditionOverrideNote
+            )
+            return
+        }
         scope.launch {
             val bitmaps = photoUrls.take(3).mapNotNull { ref ->
                 MediaPickerUtils.decodeBitmapFromDataUri(ref)
@@ -885,17 +978,26 @@ fun PostListingScreen(
     // Auto-run safety check when entering Preview step if title is valid and check is idle
     LaunchedEffect(currentStep) {
         if (currentStep == 4 && !titleInvalid && listingSafetyState is AiTaskState.Idle) {
-            val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
-            val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
-            if (runWithPhoto != null) {
-                runWithPhoto(
+            val safetyFromRef = onCheckSafetyAndDuplicatesFromRef
+            if (safetyFromRef != null) {
+                safetyFromRef(
+                    photoUrls.firstOrNull(),
                     title, description, category, parsedPrice, activeCurrencyCode,
-                    existingListing?.id, condition, firstBmp, conditionOverrideNote
+                    existingListing?.id, condition, conditionOverrideNote
                 )
             } else {
-                onCheckSafetyAndDuplicates(
-                    title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
-                )
+                val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+                val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
+                if (runWithPhoto != null) {
+                    runWithPhoto(
+                        title, description, category, parsedPrice, activeCurrencyCode,
+                        existingListing?.id, condition, firstBmp, conditionOverrideNote
+                    )
+                } else {
+                    onCheckSafetyAndDuplicates(
+                        title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
+                    )
+                }
             }
         }
     }
@@ -1029,8 +1131,9 @@ fun PostListingScreen(
     }
 
     fun submitListing(forceOneTime: Boolean) {
+        val evaluatorFromRef = onEvaluatePublishModerationFromRef
         val evaluator = onEvaluatePublishModeration
-        if (evaluator == null) {
+        if (evaluatorFromRef == null && evaluator == null) {
             dispatchListingSubmission(forceOneTime, null)
             return
         }
@@ -1038,19 +1141,34 @@ fun PostListingScreen(
         scope.launch {
             isEvaluatingPublish = true
             try {
-                val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
-                val outcome = evaluator(
-                    title,
-                    description,
-                    category,
-                    parsedPrice,
-                    activeCurrencyCode,
-                    existingListing?.id,
-                    condition,
-                    firstBmp,
-                    conditionOverrideNote,
-                    hasUnconfirmedVisualMismatch
-                )
+                val outcome = if (evaluatorFromRef != null) {
+                    evaluatorFromRef(
+                        photoUrls.firstOrNull(),
+                        title,
+                        description,
+                        category,
+                        parsedPrice,
+                        activeCurrencyCode,
+                        existingListing?.id,
+                        condition,
+                        conditionOverrideNote,
+                        hasUnconfirmedVisualMismatch
+                    )
+                } else {
+                    val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+                    evaluator!!.invoke(
+                        title,
+                        description,
+                        category,
+                        parsedPrice,
+                        activeCurrencyCode,
+                        existingListing?.id,
+                        condition,
+                        firstBmp,
+                        conditionOverrideNote,
+                        hasUnconfirmedVisualMismatch
+                    )
+                }
                 dispatchListingSubmission(forceOneTime, outcome)
             } finally {
                 isEvaluatingPublish = false
@@ -1275,14 +1393,32 @@ fun PostListingScreen(
                         onMovePhotoRight = { idx -> movePhoto(idx, idx + 1) },
                         onSetCoverPhoto = { idx -> movePhoto(idx, 0) },
                         onAutoFillFromFirstPhoto = {
-                            scope.launch {
-                                val firstRef = photoUrls.firstOrNull() ?: return@launch
-                                val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
-                                if (bmp != null) {
-                                    aiPickerError = null
-                                    triggerAiAnalysis(bmp, null)
-                                } else {
-                                    aiPickerError = "Unable to decode selected cover photo for AI analysis."
+                            val firstRef = photoUrls.firstOrNull()
+                            val analyzeFromRef = onAnalyzeCoverPhotoFromRef
+                            if (firstRef != null && analyzeFromRef != null) {
+                                aiPickerError = null
+                                analyzeFromRef(
+                                    firstRef,
+                                    title,
+                                    description,
+                                    category,
+                                    categorySelection,
+                                    regionSelection.countryCode,
+                                    priceText,
+                                    activeCurrencyCode,
+                                    activeCurrencySymbol,
+                                    activeCountryName
+                                )
+                            } else {
+                                scope.launch {
+                                    val ref = photoUrls.firstOrNull() ?: return@launch
+                                    val bmp = MediaPickerUtils.decodeBitmapFromDataUri(ref)
+                                    if (bmp != null) {
+                                        aiPickerError = null
+                                        triggerAiAnalysis(bmp, null)
+                                    } else {
+                                        aiPickerError = "Unable to decode selected cover photo for AI analysis."
+                                    }
                                 }
                             }
                         },
@@ -1463,6 +1599,126 @@ fun PostListingScreen(
                                     .fillMaxWidth()
                                     .testTag("post_description_input")
                             )
+                            val priceGuidance = remember(
+                                category,
+                                activeCurrencyCode,
+                                categorySelection.level2,
+                                condition,
+                                existingListing?.id,
+                                comparablePriceGuidanceFor
+                            ) {
+                                comparablePriceGuidanceFor?.invoke(
+                                    category,
+                                    activeCurrencyCode,
+                                    categorySelection.level2,
+                                    condition,
+                                    existingListing?.id
+                                )
+                            }
+                            fun triggerFairPriceValuation(
+                                titleOverride: String = title,
+                                descOverride: String = description,
+                                condOverride: String = condition
+                            ) {
+                                val compSummary = if (priceGuidance != null && priceGuidance.isReliable && priceGuidance.medianPrice != null) {
+                                    "Median ${MarketplaceRegions.formatCurrencyAmount(priceGuidance.medianPrice, priceGuidance.currencyCode, regionSelection.countryCode)} across ${priceGuidance.sampleCount} local listings"
+                                } else ""
+                                val fromRefs = onEstimateItemFairPriceFromRefs
+                                if (fromRefs != null) {
+                                    fromRefs(
+                                        titleOverride,
+                                        descOverride,
+                                        category,
+                                        condOverride,
+                                        locationName,
+                                        activeCountryName,
+                                        activeCurrencyCode,
+                                        activeCurrencySymbol,
+                                        photoUrls.take(3),
+                                        compSummary
+                                    )
+                                } else {
+                                    scope.launch {
+                                        val decodedBitmaps = photoUrls.take(3).mapNotNull { ref ->
+                                            MediaPickerUtils.decodeBitmapFromDataUri(ref)
+                                        }
+                                        onEstimateItemFairPrice(
+                                            titleOverride,
+                                            descOverride,
+                                            category,
+                                            condOverride,
+                                            locationName,
+                                            activeCountryName,
+                                            activeCurrencyCode,
+                                            activeCurrencySymbol,
+                                            decodedBitmaps,
+                                            compSummary
+                                        )
+                                    }
+                                }
+                            }
+                            if (onGenerateListingDescription != null) {
+                                PostListingAiDescriptionCard(
+                                    photoCount = photoUrls.size,
+                                    hasDetails = title.isNotBlank() || description.isNotBlank(),
+                                    hasExistingDescription = description.isNotBlank(),
+                                    descriptionState = listingDescriptionState,
+                                    onGenerateDescription = { tone, notes ->
+                                        onGenerateListingDescription(
+                                            title,
+                                            description,
+                                            notes,
+                                            category,
+                                            categorySelection,
+                                            condition,
+                                            tone,
+                                            regionSelection.countryCode,
+                                            activeCountryName,
+                                            activeCurrencyCode,
+                                            photoUrls.take(3)
+                                        )
+                                    },
+                                    onApplyDescriptionDraft = { draft, alsoEstimatePrice ->
+                                        val nextTitle = if (draft.headline.isNotBlank()) draft.headline.take(100) else title
+                                        val nextDesc = if (draft.description.isNotBlank()) draft.description.take(1000) else description
+                                        title = nextTitle
+                                        description = nextDesc
+                                        if (draft.suggestedTags.isNotEmpty()) {
+                                            tagsText = (parsedTags + draft.suggestedTags)
+                                                .map { it.trim() }
+                                                .filter { it.isNotBlank() }
+                                                .distinct()
+                                                .take(8)
+                                                .joinToString(", ")
+                                        }
+                                        var nextCond = condition
+                                        if (draft.detectedCondition.isNotBlank() &&
+                                            CategoryAttributeRegistry.supportsProductCondition(category, categorySelection)
+                                        ) {
+                                            nextCond = draft.detectedCondition
+                                            condition = draft.detectedCondition
+                                            attributesMap["condition"] = draft.detectedCondition
+                                            confirmConditionOverride = false
+                                        }
+                                        applyExtraAiFields(
+                                            draft.extractedSpecs,
+                                            CarryabilityTier.NONE,
+                                            ""
+                                        )
+                                        if (alsoEstimatePrice) {
+                                            if (priceType == PriceType.FREE) {
+                                                priceType = PriceType.NEGOTIABLE
+                                            }
+                                            triggerFairPriceValuation(
+                                                titleOverride = nextTitle,
+                                                descOverride = nextDesc,
+                                                condOverride = nextCond
+                                            )
+                                        }
+                                    },
+                                    onClearDescription = onClearListingDescription
+                                )
+                            }
                             Text(
                                 text = if (category == ListingCategory.SERVICES) "Quote & Rate Format" else "Price Format",
                                 style = MaterialTheme.typography.labelLarge
@@ -1514,22 +1770,6 @@ fun PostListingScreen(
                                         .fillMaxWidth()
                                         .testTag("post_price_input")
                                 )
-                                val priceGuidance = remember(
-                                    category,
-                                    activeCurrencyCode,
-                                    categorySelection.level2,
-                                    condition,
-                                    existingListing?.id,
-                                    comparablePriceGuidanceFor
-                                ) {
-                                    comparablePriceGuidanceFor?.invoke(
-                                        category,
-                                        activeCurrencyCode,
-                                        categorySelection.level2,
-                                        condition,
-                                        existingListing?.id
-                                    )
-                                }
                                 if (priceGuidance != null) {
                                     ComparablePriceGuidanceCard(
                                         guidance = priceGuidance,
@@ -1545,28 +1785,7 @@ fun PostListingScreen(
                                     currencyCode = activeCurrencyCode,
                                     countryCode = regionSelection.countryCode,
                                     valuationState = itemValuationState,
-                                    onEstimatePriceClick = {
-                                        scope.launch {
-                                            val decodedBitmaps = photoUrls.take(3).mapNotNull { ref ->
-                                                MediaPickerUtils.decodeBitmapFromDataUri(ref)
-                                            }
-                                            val compSummary = if (priceGuidance != null && priceGuidance.isReliable && priceGuidance.medianPrice != null) {
-                                                "Median ${MarketplaceRegions.formatCurrencyAmount(priceGuidance.medianPrice, priceGuidance.currencyCode, regionSelection.countryCode)} across ${priceGuidance.sampleCount} local listings"
-                                            } else ""
-                                            onEstimateItemFairPrice(
-                                                title,
-                                                description,
-                                                category,
-                                                condition,
-                                                locationName,
-                                                activeCountryName,
-                                                activeCurrencyCode,
-                                                activeCurrencySymbol,
-                                                decodedBitmaps,
-                                                compSummary
-                                            )
-                                        }
-                                    },
+                                    onEstimatePriceClick = { triggerFairPriceValuation() },
                                     onApplySuggestedPrice = { suggested ->
                                         priceText = formatEditablePrice(suggested)
                                     },
@@ -1747,18 +1966,27 @@ fun PostListingScreen(
                         onSelectExpiryDays = { expiryDays = it },
                         safetyState = listingSafetyState,
                         onRunSafetyCheck = {
-                            scope.launch {
-                                val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
-                                val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
-                                if (runWithPhoto != null) {
-                                    runWithPhoto(
-                                        title, description, category, parsedPrice, activeCurrencyCode,
-                                        existingListing?.id, condition, firstBmp, conditionOverrideNote
-                                    )
-                                } else {
-                                    onCheckSafetyAndDuplicates(
-                                        title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
-                                    )
+                            val safetyFromRef = onCheckSafetyAndDuplicatesFromRef
+                            if (safetyFromRef != null) {
+                                safetyFromRef(
+                                    photoUrls.firstOrNull(),
+                                    title, description, category, parsedPrice, activeCurrencyCode,
+                                    existingListing?.id, condition, conditionOverrideNote
+                                )
+                            } else {
+                                scope.launch {
+                                    val firstBmp = photoUrls.firstOrNull()?.let { MediaPickerUtils.decodeBitmapFromDataUri(it) }
+                                    val runWithPhoto = onCheckSafetyAndDuplicatesWithPhoto
+                                    if (runWithPhoto != null) {
+                                        runWithPhoto(
+                                            title, description, category, parsedPrice, activeCurrencyCode,
+                                            existingListing?.id, condition, firstBmp, conditionOverrideNote
+                                        )
+                                    } else {
+                                        onCheckSafetyAndDuplicates(
+                                            title, description, category, parsedPrice, activeCurrencyCode, existingListing?.id
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -1853,6 +2081,7 @@ fun PostListingScreen(
             locationLabel = locationName.ifBlank { regionSelection.locationName },
             onDismiss = { showSnapSplitDialog = false },
             onRunSnapAndSplit = onRunSnapAndSplit,
+            onRunSnapAndSplitFromRefs = onRunSnapAndSplitFromRefs,
             onClearSnapSplit = onClearSnapSplit,
             onApplySingleDraftToForm = { req ->
                 title = req.title
@@ -1866,7 +2095,7 @@ fun PostListingScreen(
                 photoUrls.addAll(req.photoUrls.take(5))
                 attributesMap.clear()
                 req.extractedSpecs.forEach { (k, v) ->
-                    if (attributesMap.size < 8) attributesMap[k] = v
+                    if (attributesMap.size < 16) attributesMap[k] = v
                 }
                 if (req.condition.isNotBlank()) attributesMap["condition"] = req.condition
                 tagsText = req.tags.joinToString(", ")

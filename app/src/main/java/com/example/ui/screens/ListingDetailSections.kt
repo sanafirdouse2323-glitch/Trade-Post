@@ -276,7 +276,7 @@ fun ListingPhotoGalleryCard(
 
                 if (photos.size > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemsIndexed(photos) { idx, photo ->
+                        itemsIndexed(photos, key = { idx, photo -> "${idx}_${photo.take(40)}" }) { idx, photo ->
                             val isSelected = idx == currentIdx
                             AsyncImage(
                                 model = MediaPickerUtils.decodeDisplayModel(photo),

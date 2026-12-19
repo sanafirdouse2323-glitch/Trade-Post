@@ -495,6 +495,7 @@ internal fun PostListingRoute(
         aiViewModel.clearListingSafetyCheck()
         aiViewModel.clearPhotoAssistance()
         aiViewModel.clearItemValuation()
+        aiViewModel.clearListingDescription()
         aiViewModel.clearSnapSplit()
     }
     DisposableEffect(Unit) {
@@ -504,6 +505,7 @@ internal fun PostListingRoute(
             aiViewModel.clearListingSafetyCheck()
             aiViewModel.clearPhotoAssistance()
             aiViewModel.clearItemValuation()
+            aiViewModel.clearListingDescription()
             aiViewModel.clearSnapSplit()
         }
     }
@@ -520,10 +522,13 @@ internal fun PostListingRoute(
     val onDevicePhotoReports by aiViewModel.onDevicePhotoReportsState.collectAsStateWithLifecycle()
     val photoAssistanceState by aiViewModel.photoAssistanceState.collectAsStateWithLifecycle()
     val itemValuationState by aiViewModel.itemValuationState.collectAsStateWithLifecycle()
+    val listingDescriptionState by aiViewModel.listingDescriptionState.collectAsStateWithLifecycle()
     val snapSplitState by aiViewModel.snapSplitState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
-        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+    val allActive = remember(activeListingsState) {
+        (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
+            it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+        }
     }
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
     val existing = if (editId != null) myList.firstOrNull { it.id == editId } else null
@@ -963,7 +968,56 @@ internal fun PostListingRoute(
                 onSuccess = onBack
             )
         },
-        existingGarageSaleTags = existingGarageSaleTags
+        existingGarageSaleTags = existingGarageSaleTags,
+        listingDescriptionState = listingDescriptionState,
+        onGenerateListingDescription = aiViewModel::generateListingDescriptionFromRefs,
+        onClearListingDescription = aiViewModel::clearListingDescription,
+        onEstimateItemFairPriceFromRefs = aiViewModel::estimateItemFairMarketPriceFromRefs,
+        onInspectPhotoConditionFromRefs = aiViewModel::inspectPhotoConditionFromRefs,
+        onAnalyzeCoverPhotoFromRef = { photoRef, t, d, c, sel, cc, p, currCode, currSymbol, countryName ->
+            aiViewModel.analyzeCoverPhotoForListingForm(
+                photoRef = photoRef,
+                title = t,
+                description = d,
+                category = c,
+                priceText = p,
+                currencyCode = currCode,
+                currencySymbol = currSymbol,
+                countryName = countryName,
+                categorySelection = sel,
+                countryCode = cc
+            )
+        },
+        onCheckSafetyAndDuplicatesFromRef = { photoRef, t, d, cat, price, currCode, editingId, cond, note ->
+            aiViewModel.runDuplicateAndSafetyCheckFromRef(
+                photoRef = photoRef,
+                title = t,
+                description = d,
+                category = cat,
+                price = price,
+                currencyCode = currCode,
+                existingListings = allActive,
+                editingListingId = editingId,
+                selectedCondition = cond,
+                sellerOverrideNote = note
+            )
+        },
+        onEvaluatePublishModerationFromRef = { photoRef, t, d, cat, priceVal, curr, edId, cond, ovNote, unconfirmedMismatch ->
+            aiViewModel.evaluatePublishModerationFromRef(
+                photoRef = photoRef,
+                title = t,
+                description = d,
+                category = cat,
+                price = priceVal,
+                currencyCode = curr,
+                existingListings = allActive,
+                editingListingId = edId,
+                selectedCondition = cond,
+                sellerOverrideNote = ovNote,
+                unconfirmedVisualMismatch = unconfirmedMismatch
+            )
+        },
+        onRunSnapAndSplitFromRefs = aiViewModel::runSnapAndSplitFromRefs
     )
 }
 
@@ -1255,8 +1309,10 @@ internal fun AiStudioRoute(
     val sortScoreDecideState by aiViewModel.sortScoreDecideState.collectAsStateWithLifecycle()
     val itemValuationState by aiViewModel.itemValuationState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
-        it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+    val allActive = remember(activeListingsState) {
+        (activeListingsState as? UiState.Success)?.data.orEmpty().filter {
+            it.effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.RESERVED)
+        }
     }
     val activeCountryCode = filterState.selectedCountryCode
         ?: mySellerProfile?.countryCode?.ifBlank { null }

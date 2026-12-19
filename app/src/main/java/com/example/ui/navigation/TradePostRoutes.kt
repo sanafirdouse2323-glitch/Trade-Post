@@ -62,9 +62,14 @@ internal fun DiscoverRoute(
     val viewerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
     val availableExtractedSpecChips by viewModel.availableExtractedSpecChips.collectAsStateWithLifecycle()
     val availableGarageSales by viewModel.availableGarageSales.collectAsStateWithLifecycle()
+    val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
+    val allActiveListings = remember(activeListingsState) {
+        (activeListingsState as? UiState.Success)?.data.orEmpty()
+    }
 
     DiscoverScreen(
         listingsState = filteredListingsState,
+        allActiveListings = allActiveListings,
         advertisingCampaigns = advertisingCampaigns,
         viewerProfile = viewerProfile,
         filterState = filterState,
@@ -139,7 +144,9 @@ internal fun BusinessDirectoryRoute(
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
 
-    val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
+    val allActive = remember(activeListingsState) {
+        (activeListingsState as? UiState.Success)?.data.orEmpty()
+    }
     BusinessDirectoryScreen(
         businessesState = activeBusinessesState,
         allActiveListings = allActive,
