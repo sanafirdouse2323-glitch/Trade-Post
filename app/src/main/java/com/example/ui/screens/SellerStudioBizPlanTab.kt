@@ -28,7 +28,9 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
@@ -64,6 +66,7 @@ import com.example.model.BusinessPage
 import com.example.model.CheckoutReceipt
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.EuPolicySection
 import com.example.model.GuestSyncSummary
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
@@ -120,7 +123,8 @@ internal fun SellerStudioBizPlanTab(
     onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
     onPublishAdvertisingCampaign: (String) -> Unit = {},
     onPauseAdvertisingCampaign: (String) -> Unit = {},
-    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> }
+    onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> },
+    onOpenEuCompliance: (EuPolicySection) -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
@@ -268,10 +272,49 @@ internal fun SellerStudioBizPlanTab(
                 }
                 if (businessPage != null) {
                     Text(
-                        text = "${businessPage.businessName} · ${if (businessPage.active) "Public in Directory" else "Hidden"}",
+                        text = buildString {
+                            append(businessPage.businessName)
+                            if (businessPage.establishedLabel.isNotBlank()) append(" · ${businessPage.establishedLabel}")
+                            append(" · ${if (businessPage.active) "Public in Directory" else "Hidden"}")
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
+                    if (businessPage.hasRegistrationDetails) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            if (businessPage.legalEntityType.isNotBlank() || businessPage.registrationNumber.isNotBlank()) {
+                                val meta = listOfNotNull(
+                                    businessPage.legalEntityType.takeIf { it.isNotBlank() },
+                                    businessPage.registrationNumber.takeIf { it.isNotBlank() }?.let { "Reg: $it" }
+                                ).joinToString(" · ")
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (businessPage.vatOrTaxId.isNotBlank()) {
+                                Text(
+                                    text = "VAT / Tax ID: ${businessPage.vatOrTaxId}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (businessPage.businessAddress.isNotBlank()) {
+                                Text(
+                                    text = "Store: ${businessPage.businessAddress}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Add your store address, business registration no., and year established to build buyer trust.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     SeoPreviewCard(
                         slugPrefix = "b",
                         slug = businessPage.seoSlug,
@@ -935,6 +978,28 @@ internal fun SellerStudioBizPlanTab(
                     Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Privacy & AI Notice")
+                }
+                OutlinedButton(
+                    onClick = { onOpenEuCompliance(EuPolicySection.OVERVIEW) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_eu_compliance_hub_button")
+                ) {
+                    Icon(Icons.Filled.Gavel, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Policies, Cookies & Legal Hub")
+                }
+                OutlinedButton(
+                    onClick = { onOpenEuCompliance(EuPolicySection.PAYMENTS_LEMON_SQUEEZY) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_eu_lemon_squeezy_button")
+                ) {
+                    Icon(Icons.Filled.Payment, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Payments & Lemon Squeezy Policy")
                 }
                 OutlinedButton(
                     onClick = onOpenDeleteAccountConfirm,

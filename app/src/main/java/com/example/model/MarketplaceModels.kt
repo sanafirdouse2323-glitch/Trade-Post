@@ -845,6 +845,13 @@ fun formatListingPrice(
     }
 }
 
+enum class PresenceState { ONLINE, OFFLINE, HIDDEN }
+
+data class PresenceStatus(
+    val state: PresenceState,
+    val label: String
+)
+
 fun formatLastSeen(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMillis()): String {
     val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Recently active"
     val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
@@ -857,6 +864,84 @@ fun formatLastSeen(timestamp: Timestamp?, nowMillis: Long = System.currentTimeMi
         hours < 24L -> "Last seen ${hours}h ago"
         days < 30L -> "Last seen ${days}d ago"
         else -> "Active last month"
+    }
+}
+
+fun formatPresenceStatus(
+    timestamp: Timestamp?,
+    showLastSeen: Boolean = true,
+    nowMillis: Long = System.currentTimeMillis()
+): PresenceStatus {
+    if (!showLastSeen) {
+        return PresenceStatus(PresenceState.HIDDEN, "Active status hidden")
+    }
+    val tsMillis = timestamp?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
+        ?: return PresenceStatus(PresenceState.OFFLINE, "Offline")
+    val diffMs = (nowMillis - tsMillis).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = diffMs / 3_600_000L
+    val days = diffMs / 86_400_000L
+    return when {
+        mins < 5L -> PresenceStatus(PresenceState.ONLINE, "Online now")
+        mins < 60L -> PresenceStatus(PresenceState.OFFLINE, "Offline · Last seen ${mins}m ago")
+        hours < 24L -> PresenceStatus(PresenceState.OFFLINE, "Offline · Last seen ${hours}h ago")
+        days < 30L -> PresenceStatus(PresenceState.OFFLINE, "Offline · Last seen ${days}d ago")
+        else -> PresenceStatus(PresenceState.OFFLINE, "Offline · Over 30d ago")
+    }
+}
+
+data class BusinessRegistrationDetails(
+    val businessAddress: String = "",
+    val registrationNumber: String = "",
+    val yearEstablished: String = "",
+    val legalEntityType: String = "",
+    val vatOrTaxId: String = ""
+)
+
+object BusinessRegistrationHelper {
+    val LEGAL_ENTITY_OPTIONS: List<String> = listOf(
+        "Sole Proprietor",
+        "LLC / Ltd. / GmbH",
+        "Partnership",
+        "Retail Store",
+        "Service Business",
+        "Corporation"
+    )
+
+    fun registrationHintForCountry(countryCode: String?): String = when (countryCode?.trim()?.uppercase(Locale.US)) {
+        "DE" -> "Handelsregister / Gewerbe (e.g. HRB 123456)"
+        "GB" -> "Companies House No. (e.g. 12345678)"
+        "US" -> "EIN or State Business Reg. No."
+        "NL" -> "KvK Number (8 digits)"
+        "SE" -> "Organisationsnummer (e.g. 556000-0000)"
+        "NO" -> "Brønnøysund Org.nr (9 digits)"
+        "FI" -> "YTJ Business ID / Y-tunnus"
+        "DK" -> "CVR Number (8 digits)"
+        "FR" -> "SIREN / SIRET Number"
+        "ES" -> "CIF / NIF Business ID"
+        "IT" -> "REA / Codice Fiscale"
+        "AT" -> "Firmenbuchnummer (FN)"
+        "PL" -> "KRS / NIP / REGON"
+        "BE" -> "BCE / KBO Enterprise No."
+        "IE" -> "CRO Number"
+        "PT" -> "NIPC Company Number"
+        "CH" -> "UID (e.g. CHE-123.456.789)"
+        "CA" -> "CRA Business Number (BN)"
+        "AU" -> "ABN / ACN Number"
+        "SG" -> "ACRA UEN (e.g. 201912345A)"
+        "MY" -> "SSM Reg. No. (e.g. 202301012345)"
+        "IN" -> "CIN / Udyam / Shop Reg. No."
+        else -> "Company / Commercial Reg. No."
+    }
+
+    fun isValidEstablishedYear(
+        raw: String,
+        currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+    ): Boolean {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return true
+        val yr = clean.toIntOrNull() ?: return false
+        return clean.length == 4 && yr in 1800..currentYear
     }
 }
 
@@ -1008,6 +1093,11 @@ data class BusinessPage(
     val hoursText: String = "Mon–Sat · 9am – 6pm",
     val returnPolicy: String = "",
     val invoiceAvailable: Boolean = false,
+    val registrationNumber: String = "",
+    val yearEstablished: String = "",
+    val legalEntityType: String = "",
+    val vatOrTaxId: String = "",
+    val businessAddress: String = "",
     val websiteOrHandle: String = "",
     val seoSlug: String = "",
     val serviceTags: List<String> = emptyList(),
@@ -1029,6 +1119,18 @@ data class BusinessPage(
     val categoryEnum: ListingCategory get() = safeEnum(categoryFocus, ListingCategory.SERVICES)
     val planEnum: MonetizationPlan get() = safeEnum(planTier, MonetizationPlan.PRO_BUSINESS)
     val effectiveLastSeen: Timestamp? get() = lastSeenAt ?: updatedAt ?: createdAt
+    val establishedLabel: String
+        get() = yearEstablished.trim().takeIf {
+            it.length == 4 && BusinessRegistrationHelper.isValidEstablishedYear(it)
+        }?.let { "Est. $it" }.orEmpty()
+    val hasRegistrationDetails: Boolean
+        get() = registrationNumber.isNotBlank() ||
+            yearEstablished.isNotBlank() ||
+            legalEntityType.isNotBlank() ||
+            vatOrTaxId.isNotBlank() ||
+            businessAddress.isNotBlank()
+    val displayPickupAddress: String
+        get() = businessAddress.trim().ifBlank { formattedLocation }
     val formattedLocation: String
         get() = MarketplaceRegions.formatLocationLine(
             countryCode = countryCode,
@@ -1101,6 +1203,9 @@ data class Listing(
     val boostGuaranteeCredits: Long = 0L,
     val boostGuaranteeExpiresAt: Timestamp? = null,
     val boostGuaranteeRefunded: Boolean = false,
+    val postedFromCountryCode: String = "",
+    val sellerHomeCountryCode: String = "",
+    val originConfidence: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1179,6 +1284,110 @@ data class Listing(
             locality = locality,
             fallbackLocation = locationName
         )
+
+    fun assessCrossBorder(businessPage: BusinessPage? = null): CrossBorderAssessment =
+        CrossBorderHelper.assess(this, businessPage)
+}
+
+enum class OriginConfidence {
+    GPS,
+    SIM_NETWORK,
+    LOCALE,
+    UNVERIFIED;
+
+    val buyerLabel: String
+        get() = when (this) {
+            GPS -> "Location signal"
+            SIM_NETWORK -> "Regional network signal"
+            LOCALE -> "Device region signal"
+            UNVERIFIED -> "Account region"
+        }
+}
+
+enum class CrossBorderSeverity {
+    NONE,
+    NOTICE,
+    WARNING
+}
+
+data class CrossBorderAssessment(
+    val severity: CrossBorderSeverity,
+    val listingCountryCode: String = "",
+    val sellerCountryCode: String = "",
+    val confidence: OriginConfidence = OriginConfidence.UNVERIFIED,
+    val isVerifiedLocalBusiness: Boolean = false
+) {
+    val shouldWarnBuyer: Boolean get() = severity != CrossBorderSeverity.NONE
+
+    val listingCountryName: String
+        get() = MarketplaceRegions.findCountry(listingCountryCode)?.name
+            ?: listingCountryCode.ifBlank { "this country" }
+
+    val sellerCountryName: String
+        get() = MarketplaceRegions.findCountry(sellerCountryCode)?.name
+            ?: sellerCountryCode.ifBlank { "another country" }
+
+    val badgeText: String
+        get() = when {
+            severity == CrossBorderSeverity.NONE -> ""
+            isVerifiedLocalBusiness -> "Cross-border HQ"
+            severity == CrossBorderSeverity.WARNING -> {
+                val shortCode = sellerCountryCode.ifBlank { "" }
+                if (shortCode.isNotBlank()) "Posted from $shortCode" else "Different country"
+            }
+            else -> "Cross-border seller"
+        }
+
+    val bannerTitle: String
+        get() = when {
+            isVerifiedLocalBusiness -> "Headquartered outside $listingCountryName"
+            severity == CrossBorderSeverity.WARNING -> "Cross-border listing notice"
+            else -> "Seller account registered in $sellerCountryName"
+        }
+
+    val bannerBody: String
+        get() = when {
+            isVerifiedLocalBusiness ->
+                "Listed in $listingCountryName by a verified business with a registered local address. Origin signal indicates $sellerCountryName."
+            severity == CrossBorderSeverity.WARNING ->
+                "Listed in $listingCountryName · Seller appears to be in $sellerCountryName (${confidence.buyerLabel})."
+            else ->
+                "Listed in $listingCountryName · Seller profile is registered in $sellerCountryName."
+        }
+}
+
+object CrossBorderHelper {
+    fun assess(listing: Listing, businessPage: BusinessPage? = null): CrossBorderAssessment {
+        val listingCC = listing.countryCode.trim().uppercase(Locale.US)
+        if (listingCC.isEmpty()) return CrossBorderAssessment(CrossBorderSeverity.NONE)
+
+        val postedCC = listing.postedFromCountryCode.trim().uppercase(Locale.US)
+        val sellerHomeCC = listing.sellerHomeCountryCode.trim().uppercase(Locale.US)
+        val confidence = safeEnum(listing.originConfidence, OriginConfidence.UNVERIFIED)
+
+        val isVerifiedLocalBiz = businessPage != null &&
+            businessPage.verified &&
+            businessPage.businessAddress.isNotBlank() &&
+            businessPage.countryCode.equals(listingCC, ignoreCase = true)
+
+        return when {
+            postedCC.isNotEmpty() && postedCC != listingCC -> CrossBorderAssessment(
+                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NOTICE else CrossBorderSeverity.WARNING,
+                listingCountryCode = listingCC,
+                sellerCountryCode = postedCC,
+                confidence = if (confidence == OriginConfidence.UNVERIFIED) OriginConfidence.LOCALE else confidence,
+                isVerifiedLocalBusiness = isVerifiedLocalBiz
+            )
+            sellerHomeCC.isNotEmpty() && sellerHomeCC != listingCC -> CrossBorderAssessment(
+                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NONE else CrossBorderSeverity.NOTICE,
+                listingCountryCode = listingCC,
+                sellerCountryCode = sellerHomeCC,
+                confidence = OriginConfidence.UNVERIFIED,
+                isVerifiedLocalBusiness = isVerifiedLocalBiz
+            )
+            else -> CrossBorderAssessment(CrossBorderSeverity.NONE)
+        }
+    }
 }
 
 @Keep
@@ -1410,6 +1619,109 @@ data class SavedListing(
             locality = locality,
             fallbackLocation = locationName
         )
+
+    fun assessCrossBorder(businessPage: BusinessPage? = null): CrossBorderAssessment =
+        CrossBorderHelper.assess(this, businessPage)
+}
+
+enum class OriginConfidence {
+    GPS,
+    SIM_NETWORK,
+    LOCALE,
+    UNVERIFIED;
+
+    val buyerLabel: String
+        get() = when (this) {
+            GPS -> "Location signal"
+            SIM_NETWORK -> "Regional network signal"
+            LOCALE -> "Device region signal"
+            UNVERIFIED -> "Account region"
+        }
+}
+
+enum class CrossBorderSeverity {
+    NONE,
+    NOTICE,
+    WARNING
+}
+
+data class CrossBorderAssessment(
+    val severity: CrossBorderSeverity,
+    val listingCountryCode: String = "",
+    val sellerCountryCode: String = "",
+    val confidence: OriginConfidence = OriginConfidence.UNVERIFIED,
+    val isVerifiedLocalBusiness: Boolean = false
+) {
+    val shouldWarnBuyer: Boolean get() = severity != CrossBorderSeverity.NONE
+
+    val listingCountryName: String
+        get() = MarketplaceRegions.findCountry(listingCountryCode)?.name
+            ?: listingCountryCode.ifBlank { "this country" }
+
+    val sellerCountryName: String
+        get() = MarketplaceRegions.findCountry(sellerCountryCode)?.name
+            ?: sellerCountryCode.ifBlank { "another country" }
+
+    val badgeText: String
+        get() = when {
+            severity == CrossBorderSeverity.NONE -> ""
+            isVerifiedLocalBusiness -> "Cross-border HQ"
+            severity == CrossBorderSeverity.WARNING -> {
+                if (sellerCountryCode.isNotBlank()) "Posted from $sellerCountryCode" else "Different country"
+            }
+            else -> "Cross-border seller"
+        }
+
+    val bannerTitle: String
+        get() = when {
+            isVerifiedLocalBusiness -> "Headquartered outside $listingCountryName"
+            severity == CrossBorderSeverity.WARNING -> "Cross-border listing notice"
+            else -> "Seller account registered in $sellerCountryName"
+        }
+
+    val bannerBody: String
+        get() = when {
+            isVerifiedLocalBusiness ->
+                "Listed in $listingCountryName by a verified business with a registered local address. Origin signal indicates $sellerCountryName."
+            severity == CrossBorderSeverity.WARNING ->
+                "Listed in $listingCountryName · Seller appears to be in $sellerCountryName (${confidence.buyerLabel})."
+            else ->
+                "Listed in $listingCountryName · Seller profile is registered in $sellerCountryName."
+        }
+}
+
+object CrossBorderHelper {
+    fun assess(listing: Listing, businessPage: BusinessPage? = null): CrossBorderAssessment {
+        val listingCC = listing.countryCode.trim().uppercase(Locale.US)
+        if (listingCC.isEmpty()) return CrossBorderAssessment(CrossBorderSeverity.NONE)
+
+        val postedCC = listing.postedFromCountryCode.trim().uppercase(Locale.US)
+        val sellerHomeCC = listing.sellerHomeCountryCode.trim().uppercase(Locale.US)
+        val confidence = safeEnum(listing.originConfidence, OriginConfidence.UNVERIFIED)
+
+        val isVerifiedLocalBiz = businessPage != null &&
+            businessPage.verified &&
+            businessPage.businessAddress.isNotBlank() &&
+            businessPage.countryCode.equals(listingCC, ignoreCase = true)
+
+        return when {
+            postedCC.isNotEmpty() && postedCC != listingCC -> CrossBorderAssessment(
+                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NOTICE else CrossBorderSeverity.WARNING,
+                listingCountryCode = listingCC,
+                sellerCountryCode = postedCC,
+                confidence = if (confidence == OriginConfidence.UNVERIFIED) OriginConfidence.LOCALE else confidence,
+                isVerifiedLocalBusiness = isVerifiedLocalBiz
+            )
+            sellerHomeCC.isNotEmpty() && sellerHomeCC != listingCC -> CrossBorderAssessment(
+                severity = if (isVerifiedLocalBiz) CrossBorderSeverity.NONE else CrossBorderSeverity.NOTICE,
+                listingCountryCode = listingCC,
+                sellerCountryCode = sellerHomeCC,
+                confidence = OriginConfidence.UNVERIFIED,
+                isVerifiedLocalBusiness = isVerifiedLocalBiz
+            )
+            else -> CrossBorderAssessment(CrossBorderSeverity.NONE)
+        }
+    }
 }
 
 @Keep

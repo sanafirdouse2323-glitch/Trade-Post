@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.EuPolicySection
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessDirectoryScreen
 import com.example.ui.screens.DiscoverScreen
@@ -22,6 +23,7 @@ internal object TradePostDestinations {
     const val STOREFRONT = "storefront/{sellerId}?bizId={bizId}"
     const val CHAT = "chat/{conversationId}"
     const val AI_STUDIO = "ai_studio?tab={tab}&query={query}"
+    const val EU_COMPLIANCE = "eu_compliance?section={section}"
 
     fun listingDetail(id: String) = "listing/${Uri.encode(id)}"
 
@@ -41,6 +43,9 @@ internal object TradePostDestinations {
 
     fun aiStudio(tab: AiStudioTab = AiStudioTab.CHAT, query: String = "") =
         "ai_studio?tab=${Uri.encode(tab.name)}&query=${Uri.encode(query)}"
+
+    fun euCompliance(section: EuPolicySection = EuPolicySection.OVERVIEW) =
+        "eu_compliance?section=${Uri.encode(section.name)}"
 }
 
 @Composable
@@ -65,6 +70,11 @@ internal fun DiscoverRoute(
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
     val allActiveListings = remember(activeListingsState) {
         (activeListingsState as? UiState.Success)?.data.orEmpty()
+    }
+    val detectedCountryCode by viewModel.detectedCountryCode.collectAsStateWithLifecycle()
+    val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
+    val businessesByOwnerId = remember(activeBusinessesState) {
+        (activeBusinessesState as? UiState.Success)?.data.orEmpty().associateBy { it.ownerId }
     }
 
     DiscoverScreen(
@@ -128,7 +138,13 @@ internal fun DiscoverRoute(
         availableExtractedSpecChips = availableExtractedSpecChips,
         availableGarageSales = availableGarageSales,
         onSelectCarryability = viewModel::selectCarryabilityFilter,
-        onToggleGarageSale = viewModel::toggleGarageSaleFilter
+        onToggleGarageSale = viewModel::toggleGarageSaleFilter,
+        onOpenEuCompliance = { section ->
+            onNavigateSingleTop(TradePostDestinations.euCompliance(section))
+        },
+        detectedCountryCode = detectedCountryCode,
+        onResetToDetectedCountry = viewModel::resetToDetectedCountry,
+        businessesByOwnerId = businessesByOwnerId
     )
 }
 
@@ -143,6 +159,7 @@ internal fun BusinessDirectoryRoute(
     val myBusinessPage by viewModel.myBusinessPage.collectAsStateWithLifecycle()
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val detectedCountryCode by viewModel.detectedCountryCode.collectAsStateWithLifecycle()
 
     val allActive = remember(activeListingsState) {
         (activeListingsState as? UiState.Success)?.data.orEmpty()
@@ -163,7 +180,9 @@ internal fun BusinessDirectoryRoute(
         onSelectState = viewModel::selectState,
         onSelectCity = viewModel::selectCity,
         onSelectLocality = viewModel::selectLocality,
-        onClearLocation = viewModel::clearLocationFilter
+        onClearLocation = viewModel::clearLocationFilter,
+        detectedCountryCode = detectedCountryCode,
+        onResetToDetectedCountry = viewModel::resetToDetectedCountry
     )
 }
 

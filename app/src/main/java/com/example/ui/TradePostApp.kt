@@ -31,6 +31,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,7 +45,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -64,10 +68,13 @@ import com.example.data.MarketplaceRepository
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
+import com.example.location.LocationHelper
+import com.example.model.EuPolicySection
 import com.example.ui.navigation.AiStudioRoute
 import com.example.ui.navigation.BusinessDirectoryRoute
 import com.example.ui.navigation.ChatRoute
 import com.example.ui.navigation.DiscoverRoute
+import com.example.ui.navigation.EuComplianceRoute
 import com.example.ui.navigation.ListingDetailRoute
 import com.example.ui.navigation.MessagesRoute
 import com.example.ui.navigation.PostListingRoute
@@ -128,7 +135,8 @@ fun TradePostApp(
                     currentUserDisplayName = currentUserDisplayName,
                     guestMigrator = migrator,
                     preferencesStore = UserPreferencesStore(app),
-                    publicAdvertisingRepository = cloudAdvertisingRepository
+                    publicAdvertisingRepository = cloudAdvertisingRepository,
+                    deviceCountryDetector = { LocationHelper.detectCurrentCountry(app) }
                 )
             }
         }
@@ -148,6 +156,16 @@ fun TradePostApp(
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshLastSeen()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(statusBanner) {
         val msg = statusBanner
         if (msg != null) {
@@ -442,6 +460,27 @@ fun TradePostApp(
                             aiViewModel = aiViewModel,
                             onBack = { navController.popBackStack() },
                             onNavigateSingleTop = ::navigateSingleTop
+                        )
+                    }
+
+                    composable(
+                        route = TradePostDestinations.EU_COMPLIANCE,
+                        arguments = listOf(
+                            navArgument("section") {
+                                type = NavType.StringType
+                                defaultValue = EuPolicySection.OVERVIEW.name
+                            }
+                        )
+                    ) { entry ->
+                        val section = EuPolicySection.fromRouteArg(entry.arguments?.getString("section"))
+                        EuComplianceRoute(
+                            initialSection = section,
+                            context = context,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onOpenStudioAccountControls = {
+                                navigateToTopTab(TradePostDestinations.STUDIO)
+                            }
                         )
                     }
                 }

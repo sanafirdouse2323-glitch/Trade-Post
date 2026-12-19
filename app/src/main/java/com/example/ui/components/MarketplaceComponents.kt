@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material3.Icon
@@ -75,14 +76,19 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
+import com.example.model.BusinessPage
 import com.example.model.CarryabilityTier
 import com.example.model.CategoryAttributeRegistry
+import com.example.model.CrossBorderAssessment
+import com.example.model.CrossBorderSeverity
 import com.example.model.HomeCategoryShortcut
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
+import com.example.model.PresenceState
+import com.example.model.formatPresenceStatus
 import com.example.model.PremiumPaymentMode
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
@@ -463,33 +469,49 @@ fun LastSeenLabel(
     modifier: Modifier = Modifier,
     showLastSeen: Boolean = true
 ) {
-    val label = if (showLastSeen) formatLastSeen(timestamp) else "Active status hidden"
-    val isOnline = showLastSeen && label == "Online now"
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        modifier = modifier
+    val presence = remember(timestamp, showLastSeen) {
+        formatPresenceStatus(timestamp = timestamp, showLastSeen = showLastSeen)
+    }
+    val containerColor = when (presence.state) {
+        PresenceState.ONLINE -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+        PresenceState.OFFLINE -> MaterialTheme.colorScheme.surfaceVariant
+        PresenceState.HIDDEN -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    }
+    val dotColor = when (presence.state) {
+        PresenceState.ONLINE -> MaterialTheme.colorScheme.secondary
+        PresenceState.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        PresenceState.HIDDEN -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+    }
+    val textColor = when (presence.state) {
+        PresenceState.ONLINE -> MaterialTheme.colorScheme.onSecondaryContainer
+        PresenceState.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant
+        PresenceState.HIDDEN -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+    }
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(50),
+        modifier = modifier.testTag("presence_status_badge")
     ) {
-        Box(
-            modifier = Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        !showLastSeen -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                        isOnline -> MaterialTheme.colorScheme.secondary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                    }
-                )
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isOnline) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (isOnline) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = presence.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor,
+                fontWeight = if (presence.state == PresenceState.ONLINE) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -596,6 +618,138 @@ fun SafeZonePill(
     }
 }
 
+@Composable
+fun CrossBorderBadge(
+    assessment: CrossBorderAssessment,
+    modifier: Modifier = Modifier
+) {
+    if (!assessment.shouldWarnBuyer) return
+    val isWarning = assessment.severity == CrossBorderSeverity.WARNING
+    val containerColor = if (isWarning) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+    }
+    val contentColor = if (isWarning) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val icon = if (isWarning) Icons.Filled.WarningAmber else Icons.Filled.Public
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(6.dp),
+        modifier = modifier.border(
+            width = 0.75.dp,
+            color = if (isWarning) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(6.dp)
+        )
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = assessment.bannerTitle,
+                tint = contentColor,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = assessment.badgeText,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun CrossBorderWarningBanner(
+    assessment: CrossBorderAssessment,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    if (!assessment.shouldWarnBuyer) return
+    val isWarning = assessment.severity == CrossBorderSeverity.WARNING
+    val containerColor = if (isWarning) {
+        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f)
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+    }
+    val contentColor = if (isWarning) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+    val borderColor = if (isWarning) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+    }
+    Surface(
+        color = containerColor,
+        shape = if (compact) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = borderColor,
+                shape = if (compact) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+            )
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 14.dp else 14.dp,
+                vertical = if (compact) 8.dp else 12.dp
+            )
+        ) {
+            Icon(
+                imageVector = if (isWarning) Icons.Filled.WarningAmber else Icons.Filled.Public,
+                contentDescription = assessment.bannerTitle,
+                tint = borderColor,
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .size(if (compact) 18.dp else 20.dp)
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = assessment.bannerTitle,
+                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
+                    color = contentColor,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (compact) {
+                        "${assessment.sellerCountryName} origin signal — avoid upfront deposits or off-platform payments."
+                    } else {
+                        assessment.bannerBody
+                    },
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                    color = contentColor
+                )
+                if (!compact) {
+                    Text(
+                        text = "Never send wire transfers, deposits, or gift cards. Verify item & identity in person or use protected payment. Cross-border rules/customs may apply.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = contentColor.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ListingCard(
@@ -606,7 +760,8 @@ fun ListingCard(
     onToggleSave: () -> Unit,
     modifier: Modifier = Modifier,
     sellerProfile: SellerProfile? = null,
-    distanceLabel: String? = null
+    distanceLabel: String? = null,
+    businessPage: BusinessPage? = null
 ) {
     val borderColor = when (listing.promotionTierEnum) {
         PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
@@ -872,16 +1027,26 @@ fun ListingCard(
                     )
                 }
 
-                // Feature Badges: Carryability, Stock Quantity, Garage Sale Tag, Service Quote
+                // Feature Badges: Buyer-only Cross-Border Warning, Carryability, Stock Quantity, Garage Sale Tag, Service Quote
+                val crossBorder = remember(listing, businessPage, isOwnListing) {
+                    if (isOwnListing) null
+                    else listing.assessCrossBorder(businessPage).takeIf { it.shouldWarnBuyer }
+                }
                 val showCarryBadge = listing.carryabilityEnum != CarryabilityTier.NONE
                 val showQtyBadge = listing.availableCount > 1 && listing.statusEnum == ListingStatus.ACTIVE
                 val showGarageBadge = listing.hasGarageSale
                 val showServiceBadge = listing.categoryEnum == ListingCategory.SERVICES
-                if (showCarryBadge || showQtyBadge || showGarageBadge || showServiceBadge) {
+                if (crossBorder != null || showCarryBadge || showQtyBadge || showGarageBadge || showServiceBadge) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (crossBorder != null) {
+                            CrossBorderBadge(
+                                assessment = crossBorder,
+                                modifier = Modifier.testTag("cross_border_badge_${listing.id}")
+                            )
+                        }
                         if (showServiceBadge) {
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
@@ -1058,12 +1223,18 @@ fun PromotedSpotlightCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     sellerProfile: SellerProfile? = null,
-    distanceLabel: String? = null
+    distanceLabel: String? = null,
+    isOwnListing: Boolean = false,
+    businessPage: BusinessPage? = null
 ) {
     val tint = categoryTint(listing.categoryEnum)
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviews = sellerProfile?.reviewCount ?: listing.sellerReviewCount
+    val crossBorder = remember(listing, businessPage, isOwnListing) {
+        if (isOwnListing) null
+        else listing.assessCrossBorder(businessPage).takeIf { it.shouldWarnBuyer }
+    }
 
     Surface(
         onClick = onClick,
@@ -1118,6 +1289,12 @@ fun PromotedSpotlightCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (crossBorder != null) {
+                    CrossBorderBadge(
+                        assessment = crossBorder,
+                        modifier = Modifier.testTag("cross_border_badge_${listing.id}")
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

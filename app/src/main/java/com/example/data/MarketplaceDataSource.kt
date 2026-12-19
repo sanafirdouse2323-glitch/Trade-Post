@@ -4,6 +4,7 @@ import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
 import com.example.model.CarryabilityTier
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
@@ -151,7 +152,8 @@ interface MarketplaceDataSource {
         bannerUrl: String = "",
         logoUrl: String = "",
         returnPolicy: String = "",
-        invoiceAvailable: Boolean = false
+        invoiceAvailable: Boolean = false,
+        registrationDetails: BusinessRegistrationDetails = BusinessRegistrationDetails()
     ): Result<Unit>
 
     suspend fun createListing(
@@ -185,7 +187,10 @@ interface MarketplaceDataSource {
         estimatedDimensions: String = "",
         garageSaleTag: String = "",
         garageSaleWindow: String = "",
-        availableCount: Int = 1
+        availableCount: Int = 1,
+        postedFromCountryCode: String = "",
+        sellerHomeCountryCode: String = "",
+        originConfidence: String = ""
     ): Result<String>
 
     suspend fun updateListing(

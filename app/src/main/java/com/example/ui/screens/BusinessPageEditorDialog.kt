@@ -51,7 +51,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.location.LocationHelper
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
+import com.example.model.BusinessRegistrationHelper
 import com.example.model.ListingCategory
 import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
@@ -300,7 +305,8 @@ internal fun BusinessPageEditorDialog(
     onDismiss: () -> Unit,
     onSaveBusinessPage: (String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection) -> Unit,
     onSaveBusinessPageFull: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String) -> Unit)?,
-    onSaveBusinessPageWithPolicy: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean) -> Unit)? = null
+    onSaveBusinessPageWithPolicy: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean) -> Unit)? = null,
+    onSaveBusinessPageWithDetails: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean, BusinessRegistrationDetails) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -381,6 +387,11 @@ internal fun BusinessPageEditorDialog(
     var tagsInput by remember { mutableStateOf(businessPage?.serviceTags?.joinToString(", ") ?: "local-pro, fast-quote") }
     var returnPolicy by remember { mutableStateOf(businessPage?.returnPolicy ?: "") }
     var invoiceAvailable by remember { mutableStateOf(businessPage?.invoiceAvailable ?: false) }
+    var businessAddress by remember { mutableStateOf(businessPage?.businessAddress ?: "") }
+    var registrationNumber by remember { mutableStateOf(businessPage?.registrationNumber ?: "") }
+    var yearEstablished by remember { mutableStateOf(businessPage?.yearEstablished ?: "") }
+    var legalEntityType by remember { mutableStateOf(businessPage?.legalEntityType ?: "") }
+    var vatOrTaxId by remember { mutableStateOf(businessPage?.vatOrTaxId ?: "") }
     var isActive by remember { mutableStateOf(businessPage?.active ?: true) }
     var bannerUrl by remember { mutableStateOf(businessPage?.bannerUrl ?: "") }
     var logoUrl by remember { mutableStateOf(businessPage?.logoUrl ?: "") }
@@ -418,6 +429,10 @@ internal fun BusinessPageEditorDialog(
 
     val bizNameInvalid = bizName.trim().length < 2
     val bizHoodInvalid = bizNeighborhood.trim().isEmpty()
+    val yearEstInvalid = !BusinessRegistrationHelper.isValidEstablishedYear(yearEstablished)
+    val regHint = remember(bizRegion.countryCode) {
+        BusinessRegistrationHelper.registrationHintForCountry(bizRegion.countryCode)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -547,6 +562,90 @@ internal fun BusinessPageEditorDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                item {
+                    OutlinedTextField(
+                        value = businessAddress,
+                        onValueChange = { if (it.length <= 160) businessAddress = it },
+                        label = { Text("Store / Registered Street Address") },
+                        placeholder = { Text("Buyers visit here instead of a public safe-exchange zone") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("biz_address_input")
+                    )
+                }
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Business Registration & History",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Builds buyer trust and supports EU DSA / local commercial seller transparency.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            BusinessRegistrationHelper.LEGAL_ENTITY_OPTIONS.forEach { option ->
+                                FilterChip(
+                                    selected = legalEntityType == option,
+                                    onClick = {
+                                        legalEntityType = if (legalEntityType == option) "" else option
+                                    },
+                                    label = { Text(option, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = registrationNumber,
+                                onValueChange = { if (it.length <= 64) registrationNumber = it },
+                                label = { Text("Registration No.") },
+                                placeholder = { Text(regHint, maxLines = 1) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .testTag("biz_registration_number_input")
+                            )
+                            OutlinedTextField(
+                                value = yearEstablished,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }.take(4)
+                                    yearEstablished = digits
+                                },
+                                label = { Text("Est. Year") },
+                                placeholder = { Text("2018") },
+                                isError = showBizErrors && yearEstInvalid,
+                                supportingText = if (showBizErrors && yearEstInvalid) {
+                                    { Text("4-digit year") }
+                                } else null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(0.9f)
+                                    .testTag("biz_year_established_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = vatOrTaxId,
+                            onValueChange = { if (it.length <= 64) vatOrTaxId = it },
+                            label = { Text("VAT / GST / Tax ID (optional)") },
+                            placeholder = { Text("Shown on storefront for commercial invoices") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("biz_vat_tax_id_input")
+                        )
+                    }
                 }
                 item {
                     OutlinedTextField(
@@ -685,11 +784,37 @@ internal fun BusinessPageEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (bizNameInvalid || bizHoodInvalid) {
+                    if (bizNameInvalid || bizHoodInvalid || yearEstInvalid) {
                         showBizErrors = true
                     } else {
                         val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+                        val regDetails = BusinessRegistrationDetails(
+                            businessAddress = businessAddress.trim(),
+                            registrationNumber = registrationNumber.trim(),
+                            yearEstablished = yearEstablished.trim(),
+                            legalEntityType = legalEntityType.trim(),
+                            vatOrTaxId = vatOrTaxId.trim()
+                        )
                         when {
+                            onSaveBusinessPageWithDetails != null -> onSaveBusinessPageWithDetails(
+                                bizName,
+                                tagline,
+                                desc,
+                                catFocus,
+                                bizNeighborhood,
+                                hours,
+                                handle,
+                                tags,
+                                isActive,
+                                bizLat,
+                                bizLon,
+                                bizRegion,
+                                bannerUrl,
+                                logoUrl,
+                                returnPolicy.trim(),
+                                invoiceAvailable,
+                                regDetails
+                            )
                             onSaveBusinessPageWithPolicy != null -> onSaveBusinessPageWithPolicy(
                                 bizName,
                                 tagline,

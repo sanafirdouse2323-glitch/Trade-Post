@@ -93,6 +93,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
+import com.example.model.ComplianceJurisdiction
+import com.example.model.EuPolicySection
+import com.example.model.RegionalComplianceRegistry
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.EscrowOrder
@@ -115,6 +118,7 @@ import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.BusinessBadge
 import com.example.ui.components.BuyerProtectionBadge
 import com.example.ui.components.CategoryBadge
+import com.example.ui.components.CrossBorderWarningBanner
 import com.example.ui.components.DistancePill
 import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.PromotionBadge
@@ -171,7 +175,9 @@ fun ListingDetailScreen(
     onSellOneUnit: (() -> Unit)? = null,
     onClaimBoostGuarantee: (() -> Unit)? = null,
     onSpecChipClick: ((key: String, value: String) -> Unit)? = null,
-    onGarageSaleTagClick: ((String) -> Unit)? = null
+    onGarageSaleTagClick: ((String) -> Unit)? = null,
+    onOpenEuCompliance: (EuPolicySection) -> Unit = {},
+    businessPage: com.example.model.BusinessPage? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -201,6 +207,7 @@ fun ListingDetailScreen(
     val effectivePositive = sellerProfile?.positiveCount ?: 0
     val effectiveNegative = sellerProfile?.negativeCount ?: 0
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
+    val isBusinessSeller = listing.sellerAccountTypeEnum == AccountType.BUSINESS || businessPage != null
     val memberSinceLabel = formatMemberSince(sellerProfile?.createdAt ?: listing.createdAt)
     val accountAgeLabel = formatAccountAge(sellerProfile?.createdAt ?: listing.createdAt)
     val scamWarnings = remember(listing.title, listing.description) {
@@ -490,6 +497,19 @@ fun ListingDetailScreen(
 
             // Scam alert banner (if risky patterns in description)
             ScamWarningBanner(warnings = scamWarnings)
+
+            // Cross-border buyer notice (STRICTLY hidden from the listing's own seller)
+            if (!isOwnListing) {
+                val crossBorder = remember(listing, businessPage) {
+                    listing.assessCrossBorder(businessPage)
+                }
+                if (crossBorder.shouldWarnBuyer) {
+                    CrossBorderWarningBanner(
+                        assessment = crossBorder,
+                        modifier = Modifier.testTag("detail_cross_border_banner")
+                    )
+                }
+            }
 
             // 3. Title, Localized Price, Favourite Button & Description
             Surface(
@@ -1073,10 +1093,10 @@ fun ListingDetailScreen(
                     }
 
                     Text(
-                        text = if (effectiveVerified) {
-                            "Verification: ${sellerProfile?.verificationMethod?.ifBlank { "Independent Trust Check" } ?: "Independent Trust Check"}"
-                        } else {
-                            "Verification: Not independently verified — meet at a public Safe Zone and inspect before paying"
+                        text = when {
+                            effectiveVerified -> "Verification: ${sellerProfile?.verificationMethod?.ifBlank { "Independent Trust Check" } ?: "Independent Trust Check"}"
+                            isBusinessSeller -> "Verification: Commercial seller — verify registration number and receipt at store pickup"
+                            else -> "Verification: Not independently verified — meet at a public Safe Zone and inspect before paying"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (effectiveVerified) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1118,10 +1138,11 @@ fun ListingDetailScreen(
                 onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
             )
 
-            // 6. Seller Location, Safe-Exchange Zone & Google Maps Directions
+            // 6. Seller Location, Safe-Exchange Zone or Store Address & Google Maps Directions
             ListingLocationAndSafeZoneCard(
                 listing = listing,
-                recommendedZones = recommendedSafeZones
+                recommendedZones = recommendedSafeZones,
+                businessPage = businessPage
             )
 
             // 7. Scannable Listing QR Code
@@ -1156,11 +1177,21 @@ fun ListingDetailScreen(
             )
 
             // 12. Safety Guidance, Report Listing & Block Seller
+            val listingJurisdiction = remember(listing.countryCode) {
+                ComplianceJurisdiction.fromCountryCode(listing.countryCode)
+            }
+            val listingBundle = remember(listingJurisdiction) {
+                RegionalComplianceRegistry.bundleFor(listingJurisdiction)
+            }
             SafetyAndReportCard(
                 isOwnListing = isOwnListing,
                 sellerName = listing.sellerName,
                 onOpenReportDialog = { showReportDialog = true },
-                onOpenBlockDialog = { showBlockDialog = true }
+                onOpenBlockDialog = { showBlockDialog = true },
+                onOpenEuCompliance = { onOpenEuCompliance(EuPolicySection.CONSUMER_DAC7_GPSR) },
+                regionalConsumerHint = listingBundle.shortConsumerHint,
+                regionalLinkLabel = "${listingJurisdiction.flagEmoji} ${listingJurisdiction.shortLabel} Consumer Rights, Cookies & Reporting",
+                isBusinessSeller = isBusinessSeller
             )
 
             if (isOwnListing) {

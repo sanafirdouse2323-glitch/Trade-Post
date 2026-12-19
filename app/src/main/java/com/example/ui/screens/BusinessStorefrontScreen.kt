@@ -105,6 +105,7 @@ import com.example.model.SellerProfile
 import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
 import com.example.model.formatMemberSince
+import com.example.model.formatPresenceStatus
 import com.example.model.sanitizeDecimalInput
 import com.example.model.toSeoSlug
 import com.example.ui.components.BusinessBadge
@@ -651,15 +652,32 @@ private fun StorefrontHeroBanner(
                     }
                 }
                 VerificationBadge(verified = effectiveVerified, compact = true)
+                if (businessPage?.establishedLabel?.isNotBlank() == true) {
+                    Surface(
+                        color = Color.White.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = businessPage.establishedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 if (distanceLabel != null) {
                     DistancePill(distanceLabel = distanceLabel)
                 }
             }
             Text(text = effectiveDisplayTitle, style = MaterialTheme.typography.headlineSmall, color = Color.White)
-            val activityText = if (showLastSeen) formatLastSeen(effectiveLastSeen) else "Active status hidden"
-            val subtitle = businessPage?.tagline?.takeIf { it.isNotBlank() }
-                ?: "$effectiveNeighborhood · $activityText"
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFE7DFD3))
+            val presence = remember(effectiveLastSeen, showLastSeen) {
+                formatPresenceStatus(effectiveLastSeen, showLastSeen)
+            }
+            val heroSub = businessPage?.tagline?.takeIf { it.isNotBlank() }?.let {
+                "$it · ${presence.label}"
+            } ?: "$effectiveNeighborhood · ${presence.label}"
+            Text(text = heroSub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFE7DFD3))
         }
     }
 }
@@ -712,10 +730,10 @@ private fun StorefrontCredibilityCard(
                 modifier = Modifier.testTag("storefront_trust_history_line")
             )
             Text(
-                text = if (effectiveVerified) {
-                    "Credibility: Verified ($verificationNote)"
-                } else {
-                    "Credibility: Unverified profile — inspect items in person at safe public spots"
+                text = when {
+                    effectiveVerified -> "Credibility: Verified ($verificationNote)"
+                    businessPage != null -> "Credibility: Commercial seller — verify registration number and receipt at store pickup"
+                    else -> "Credibility: Unverified profile — inspect items in person at safe public spots"
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (effectiveVerified) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -731,8 +749,16 @@ private fun StorefrontCredibilityCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text(effectiveNeighborhood, style = MaterialTheme.typography.labelMedium)
+                    Icon(
+                        imageVector = if (businessPage != null) Icons.Filled.Storefront else Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = businessPage?.displayPickupAddress ?: effectiveNeighborhood,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
                 if (distanceLabel != null) {
                     DistancePill(distanceLabel = distanceLabel)
@@ -762,6 +788,58 @@ private fun StorefrontCredibilityCard(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+            if (businessPage != null && businessPage.hasRegistrationDetails) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("storefront_registration_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Business Registration & Transparency",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (businessPage.legalEntityType.isNotBlank() || businessPage.establishedLabel.isNotBlank()) {
+                            Text(
+                                text = listOfNotNull(
+                                    businessPage.legalEntityType.takeIf { it.isNotBlank() },
+                                    businessPage.establishedLabel.takeIf { it.isNotBlank() }
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (businessPage.registrationNumber.isNotBlank()) {
+                            Text(
+                                text = "Registration No.: ${businessPage.registrationNumber}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (businessPage.vatOrTaxId.isNotBlank()) {
+                            Text(
+                                text = "VAT / GST / Tax ID: ${businessPage.vatOrTaxId}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (businessPage.businessAddress.isNotBlank()) {
+                            Text(
+                                text = "Registered / Store Address: ${businessPage.businessAddress}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

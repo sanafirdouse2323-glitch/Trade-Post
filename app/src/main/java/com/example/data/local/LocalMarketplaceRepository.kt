@@ -7,6 +7,8 @@ import com.example.model.AccountType
 import com.example.model.BlockedUser
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
+import com.example.model.BusinessRegistrationHelper
 import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
@@ -41,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -412,6 +415,13 @@ class LocalMarketplaceRepository(
                 city = "Berlin",
                 locality = "Kreuzberg",
                 hoursText = "Tue–Sat · 9am – 6pm",
+                returnPolicy = "14-day workshop return policy",
+                invoiceAvailable = true,
+                registrationNumber = "HRB 214890 B",
+                yearEstablished = "2018",
+                legalEntityType = "LLC / Ltd. / GmbH",
+                vatOrTaxId = "DE318492011",
+                businessAddress = "Oranienstraße 142, 10969 Berlin",
                 websiteOrHandle = "@berlinerholzwerk.de",
                 seoSlug = "berliner-holzwerk-studio",
                 serviceTags = listOf("custom-oak", "furniture", "berlin-pickup"),
@@ -442,6 +452,13 @@ class LocalMarketplaceRepository(
                 city = "London",
                 locality = "Shoreditch",
                 hoursText = "Mon–Sat · 8:30am – 6pm",
+                returnPolicy = "30-day warranty on certified bikes",
+                invoiceAvailable = true,
+                registrationNumber = "11984320",
+                yearEstablished = "2016",
+                legalEntityType = "LLC / Ltd. / GmbH",
+                vatOrTaxId = "GB294810221",
+                businessAddress = "48 Redchurch St, Shoreditch, London E2 7DP",
                 websiteOrHandle = "camdencyclefix.co.uk",
                 seoSlug = "camden-cycle-fix",
                 serviceTags = listOf("brompton", "ebike-service", "london"),
@@ -472,6 +489,13 @@ class LocalMarketplaceRepository(
                 city = "Kuala Lumpur",
                 locality = "Bangsar",
                 hoursText = "Daily · 9am – 7pm",
+                returnPolicy = "30-day service workmanship guarantee",
+                invoiceAvailable = true,
+                registrationNumber = "201901028412",
+                yearEstablished = "2019",
+                legalEntityType = "Retail Store",
+                vatOrTaxId = "W10-2401-32001894",
+                businessAddress = "18 Jalan Telawi 3, Bangsar, 59100 KL",
                 websiteOrHandle = "@bangsarliving.my",
                 seoSlug = "bangsar-living-tech",
                 serviceTags = listOf("aircond-service", "teak", "klang-valley"),
@@ -502,6 +526,13 @@ class LocalMarketplaceRepository(
                 city = "Stockholm",
                 locality = "Södermalm",
                 hoursText = "Tue–Sat · 10am – 6pm",
+                returnPolicy = "14-day showroom exchange policy",
+                invoiceAvailable = true,
+                registrationNumber = "559124-8821",
+                yearEstablished = "2017",
+                legalEntityType = "LLC / Ltd. / GmbH",
+                vatOrTaxId = "SE559124882101",
+                businessAddress = "Hornsgatan 64, 118 21 Stockholm",
                 websiteOrHandle = "sodermalmdesign.se",
                 seoSlug = "sodermalm-design-studio",
                 serviceTags = listOf("nordic-design", "birch", "stockholm"),
@@ -532,6 +563,13 @@ class LocalMarketplaceRepository(
                 city = "Oslo",
                 locality = "Grünerløkka",
                 hoursText = "Mon–Fri · 8am – 5pm",
+                returnPolicy = "5-year installation warranty",
+                invoiceAvailable = true,
+                registrationNumber = "921458732",
+                yearEstablished = "2020",
+                legalEntityType = "Service Business",
+                vatOrTaxId = "NO921458732MVA",
+                businessAddress = "Thorvald Meyers gate 33, 0555 Oslo",
                 websiteOrHandle = "oslofjordspark.no",
                 seoSlug = "oslo-fjord-spark",
                 serviceTags = listOf("ev-charger", "licensed", "oslo"),
@@ -562,6 +600,13 @@ class LocalMarketplaceRepository(
                 city = "Helsinki",
                 locality = "Kallio",
                 hoursText = "Mon–Sat · 9am – 5pm",
+                returnPolicy = "14-day return on unused items",
+                invoiceAvailable = true,
+                registrationNumber = "2841920-4",
+                yearEstablished = "2015",
+                legalEntityType = "LLC / Ltd. / GmbH",
+                vatOrTaxId = "FI28419204",
+                businessAddress = "Fleminginkatu 11, 00530 Helsinki",
                 websiteOrHandle = "kalliosauna.fi",
                 seoSlug = "kallio-sauna-craft",
                 serviceTags = listOf("sauna", "birch", "helsinki"),
@@ -1697,7 +1742,8 @@ class LocalMarketplaceRepository(
         bannerUrl: String,
         logoUrl: String,
         returnPolicy: String,
-        invoiceAvailable: Boolean
+        invoiceAvailable: Boolean,
+        registrationDetails: BusinessRegistrationDetails
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = businessName.trim().take(80)
@@ -1708,6 +1754,14 @@ class LocalMarketplaceRepository(
             val cleanBanner = bannerUrl.trim().take(140_000)
             val cleanLogo = logoUrl.trim().take(140_000)
             val cleanReturnPolicy = returnPolicy.trim().take(240)
+            val cleanRegNumber = registrationDetails.registrationNumber.trim().take(64)
+            val cleanYearEstablished = registrationDetails.yearEstablished.trim().take(8)
+            require(BusinessRegistrationHelper.isValidEstablishedYear(cleanYearEstablished)) {
+                "Enter a valid 4-digit year established"
+            }
+            val cleanEntityType = registrationDetails.legalEntityType.trim().take(60)
+            val cleanVatId = registrationDetails.vatOrTaxId.trim().take(64)
+            val cleanBizAddress = registrationDetails.businessAddress.trim().take(160)
             val now = System.currentTimeMillis()
             val existing = dao.getBusinessPage(localUserId)
             val profile = getOrCreateLocalProfile(cleanName)
@@ -1738,6 +1792,11 @@ class LocalMarketplaceRepository(
                     hoursText = hoursText.trim().take(80),
                     returnPolicy = cleanReturnPolicy,
                     invoiceAvailable = invoiceAvailable,
+                    registrationNumber = cleanRegNumber,
+                    yearEstablished = cleanYearEstablished,
+                    legalEntityType = cleanEntityType,
+                    vatOrTaxId = cleanVatId,
+                    businessAddress = cleanBizAddress,
                     websiteOrHandle = websiteOrHandle.trim().take(120),
                     seoSlug = toSeoSlug(cleanName),
                     serviceTags = cleanTags,
@@ -1819,7 +1878,10 @@ class LocalMarketplaceRepository(
         estimatedDimensions: String,
         garageSaleTag: String,
         garageSaleWindow: String,
-        availableCount: Int
+        availableCount: Int,
+        postedFromCountryCode: String,
+        sellerHomeCountryCode: String,
+        originConfidence: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
@@ -1922,6 +1984,12 @@ class LocalMarketplaceRepository(
                     boostGuaranteeCredits = if (paymentMode == PremiumPaymentMode.PLAN_CREDIT) effectiveTier.creditCost else 0L,
                     boostGuaranteeExpiresAtMillis = if (paymentMode == PremiumPaymentMode.PLAN_CREDIT) now + BoostGuaranteePolicy.GUARANTEE_WINDOW_MILLIS else null,
                     boostGuaranteeRefunded = false,
+                    postedFromCountryCode = postedFromCountryCode.trim().uppercase(Locale.US).take(8),
+                    sellerHomeCountryCode = sellerHomeCountryCode.trim().uppercase(Locale.US).take(8)
+                        .ifBlank { profile.countryCode.trim().uppercase(Locale.US).take(8) },
+                    originConfidence = originConfidence.trim().uppercase(Locale.US)
+                        .takeIf { it in setOf("GPS", "SIM_NETWORK", "LOCALE", "UNVERIFIED") }
+                        .orEmpty(),
                     createdAtMillis = now,
                     updatedAtMillis = now
                 )

@@ -5,14 +5,21 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GuestToCloudMigrator
 import com.example.data.MarketplaceDataSource
+import com.example.data.local.EuConsentPrefs
 import com.example.data.local.ListingDraft
 import com.example.data.local.UserPreferencesStore
+import com.example.location.DetectedCountryResult
+import com.example.model.ComplianceJurisdiction
+import com.example.model.EuComplianceContent
+import org.json.JSONArray
+import org.json.JSONObject
 import com.example.model.AccountType
 import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
 import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
@@ -140,7 +147,8 @@ class MarketplaceViewModel(
     private val guestMigrator: GuestToCloudMigrator? = null,
     private val preferencesStore: UserPreferencesStore? = null,
     private val searchDebounceMs: Long = 200L,
-    private val publicAdvertisingRepository: MarketplaceDataSource? = null
+    private val publicAdvertisingRepository: MarketplaceDataSource? = null,
+    private val deviceCountryDetector: (suspend () -> DetectedCountryResult?)? = null
 ) : ViewModel() {
 
     private companion object {
@@ -539,6 +547,10 @@ class MarketplaceViewModel(
         (preferencesStore?.preferencesFlow?.map { it.listingDraft } ?: flowOf(null))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
+    val euConsentPrefs: StateFlow<EuConsentPrefs> =
+        (preferencesStore?.preferencesFlow?.map { it.euConsent } ?: flowOf(EuConsentPrefs()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), EuConsentPrefs())
+
     val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
         if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
@@ -810,6 +822,11 @@ class MarketplaceViewModel(
     private val _guestSyncSummary = MutableStateFlow(GuestSyncSummary())
     val guestSyncSummary: StateFlow<GuestSyncSummary> = _guestSyncSummary.asStateFlow()
 
+    private val _detectedCountryCode = MutableStateFlow<String?>(null)
+    val detectedCountryCode: StateFlow<String?> = _detectedCountryCode.asStateFlow()
+
+    private var lastDetectedOrigin: DetectedCountryResult? = null
+    private var userChangedCountryThisSession = false
     private var regionInitializedFromPrefs = false
     private val attemptedGuaranteeRefundIds = mutableSetOf<String>()
 
@@ -823,25 +840,34 @@ class MarketplaceViewModel(
                     .collect { _debouncedQuery.value = it }
             }
         }
-        preferencesStore?.let { store ->
+        if (deviceCountryDetector != null) {
             viewModelScope.launch {
-                val prefs = runCatching { store.preferencesFlow.first() }.getOrNull()
-                if (prefs != null && !regionInitializedFromPrefs && !_filterState.value.hasLocationFilter) {
-                    regionInitializedFromPrefs = true
-                    val r = prefs.region
-                    if (!r.countryCode.isNullOrBlank() || !r.state.isNullOrBlank() ||
-                        !r.city.isNullOrBlank() || !r.locality.isNullOrBlank()
-                    ) {
-                        _filterState.update {
-                            it.copy(
-                                selectedCountryCode = r.countryCode,
-                                selectedState = r.state,
-                                selectedCity = r.city,
-                                selectedLocality = r.locality
-                            )
+                val detected = runCatching { deviceCountryDetector.invoke() }.getOrNull()
+                if (detected != null) {
+                    lastDetectedOrigin = detected
+                    _detectedCountryCode.value = detected.countryCode
+                    if (!userChangedCountryThisSession) {
+                        regionInitializedFromPrefs = true
+                        _filterState.update { current ->
+                            if (current.selectedCountryCode.equals(detected.countryCode, ignoreCase = true)) {
+                                current
+                            } else {
+                                current.copy(
+                                    selectedCountryCode = detected.countryCode,
+                                    selectedState = null,
+                                    selectedCity = null,
+                                    selectedLocality = null
+                                )
+                            }
                         }
                     }
+                } else {
+                    applySavedRegionFallback()
                 }
+            }
+        } else {
+            viewModelScope.launch {
+                applySavedRegionFallback()
             }
         }
         viewModelScope.launch {
@@ -871,6 +897,37 @@ class MarketplaceViewModel(
                 }
             }
         }
+    }
+
+    private suspend fun applySavedRegionFallback() {
+        val store = preferencesStore ?: return
+        val prefs = runCatching { store.preferencesFlow.first() }.getOrNull() ?: return
+        if (!regionInitializedFromPrefs && !userChangedCountryThisSession && !_filterState.value.hasLocationFilter) {
+            regionInitializedFromPrefs = true
+            val r = prefs.region
+            if (!r.countryCode.isNullOrBlank() || !r.state.isNullOrBlank() ||
+                !r.city.isNullOrBlank() || !r.locality.isNullOrBlank()
+            ) {
+                _filterState.update {
+                    it.copy(
+                        selectedCountryCode = r.countryCode,
+                        selectedState = r.state,
+                        selectedCity = r.city,
+                        selectedLocality = r.locality
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveSilentOriginForPublish(): DetectedCountryResult? {
+        val fresh = deviceCountryDetector?.let { runCatching { it.invoke() }.getOrNull() }
+        if (fresh != null) {
+            lastDetectedOrigin = fresh
+            _detectedCountryCode.value = fresh.countryCode
+            return fresh
+        }
+        return lastDetectedOrigin
     }
 
     private fun persistRegionSelection(state: DiscoverFilterState) {
@@ -940,6 +997,133 @@ class MarketplaceViewModel(
         viewModelScope.launch {
             runCatching { store.clearListingDraft() }
         }
+    }
+
+    fun updateEuConsentPrefs(
+        analyticsEnabled: Boolean,
+        personalizedRecommendationsEnabled: Boolean,
+        marketingCookiesEnabled: Boolean = euConsentPrefs.value.marketingCookiesEnabled,
+        doNotSellOrShareOptOut: Boolean = euConsentPrefs.value.doNotSellOrShareOptOut
+    ) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching {
+                store.saveEuConsentPrefs(
+                    analyticsEnabled = analyticsEnabled,
+                    personalizedRecommendationsEnabled = personalizedRecommendationsEnabled,
+                    marketingCookiesEnabled = marketingCookiesEnabled,
+                    doNotSellOrShareOptOut = doNotSellOrShareOptOut
+                )
+            }.onSuccess {
+                _statusBanner.value = "Privacy & cookie preferences saved"
+            }
+        }
+    }
+
+    fun updateComplianceCountryOverride(countryCode: String) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            runCatching { store.saveComplianceCountryOverride(countryCode) }
+        }
+    }
+
+    fun acknowledgeEuPolicies(jurisdictionName: String = "") {
+        val store = preferencesStore ?: return
+        val resolvedJurisdiction = jurisdictionName.ifBlank {
+            val activeCode = euConsentPrefs.value.selectedComplianceCountry.ifBlank {
+                filterState.value.selectedCountryCode
+                    ?: mySellerProfile.value?.countryCode.orEmpty().ifBlank { MarketplaceRegions.defaultCountryCode() }
+            }
+            ComplianceJurisdiction.fromCountryCode(activeCode).name
+        }
+        viewModelScope.launch {
+            runCatching { store.acknowledgeEuPolicies(jurisdiction = resolvedJurisdiction) }
+                .onSuccess {
+                    _statusBanner.value = "Acknowledged policies (${EuComplianceContent.POLICY_VERSION})"
+                }
+        }
+    }
+
+    fun buildUserDataExportJson(): String {
+        val profile = mySellerProfile.value
+        val myListings = (myListingsState.value as? UiState.Success)?.data.orEmpty()
+        val savedIds = savedListingIds.value.sorted()
+        val consent = euConsentPrefs.value
+        val activeCountryCode = consent.selectedComplianceCountry.ifBlank {
+            filterState.value.selectedCountryCode
+                ?: profile?.countryCode.orEmpty().ifBlank { MarketplaceRegions.defaultCountryCode() }
+        }
+        val activeJurisdiction = ComplianceJurisdiction.fromCountryCode(activeCountryCode)
+        val root = JSONObject().apply {
+            put("exportVersion", "1.1")
+            put("app", EuComplianceContent.BRAND_NAME)
+            put("policyVersion", EuComplianceContent.POLICY_VERSION)
+            put("activeCountryCode", activeCountryCode)
+            put("activeJurisdiction", activeJurisdiction.name)
+            put("exportedAtMillis", System.currentTimeMillis())
+            put("userId", currentUserId)
+            put(
+                "profile",
+                if (profile != null) {
+                    JSONObject().apply {
+                        put("displayName", profile.displayName)
+                        put("accountType", profile.accountType)
+                        put("bio", profile.bio)
+                        put("countryCode", profile.countryCode)
+                        put("state", profile.state)
+                        put("city", profile.city)
+                        put("locality", profile.locality)
+                        put("activePlan", profile.monetizationPlan)
+                        put("verified", profile.verified)
+                    }
+                } else JSONObject.NULL
+            )
+            put(
+                "myListings",
+                JSONArray().apply {
+                    myListings.forEach { item ->
+                        put(
+                            JSONObject().apply {
+                                put("id", item.id)
+                                put("title", item.title)
+                                put("category", item.category)
+                                put("price", item.price)
+                                put("currencyCode", item.effectiveCurrencyCode)
+                                put("status", item.status)
+                                put("locationName", item.locationName)
+                            }
+                        )
+                    }
+                }
+            )
+            put("savedListingIds", JSONArray(savedIds))
+            put("savedSearches", JSONArray(savedSearches.value))
+            put("customQuickReplies", JSONArray(customQuickReplies.value))
+            put(
+                "privacyAndCookiePreferences",
+                JSONObject().apply {
+                    put("analyticsEnabled", consent.analyticsEnabled)
+                    put("marketingCookiesEnabled", consent.marketingCookiesEnabled)
+                    put("personalizedRecommendationsEnabled", consent.personalizedRecommendationsEnabled)
+                    put("doNotSellOrShareOptOut", consent.doNotSellOrShareOptOut)
+                    put("acknowledgedPolicyVersion", consent.acknowledgedPolicyVersion)
+                    put("acknowledgedJurisdiction", consent.acknowledgedJurisdiction)
+                    put("acknowledgedAtMillis", consent.acknowledgedAtMillis)
+                }
+            )
+            put(
+                "euConsentPreferences",
+                JSONObject().apply {
+                    put("analyticsEnabled", consent.analyticsEnabled)
+                    put("marketingCookiesEnabled", consent.marketingCookiesEnabled)
+                    put("personalizedRecommendationsEnabled", consent.personalizedRecommendationsEnabled)
+                    put("doNotSellOrShareOptOut", consent.doNotSellOrShareOptOut)
+                    put("acknowledgedPolicyVersion", consent.acknowledgedPolicyVersion)
+                    put("acknowledgedAtMillis", consent.acknowledgedAtMillis)
+                }
+            )
+        }
+        return root.toString(2)
     }
 
     fun applyHomeShortcut(shortcut: HomeCategoryShortcut) {
@@ -1244,6 +1428,7 @@ class MarketplaceViewModel(
     fun selectCountry(countryCode: String?) {
         val clean = countryCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.update { state ->
             val changed = !state.selectedCountryCode.equals(clean, ignoreCase = true)
             val normalizedCat = if (changed && !state.selectedCategoryL1.isNullOrBlank()) {
@@ -1271,9 +1456,15 @@ class MarketplaceViewModel(
         persistRegionSelection(_filterState.value)
     }
 
+    fun resetToDetectedCountry() {
+        val code = _detectedCountryCode.value ?: return
+        selectCountry(code)
+    }
+
     fun selectState(stateName: String?) {
         val clean = stateName?.trim()?.takeIf { it.isNotEmpty() }
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.update { current ->
             val changed = !current.selectedState.equals(clean, ignoreCase = true)
             current.copy(
@@ -1288,6 +1479,7 @@ class MarketplaceViewModel(
     fun selectCity(cityName: String?) {
         val clean = cityName?.trim()?.takeIf { it.isNotEmpty() }
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.update { current ->
             val changed = !current.selectedCity.equals(clean, ignoreCase = true)
             current.copy(
@@ -1301,12 +1493,14 @@ class MarketplaceViewModel(
     fun selectLocality(localityName: String?) {
         val clean = localityName?.trim()?.takeIf { it.isNotEmpty() }
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.update { it.copy(selectedLocality = clean) }
         persistRegionSelection(_filterState.value)
     }
 
     fun clearLocationFilter() {
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.update {
             it.copy(
                 selectedCountryCode = null,
@@ -1320,6 +1514,7 @@ class MarketplaceViewModel(
 
     fun clearAllFilters() {
         regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
         _filterState.value = DiscoverFilterState()
         _debouncedQuery.value = ""
         persistRegionSelection(_filterState.value)
@@ -1447,6 +1642,7 @@ class MarketplaceViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
+                val silentOrigin = resolveSilentOriginForPublish()
                 val result = repository.createListing(
                     sellerProfile = profile,
                     businessPage = myBusinessPage.value,
@@ -1478,7 +1674,10 @@ class MarketplaceViewModel(
                     estimatedDimensions = estimatedDimensions,
                     garageSaleTag = garageSaleTag,
                     garageSaleWindow = garageSaleWindow,
-                    availableCount = availableCount
+                    availableCount = availableCount,
+                    postedFromCountryCode = silentOrigin?.countryCode.orEmpty(),
+                    sellerHomeCountryCode = profile.countryCode,
+                    originConfidence = silentOrigin?.confidence?.name.orEmpty()
                 )
                 result.onSuccess { newId ->
                     val resolvedCountry = countryCode.ifBlank {
@@ -1557,6 +1756,7 @@ class MarketplaceViewModel(
         _isBusy.value = true
         var published = 0
         return try {
+            val silentOrigin = resolveSilentOriginForPublish()
             for (item in items) {
                 val categorySelection = CategorySelection.defaultFor(item.category)
                 val combinedAttrs = MarketplaceCategories.applyToAttributes(
@@ -1595,7 +1795,10 @@ class MarketplaceViewModel(
                     estimatedDimensions = item.estimatedDimensions,
                     garageSaleTag = item.garageSaleTag,
                     garageSaleWindow = item.garageSaleWindow,
-                    availableCount = 1
+                    availableCount = 1,
+                    postedFromCountryCode = silentOrigin?.countryCode.orEmpty(),
+                    sellerHomeCountryCode = profile.countryCode,
+                    originConfidence = silentOrigin?.confidence?.name.orEmpty()
                 )
                 if (res.isFailure) {
                     val err = res.exceptionOrNull() ?: IllegalStateException("Failed to publish ${item.title}")
@@ -2104,6 +2307,12 @@ class MarketplaceViewModel(
         }
     }
 
+    fun refreshLastSeen() {
+        viewModelScope.launch {
+            runCatching { repository.touchLastSeen() }
+        }
+    }
+
     fun saveBusinessPage(
         businessName: String,
         tagline: String,
@@ -2125,6 +2334,7 @@ class MarketplaceViewModel(
         logoUrl: String = "",
         returnPolicy: String = "",
         invoiceAvailable: Boolean = false,
+        registrationDetails: BusinessRegistrationDetails = BusinessRegistrationDetails(),
         onSuccess: () -> Unit = {}
     ) {
         if (_isBusy.value) return
@@ -2153,7 +2363,8 @@ class MarketplaceViewModel(
                     bannerUrl = bannerUrl,
                     logoUrl = logoUrl,
                     returnPolicy = returnPolicy,
-                    invoiceAvailable = invoiceAvailable
+                    invoiceAvailable = invoiceAvailable,
+                    registrationDetails = registrationDetails
                 )
                 res.onSuccess {
                     _statusBanner.value = "Business Page published!"

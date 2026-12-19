@@ -10,6 +10,8 @@ import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
+import com.example.model.BusinessRegistrationHelper
 import com.example.model.CarryabilityEstimator
 import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
@@ -60,6 +62,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 class MarketplaceRepository(
@@ -1075,7 +1078,8 @@ class MarketplaceRepository(
         bannerUrl: String,
         logoUrl: String,
         returnPolicy: String,
-        invoiceAvailable: Boolean
+        invoiceAvailable: Boolean,
+        registrationDetails: BusinessRegistrationDetails
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "businesses/$uid"
@@ -1088,6 +1092,14 @@ class MarketplaceRepository(
             val cleanBanner = bannerUrl.trim().take(140_000)
             val cleanLogo = logoUrl.trim().take(140_000)
             val cleanReturnPolicy = returnPolicy.trim().take(240)
+            val cleanRegNumber = registrationDetails.registrationNumber.trim().take(64)
+            val cleanYearEstablished = registrationDetails.yearEstablished.trim().take(8)
+            require(BusinessRegistrationHelper.isValidEstablishedYear(cleanYearEstablished)) {
+                "Enter a valid 4-digit year established"
+            }
+            val cleanEntityType = registrationDetails.legalEntityType.trim().take(60)
+            val cleanVatId = registrationDetails.vatOrTaxId.trim().take(64)
+            val cleanBizAddress = registrationDetails.businessAddress.trim().take(160)
             val slug = toSeoSlug(cleanName)
 
             ensureSellerDocExists(uid, cleanName)
@@ -1117,6 +1129,11 @@ class MarketplaceRepository(
                     "hoursText" to hoursText.trim().take(80),
                     "returnPolicy" to cleanReturnPolicy,
                     "invoiceAvailable" to invoiceAvailable,
+                    "registrationNumber" to cleanRegNumber,
+                    "yearEstablished" to cleanYearEstablished,
+                    "legalEntityType" to cleanEntityType,
+                    "vatOrTaxId" to cleanVatId,
+                    "businessAddress" to cleanBizAddress,
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
@@ -1148,6 +1165,11 @@ class MarketplaceRepository(
                     "hoursText" to hoursText.trim().take(80),
                     "returnPolicy" to cleanReturnPolicy,
                     "invoiceAvailable" to invoiceAvailable,
+                    "registrationNumber" to cleanRegNumber,
+                    "yearEstablished" to cleanYearEstablished,
+                    "legalEntityType" to cleanEntityType,
+                    "vatOrTaxId" to cleanVatId,
+                    "businessAddress" to cleanBizAddress,
                     "websiteOrHandle" to websiteOrHandle.trim().take(120),
                     "seoSlug" to slug,
                     "serviceTags" to cleanTags,
@@ -1250,7 +1272,10 @@ class MarketplaceRepository(
         estimatedDimensions: String,
         garageSaleTag: String,
         garageSaleWindow: String,
-        availableCount: Int
+        availableCount: Int,
+        postedFromCountryCode: String,
+        sellerHomeCountryCode: String,
+        originConfidence: String
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val docRef = db.collection("listings").document()
@@ -1384,6 +1409,15 @@ class MarketplaceRepository(
                 payload["latitude"] = obfuscatedCoords.first
                 payload["longitude"] = obfuscatedCoords.second
             }
+            val cleanPostedFrom = postedFromCountryCode.trim().uppercase(Locale.US).take(8)
+            val cleanSellerHome = sellerHomeCountryCode.trim().uppercase(Locale.US).take(8)
+                .ifBlank { sellerProfile.countryCode.trim().uppercase(Locale.US).take(8) }
+            val cleanConfidence = originConfidence.trim().uppercase(Locale.US)
+                .takeIf { it in setOf("GPS", "SIM_NETWORK", "LOCALE", "UNVERIFIED") }
+                .orEmpty()
+            if (cleanPostedFrom.isNotEmpty()) payload["postedFromCountryCode"] = cleanPostedFrom
+            if (cleanSellerHome.isNotEmpty()) payload["sellerHomeCountryCode"] = cleanSellerHome
+            if (cleanConfidence.isNotEmpty()) payload["originConfidence"] = cleanConfidence
 
             val batch = db.batch()
             batch.set(docRef, payload)

@@ -24,8 +24,14 @@ import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
 import com.example.model.ComparablePriceCalculator
 import com.example.model.Conversation
+import com.example.model.CrossBorderSeverity
 import com.example.model.EscrowOrder
+import com.example.model.ComplianceJurisdiction
 import com.example.model.EscrowStatus
+import com.example.model.OriginConfidence
+import com.example.model.EuComplianceContent
+import com.example.model.EuPolicySection
+import com.example.model.RegionalComplianceRegistry
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
@@ -265,6 +271,55 @@ class ExampleUnitTest {
         assertEquals("Last seen 15m ago", formatLastSeen(Timestamp((now - 15 * 60_000L) / 1000L, 0), now))
         assertEquals("Last seen 4h ago", formatLastSeen(Timestamp((now - 4 * 3_600_000L) / 1000L, 0), now))
         assertEquals("Last seen 3d ago", formatLastSeen(Timestamp((now - 3 * 86_400_000L) / 1000L, 0), now))
+    }
+
+    @Test
+    fun formatPresenceStatus_showsOnlineOfflineAndHiddenStates() {
+        val now = 1_700_000_000_000L
+        val online = com.example.model.formatPresenceStatus(Timestamp((now - 60_000L) / 1000L, 0), true, now)
+        assertEquals(com.example.model.PresenceState.ONLINE, online.state)
+        assertEquals("Online now", online.label)
+
+        val recent = com.example.model.formatPresenceStatus(Timestamp((now - 15 * 60_000L) / 1000L, 0), true, now)
+        assertEquals(com.example.model.PresenceState.OFFLINE, recent.state)
+        assertEquals("Offline · Last seen 15m ago", recent.label)
+
+        val old = com.example.model.formatPresenceStatus(Timestamp((now - 40L * 86_400_000L) / 1000L, 0), true, now)
+        assertEquals(com.example.model.PresenceState.OFFLINE, old.state)
+        assertEquals("Offline · Over 30d ago", old.label)
+
+        val missing = com.example.model.formatPresenceStatus(null, true, now)
+        assertEquals(com.example.model.PresenceState.OFFLINE, missing.state)
+        assertEquals("Offline", missing.label)
+
+        val hidden = com.example.model.formatPresenceStatus(Timestamp(now / 1000L, 0), false, now)
+        assertEquals(com.example.model.PresenceState.HIDDEN, hidden.state)
+        assertEquals("Active status hidden", hidden.label)
+    }
+
+    @Test
+    fun businessRegistrationHelper_validatesYearAndCountryHints() {
+        assertTrue(com.example.model.BusinessRegistrationHelper.isValidEstablishedYear("", 2026))
+        assertTrue(com.example.model.BusinessRegistrationHelper.isValidEstablishedYear("2018", 2026))
+        assertFalse(com.example.model.BusinessRegistrationHelper.isValidEstablishedYear("1799", 2026))
+        assertFalse(com.example.model.BusinessRegistrationHelper.isValidEstablishedYear("2030", 2026))
+        assertFalse(com.example.model.BusinessRegistrationHelper.isValidEstablishedYear("18", 2026))
+        assertTrue(com.example.model.BusinessRegistrationHelper.registrationHintForCountry("DE").contains("Handelsregister"))
+        assertTrue(com.example.model.BusinessRegistrationHelper.registrationHintForCountry("GB").contains("Companies House"))
+        assertTrue(com.example.model.BusinessRegistrationHelper.registrationHintForCountry("US").contains("EIN"))
+        assertTrue(com.example.model.BusinessRegistrationHelper.registrationHintForCountry("MY").contains("SSM"))
+
+        val page = BusinessPage(
+            id = "b1",
+            ownerId = "u1",
+            businessName = "Test Studio",
+            yearEstablished = "2018",
+            registrationNumber = "HRB 999",
+            businessAddress = "42 Main St"
+        )
+        assertEquals("Est. 2018", page.establishedLabel)
+        assertTrue(page.hasRegistrationDetails)
+        assertEquals("42 Main St", page.displayPickupAddress)
     }
 
     @Test
@@ -1698,6 +1753,184 @@ class ExampleUnitTest {
         activeCollector.cancel()
         myCollector.cancel()
     }
+
+    @Test
+    fun euComplianceModels_coverRequiredSectionsAndLemonSqueezyDisclosures() {
+        assertTrue(EuComplianceContent.imprintClauses.isNotEmpty())
+        assertTrue(EuComplianceContent.privacyGdprClauses.size >= 5)
+        assertTrue(EuComplianceContent.termsClauses.size >= 5)
+        assertTrue(EuComplianceContent.dsaClauses.size >= 5)
+        assertTrue(EuComplianceContent.consumerDac7GpsrClauses.size >= 5)
+        assertTrue(EuComplianceContent.lemonSqueezyClauses.size >= 5)
+        assertTrue(EuComplianceContent.lemonSqueezySecrets.any { it.keyName.contains("WEBHOOK_SECRET") })
+        assertTrue(EuComplianceContent.lemonSqueezySecrets.any { it.keyName.contains("API_KEY") })
+        assertTrue(EuComplianceContent.launchChecklist.size >= 6)
+
+        assertEquals(EuPolicySection.PAYMENTS_LEMON_SQUEEZY, EuPolicySection.fromRouteArg("payments_lemon_squeezy"))
+        assertEquals(EuPolicySection.COOKIES, EuPolicySection.fromRouteArg("cookies"))
+        assertEquals(EuPolicySection.OVERVIEW, EuPolicySection.fromRouteArg("unknown_section"))
+    }
+
+    @Test
+    fun regionalComplianceRegistry_coversAllAppCountriesAndCookieRules() {
+        assertEquals(ComplianceJurisdiction.EU_EEA, ComplianceJurisdiction.fromCountryCode("DE"))
+        assertEquals(ComplianceJurisdiction.EU_EEA, ComplianceJurisdiction.fromCountryCode("FR"))
+        assertEquals(ComplianceJurisdiction.EU_EEA, ComplianceJurisdiction.fromCountryCode("NO"))
+        assertEquals(ComplianceJurisdiction.UK, ComplianceJurisdiction.fromCountryCode("GB"))
+        assertEquals(ComplianceJurisdiction.US, ComplianceJurisdiction.fromCountryCode("US"))
+        assertEquals(ComplianceJurisdiction.CANADA, ComplianceJurisdiction.fromCountryCode("CA"))
+        assertEquals(ComplianceJurisdiction.AUSTRALIA, ComplianceJurisdiction.fromCountryCode("AU"))
+        assertEquals(ComplianceJurisdiction.SWITZERLAND, ComplianceJurisdiction.fromCountryCode("CH"))
+        assertEquals(ComplianceJurisdiction.SINGAPORE, ComplianceJurisdiction.fromCountryCode("SG"))
+        assertEquals(ComplianceJurisdiction.MALAYSIA, ComplianceJurisdiction.fromCountryCode("MY"))
+        assertEquals(ComplianceJurisdiction.INDIA, ComplianceJurisdiction.fromCountryCode("IN"))
+        assertEquals(ComplianceJurisdiction.GLOBAL, ComplianceJurisdiction.fromCountryCode("ZZ"))
+
+        assertTrue(ComplianceJurisdiction.US.hasDoNotSellOptOut)
+        assertFalse(ComplianceJurisdiction.EU_EEA.hasDoNotSellOptOut)
+
+        ComplianceJurisdiction.entries.forEach { jur ->
+            val bundle = RegionalComplianceRegistry.bundleFor(jur)
+            assertTrue("Missing imprint for $jur", bundle.imprintClauses.isNotEmpty())
+            assertTrue("Missing privacy for $jur", bundle.privacyClauses.isNotEmpty())
+            assertTrue("Missing cookies for $jur", bundle.cookieClauses.isNotEmpty())
+            assertTrue("Missing terms for $jur", bundle.termsClauses.isNotEmpty())
+            assertTrue("Missing safety for $jur", bundle.safetyClauses.isNotEmpty())
+            assertTrue("Missing consumer/tax for $jur", bundle.consumerTaxClauses.isNotEmpty())
+            assertTrue("Missing billing for $jur", bundle.billingClauses.isNotEmpty())
+            assertTrue("Missing checklist for $jur", bundle.checklist.isNotEmpty())
+        }
+
+        assertNotNull(ComplianceJurisdiction.countrySpecificHighlight("DE"))
+        assertNotNull(ComplianceJurisdiction.countrySpecificHighlight("US"))
+        assertNotNull(ComplianceJurisdiction.countrySpecificHighlight("GB"))
+        assertNotNull(ComplianceJurisdiction.countrySpecificHighlight("IN"))
+    }
+
+    @Test
+    fun crossBorderHelper_assessesMatchMismatchAccountHomeAndVerifiedBusiness() {
+        val matching = Listing(
+            id = "cb_match",
+            countryCode = "GB",
+            postedFromCountryCode = "GB",
+            sellerHomeCountryCode = "GB",
+            originConfidence = OriginConfidence.SIM_NETWORK.name
+        )
+        assertEquals(CrossBorderSeverity.NONE, matching.assessCrossBorder().severity)
+        assertFalse(matching.assessCrossBorder().shouldWarnBuyer)
+
+        val mismatch = Listing(
+            id = "cb_warn",
+            countryCode = "DE",
+            postedFromCountryCode = "GB",
+            sellerHomeCountryCode = "GB",
+            originConfidence = OriginConfidence.GPS.name
+        )
+        val warn = mismatch.assessCrossBorder()
+        assertEquals(CrossBorderSeverity.WARNING, warn.severity)
+        assertTrue(warn.shouldWarnBuyer)
+        assertTrue(warn.bannerBody.contains("Germany"))
+        assertTrue(warn.bannerBody.contains("United Kingdom"))
+        assertTrue(warn.bannerBody.contains("Location signal"))
+        assertFalse(warn.bannerBody.contains("52."))
+
+        val homeOnlyMismatch = Listing(
+            id = "cb_notice",
+            countryCode = "DE",
+            postedFromCountryCode = "DE",
+            sellerHomeCountryCode = "GB",
+            originConfidence = OriginConfidence.SIM_NETWORK.name
+        )
+        val notice = homeOnlyMismatch.assessCrossBorder()
+        assertEquals(CrossBorderSeverity.NOTICE, notice.severity)
+        assertTrue(notice.shouldWarnBuyer)
+
+        val verifiedLocalBiz = BusinessPage(
+            id = "biz_de",
+            ownerId = "s1",
+            countryCode = "DE",
+            businessAddress = "10 Friedrichstr., Berlin",
+            verified = true
+        )
+        val softenedWarn = mismatch.assessCrossBorder(verifiedLocalBiz)
+        assertEquals(CrossBorderSeverity.NOTICE, softenedWarn.severity)
+        assertTrue(softenedWarn.isVerifiedLocalBusiness)
+        assertEquals(CrossBorderSeverity.NONE, homeOnlyMismatch.assessCrossBorder(verifiedLocalBiz).severity)
+    }
+
+    @Test
+    fun viewModel_coldLaunchAnchorsToDetectedCountryAndAllowsAllCountriesSwitch() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(
+            repository = repo,
+            currentUserId = "local_member",
+            currentUserDisplayName = "Local Neighbor",
+            computeDispatcher = testDispatcher,
+            searchDebounceMs = 0L,
+            deviceCountryDetector = {
+                com.example.location.DetectedCountryResult(
+                    countryCode = "GB",
+                    confidence = OriginConfidence.SIM_NETWORK
+                )
+            }
+        )
+        assertEquals("GB", vm.detectedCountryCode.value)
+        assertEquals("GB", vm.filterState.value.selectedCountryCode)
+
+        vm.clearLocationFilter()
+        assertNull(vm.filterState.value.selectedCountryCode)
+
+        vm.resetToDetectedCountry()
+        assertEquals("GB", vm.filterState.value.selectedCountryCode)
+    }
+
+    @Test
+    fun viewModel_createListing_silentlyCapturesOriginWithoutWarningSeller() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(
+            repository = repo,
+            currentUserId = "local_member",
+            currentUserDisplayName = "Local Neighbor",
+            computeDispatcher = testDispatcher,
+            searchDebounceMs = 0L,
+            deviceCountryDetector = {
+                com.example.location.DetectedCountryResult(
+                    countryCode = "GB",
+                    confidence = OriginConfidence.SIM_NETWORK
+                )
+            }
+        )
+        val myAdsCollector = backgroundScope.launch { vm.myListingsState.collect {} }
+
+        var createdId = ""
+        vm.createListing(
+            title = "Berlin Commuter Bike",
+            description = "Listing posted while physically in UK.",
+            category = ListingCategory.VEHICLES,
+            price = 350.0,
+            priceType = PriceType.FIXED,
+            locationName = "Mitte, Berlin",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE,
+            countryCode = "DE",
+            countryName = "Germany",
+            currencyCode = "EUR"
+        ) { createdId = it }
+
+        val created = (vm.myListingsState.value as UiState.Success).data.first { it.id == createdId }
+        assertEquals("DE", created.countryCode)
+        assertEquals("GB", created.postedFromCountryCode)
+        assertEquals(OriginConfidence.SIM_NETWORK.name, created.originConfidence)
+
+        val banner = vm.statusBanner.value.orEmpty()
+        assertFalse(banner.contains("warning", ignoreCase = true))
+        assertFalse(banner.contains("different country", ignoreCase = true))
+        assertFalse(banner.contains("cross-border", ignoreCase = true))
+        assertFalse(banner.contains("buyer", ignoreCase = true))
+
+        myAdsCollector.cancel()
+    }
 }
 
 private class FakeMarketplaceDataSource : MarketplaceDataSource {
@@ -1949,7 +2182,8 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         bannerUrl: String,
         logoUrl: String,
         returnPolicy: String,
-        invoiceAvailable: Boolean
+        invoiceAvailable: Boolean,
+        registrationDetails: com.example.model.BusinessRegistrationDetails
     ): Result<Unit> {
         val page = BusinessPage(
             id = uid,
@@ -1965,6 +2199,13 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
             city = city,
             locality = locality,
             hoursText = hoursText,
+            returnPolicy = returnPolicy,
+            invoiceAvailable = invoiceAvailable,
+            registrationNumber = registrationDetails.registrationNumber,
+            yearEstablished = registrationDetails.yearEstablished,
+            legalEntityType = registrationDetails.legalEntityType,
+            vatOrTaxId = registrationDetails.vatOrTaxId,
+            businessAddress = registrationDetails.businessAddress,
             websiteOrHandle = websiteOrHandle,
             seoSlug = toSeoSlug(businessName),
             serviceTags = serviceTags,
@@ -2016,7 +2257,10 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
         estimatedDimensions: String,
         garageSaleTag: String,
         garageSaleWindow: String,
-        availableCount: Int
+        availableCount: Int,
+        postedFromCountryCode: String,
+        sellerHomeCountryCode: String,
+        originConfidence: String
     ): Result<String> {
         if (throwOnCreateListing) throw IllegalStateException("Unexpected DB error")
         val newId = "item_${idSeq++}"
@@ -2061,7 +2305,10 @@ private class FakeMarketplaceDataSource : MarketplaceDataSource {
                 boostGuaranteeExpiresAt = if (mode == PremiumPaymentMode.PLAN_CREDIT) BoostGuaranteePolicy.guaranteeExpiryFrom() else null,
                 boostGuaranteeRefunded = false,
                 latitude = obfuscatedCoords?.first,
-                longitude = obfuscatedCoords?.second
+                longitude = obfuscatedCoords?.second,
+                postedFromCountryCode = postedFromCountryCode,
+                sellerHomeCountryCode = sellerHomeCountryCode.ifBlank { sellerProfile.countryCode },
+                originConfidence = originConfidence
             )
         }
         if (promotionTier != PromotionTier.NONE && payOneTime) {

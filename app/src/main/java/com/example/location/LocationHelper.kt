@@ -10,15 +10,23 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.example.model.LocationPrivacyHelper
+import com.example.model.MarketplaceRegions
+import com.example.model.OriginConfidence
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
+
+data class DetectedCountryResult(
+    val countryCode: String,
+    val confidence: OriginConfidence
+)
 
 data class GpsLocationResult(
     val latitude: Double,
@@ -117,6 +125,65 @@ object LocationHelper {
 
         val geocoded = reverseGeocodeDetails(context, resolvedLocation.latitude, resolvedLocation.longitude)
         Result.success(geocoded)
+    }
+
+    /**
+     * Resolves the device's probable physical country without requesting extra permissions.
+     * Priority: granted foreground last-known/cached GPS -> SIM/cellular network ISO -> device locale.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun detectCurrentCountry(context: Context): DetectedCountryResult? = withContext(Dispatchers.IO) {
+        // 1. Granted foreground GPS (last-known first so app launch stays instant)
+        if (hasLocationPermission(context)) {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val lastKnown = locationManager?.let(::findBestLastKnownLocation)
+            val resolvedLoc = lastKnown ?: withTimeoutOrNull(2_000L) {
+                locationManager?.let { lm ->
+                    val provider = when {
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                            lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+                        lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                        lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                        else -> null
+                    }
+                    if (provider != null) getCurrentFromProvider(context, lm, provider) else null
+                }
+            }
+            if (resolvedLoc != null) {
+                val gpsCode = reverseGeocodeDetails(context, resolvedLoc.latitude, resolvedLoc.longitude)
+                    .countryCode
+                    ?.let(::normalizeSupportedCountryCode)
+                if (gpsCode != null) {
+                    return@withContext DetectedCountryResult(gpsCode, OriginConfidence.GPS)
+                }
+            }
+        }
+
+        // 2. Cellular network / SIM country ISO (requires zero runtime permissions)
+        val telephony = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+        if (telephony != null) {
+            val networkIso = runCatching { telephony.networkCountryIso }.getOrNull()
+                ?.let(::normalizeSupportedCountryCode)
+            if (networkIso != null) {
+                return@withContext DetectedCountryResult(networkIso, OriginConfidence.SIM_NETWORK)
+            }
+            val simIso = runCatching { telephony.simCountryIso }.getOrNull()
+                ?.let(::normalizeSupportedCountryCode)
+            if (simIso != null) {
+                return@withContext DetectedCountryResult(simIso, OriginConfidence.SIM_NETWORK)
+            }
+        }
+
+        // 3. Device locale fallback
+        val localeCode = normalizeSupportedCountryCode(Locale.getDefault().country)
+            ?: normalizeSupportedCountryCode(MarketplaceRegions.defaultCountryCode())
+        localeCode?.let { DetectedCountryResult(it, OriginConfidence.LOCALE) }
+    }
+
+    private fun normalizeSupportedCountryCode(raw: String?): String? {
+        val code = raw?.trim()?.uppercase(Locale.US) ?: return null
+        if (code.length != 2 || !code.all { it in 'A'..'Z' }) return null
+        return if (MarketplaceRegions.findCountry(code) != null) code else null
     }
 
     @SuppressLint("MissingPermission")

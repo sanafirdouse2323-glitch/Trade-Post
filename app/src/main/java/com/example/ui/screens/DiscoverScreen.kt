@@ -96,9 +96,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.model.AdPlacement
 import com.example.model.AdvertisingCampaign
+import com.example.model.BusinessPage
 import com.example.model.CarryabilityTier
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
+import com.example.model.ComplianceJurisdiction
+import com.example.model.EuPolicySection
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
@@ -179,7 +182,11 @@ fun DiscoverScreen(
     availableExtractedSpecChips: List<Pair<String, List<String>>> = emptyList(),
     availableGarageSales: List<Pair<String, Int>> = emptyList(),
     onSelectCarryability: (CarryabilityTier?) -> Unit = {},
-    onToggleGarageSale: (tag: String?, onlyGarageSale: Boolean?) -> Unit = { _, _ -> }
+    onToggleGarageSale: (tag: String?, onlyGarageSale: Boolean?) -> Unit = { _, _ -> },
+    onOpenEuCompliance: (EuPolicySection) -> Unit = {},
+    detectedCountryCode: String? = null,
+    onResetToDetectedCountry: (() -> Unit)? = null,
+    businessesByOwnerId: Map<String, BusinessPage> = emptyMap()
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -643,6 +650,8 @@ fun DiscoverScreen(
                     availableGarageSales = availableGarageSales,
                     onSelectCarryability = onSelectCarryability,
                     onToggleGarageSale = onToggleGarageSale,
+                    detectedCountryCode = detectedCountryCode,
+                    onResetToDetectedCountry = onResetToDetectedCountry,
                     horizontalPadding = 0.dp
                 )
             }
@@ -650,18 +659,31 @@ fun DiscoverScreen(
             if (selectedCategoryId != null) {
                 categoryBannerCampaign?.let { campaign ->
                     item(key = "category_ad_banner_" + campaign.id) {
-                        AdvertisingCampaignBanner(campaign, onClick = { openAdvertisingDestination(campaign) })
+                        AdvertisingCampaignBanner(
+                            campaign = campaign,
+                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                            onClick = { openAdvertisingDestination(campaign) }
+                        )
                     }
                 }
             } else {
                 homepageHeroCampaign?.let { campaign ->
                     item(key = "homepage_hero_ad_" + campaign.id) {
-                        AdvertisingCampaignBanner(campaign, onClick = { openAdvertisingDestination(campaign) })
+                        AdvertisingCampaignBanner(
+                            campaign = campaign,
+                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                            onClick = { openAdvertisingDestination(campaign) }
+                        )
                     }
                 }
                 homepageSponsoredCampaign?.let { campaign ->
                     item(key = "homepage_sponsored_ad_" + campaign.id) {
-                        AdvertisingCampaignBanner(campaign, compact = true, onClick = { openAdvertisingDestination(campaign) })
+                        AdvertisingCampaignBanner(
+                            campaign = campaign,
+                            compact = true,
+                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                            onClick = { openAdvertisingDestination(campaign) }
+                        )
                     }
                 }
             }
@@ -757,6 +779,8 @@ fun DiscoverScreen(
                                     tint = MaterialTheme.colorScheme.tertiary,
                                     items = promoted,
                                     sellersById = sellersById,
+                                    businessesByOwnerId = businessesByOwnerId,
+                                    currentUserId = currentUserId,
                                     distanceProvider = ::distanceLabelFor,
                                     onListingClick = onListingClick
                                 )
@@ -921,6 +945,7 @@ fun DiscoverScreen(
                                         isOwnListing = listing.sellerId == currentUserId,
                                         sellerProfile = sellersById[listing.sellerId],
                                         distanceLabel = itemDistance,
+                                        businessPage = businessesByOwnerId[listing.sellerId],
                                         onClick = { onListingClick(listing) },
                                         onToggleSave = { onToggleSave(listing) },
                                         modifier = Modifier.testTag("listing_card_" + listing.id)
@@ -931,6 +956,7 @@ fun DiscoverScreen(
                                         AdvertisingCampaignBanner(
                                             campaign = categoryFeedCampaign,
                                             compact = true,
+                                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
                                             onClick = { openAdvertisingDestination(categoryFeedCampaign) }
                                         )
                                     }
@@ -960,6 +986,53 @@ fun DiscoverScreen(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            item(key = "eu_legal_footer", contentType = "legal_footer") {
+                val activeCountryCode = filterState.selectedCountryCode
+                    ?: viewerProfile?.countryCode?.ifBlank { null }
+                    ?: MarketplaceRegions.defaultCountryCode()
+                val jur = remember(activeCountryCode) {
+                    ComplianceJurisdiction.fromCountryCode(activeCountryCode)
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "${jur.flagEmoji} ${jur.displayName} rules · Recent feed is chronological. Ads are labeled.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            TextButton(
+                                onClick = { onOpenEuCompliance(EuPolicySection.PRIVACY_GDPR) },
+                                modifier = Modifier.testTag("footer_eu_privacy_button")
+                            ) { Text(jur.privacyShortLink, style = MaterialTheme.typography.labelSmall) }
+                            TextButton(
+                                onClick = { onOpenEuCompliance(EuPolicySection.COOKIES) },
+                                modifier = Modifier.testTag("footer_eu_cookies_button")
+                            ) { Text("Cookies", style = MaterialTheme.typography.labelSmall) }
+                            TextButton(
+                                onClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                                modifier = Modifier.testTag("footer_eu_dsa_button")
+                            ) { Text(jur.safetyShortLink, style = MaterialTheme.typography.labelSmall) }
+                            TextButton(
+                                onClick = { onOpenEuCompliance(EuPolicySection.PAYMENTS_LEMON_SQUEEZY) },
+                                modifier = Modifier.testTag("footer_eu_billing_button")
+                            ) { Text(jur.billingShortLink, style = MaterialTheme.typography.labelSmall) }
                         }
                     }
                 }
@@ -1243,6 +1316,8 @@ private fun DiscoveryRailSection(
     tint: Color,
     items: List<Listing>,
     sellersById: Map<String, SellerProfile>,
+    businessesByOwnerId: Map<String, BusinessPage> = emptyMap(),
+    currentUserId: String = "",
     distanceProvider: (Listing) -> String?,
     onListingClick: (Listing) -> Unit
 ) {
@@ -1271,6 +1346,8 @@ private fun DiscoveryRailSection(
                     listing = item,
                     sellerProfile = sellersById[item.sellerId],
                     distanceLabel = dist,
+                    isOwnListing = item.sellerId == currentUserId,
+                    businessPage = businessesByOwnerId[item.sellerId],
                     onClick = { onListingClick(item) }
                 )
             }
@@ -1298,6 +1375,8 @@ private fun DiscoverFilterBars(
     availableGarageSales: List<Pair<String, Int>> = emptyList(),
     onSelectCarryability: (CarryabilityTier?) -> Unit = {},
     onToggleGarageSale: (String?, Boolean?) -> Unit = { _, _ -> },
+    detectedCountryCode: String? = null,
+    onResetToDetectedCountry: (() -> Unit)? = null,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp
 ) {
     Column(
@@ -1314,7 +1393,9 @@ private fun DiscoverFilterBars(
             onSelectState = onSelectState,
             onSelectCity = onSelectCity,
             onSelectLocality = onSelectLocality,
-            onClearLocation = onClearLocation
+            onClearLocation = onClearLocation,
+            detectedCountryCode = detectedCountryCode,
+            onResetToDetectedCountry = onResetToDetectedCountry
         )
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -1627,7 +1708,7 @@ private fun EmptyDiscoverState(
                                 .fillMaxWidth()
                                 .testTag("empty_widen_region_button")
                         ) {
-                            Text("Widen Region")
+                            Text("Search All Countries")
                         }
                     }
                     Button(

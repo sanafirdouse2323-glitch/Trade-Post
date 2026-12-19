@@ -893,7 +893,10 @@ internal fun PostListingSafeMeetupCard(
     safeZoneName: String,
     onSafeZoneNameChange: (String) -> Unit,
     buyerProtectionEnabled: Boolean,
-    onBuyerProtectionChange: (Boolean) -> Unit
+    onBuyerProtectionChange: (Boolean) -> Unit,
+    isBusinessAccount: Boolean = false,
+    businessAddress: String = "",
+    businessHours: String = ""
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -908,28 +911,70 @@ internal fun PostListingSafeMeetupCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                Text("Safe Meetup & Buyer Protection", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = if (isBusinessAccount) "Store Pickup & Order Tracking" else "Safe Meetup & Buyer Protection",
+                    style = MaterialTheme.typography.titleMedium
+                )
             }
             Text(
-                text = "Pick a well-lit public Safe-Exchange Zone near you or type a preferred public venue.",
+                text = if (isBusinessAccount) {
+                    "Commercial listings display your store/office address and opening hours instead of a public safe-exchange zone."
+                } else {
+                    "Pick a well-lit public Safe-Exchange Zone near you or type a preferred public venue."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                recommendedSafeZones.take(3).forEach { zone ->
-                    val selected = safeZoneName == zone.name
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSafeZoneNameChange(zone.name) },
-                        label = { Text("${zone.name} (${zone.zoneType})", style = MaterialTheme.typography.labelSmall) }
-                    )
+            if (isBusinessAccount) {
+                if (businessAddress.isNotBlank() || businessHours.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (businessAddress.isNotBlank()) {
+                            FilterChip(
+                                selected = safeZoneName == businessAddress,
+                                onClick = { onSafeZoneNameChange(businessAddress) },
+                                label = { Text("Use Store Address", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        if (businessHours.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(50)
+                            ) {
+                                Text(
+                                    text = "Hours: $businessHours",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    recommendedSafeZones.take(3).forEach { zone ->
+                        val selected = safeZoneName == zone.name
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSafeZoneNameChange(zone.name) },
+                            label = { Text("${zone.name} (${zone.zoneType})", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
                 }
             }
             OutlinedTextField(
                 value = safeZoneName,
                 onValueChange = { if (it.length <= 100) onSafeZoneNameChange(it) },
-                label = { Text("Preferred Safe Meetup Zone") },
-                placeholder = { Text(recommendedSafeZones.firstOrNull()?.name ?: "Central Station / Police Safe Zone") },
+                label = { Text(if (isBusinessAccount) "Store / Pickup Address or Counter" else "Preferred Safe Meetup Zone") },
+                placeholder = {
+                    Text(
+                        if (isBusinessAccount) {
+                            businessAddress.ifBlank { "e.g. 42 Main St, Showroom / Pickup Desk" }
+                        } else {
+                            recommendedSafeZones.firstOrNull()?.name ?: "Central Station / Police Safe Zone"
+                        }
+                    )
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -945,9 +990,16 @@ internal fun PostListingSafeMeetupCard(
                 ) {
                     Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("Safe-Meetup Order Tracking", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            text = "Coordinate public safe-zone handover & pay-on-pickup status tracking",
+                            text = if (isBusinessAccount) "In-Store Pickup Order Tracking" else "Safe-Meetup Order Tracking",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (isBusinessAccount) {
+                                "Track reservations, pickup ready updates, and receipt confirmation"
+                            } else {
+                                "Coordinate public safe-zone handover & pay-on-pickup status tracking"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -959,6 +1011,11 @@ internal fun PostListingSafeMeetupCard(
                     modifier = Modifier.testTag("post_escrow_switch")
                 )
             }
+            Text(
+                text = "Seller Guidelines: Do not post illegal, counterfeit, weapon, or recalled items (GPSR / CPSC / OPSS). Disclose commercial Business status and applicable local safety/warranty info where required by your country's laws.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

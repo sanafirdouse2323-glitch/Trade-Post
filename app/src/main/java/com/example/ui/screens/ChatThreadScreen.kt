@@ -81,6 +81,7 @@ import com.example.model.ScamSafetyDetector
 import com.example.model.SellerProfile
 import com.example.model.formatEditablePrice
 import com.example.model.formatLastSeen
+import com.example.ui.components.CrossBorderWarningBanner
 import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import kotlinx.coroutines.launch
@@ -121,7 +122,8 @@ fun ChatThreadScreen(
     customQuickReplies: List<String> = emptyList(),
     onAddCustomQuickReply: (String) -> Unit = {},
     onRemoveCustomQuickReply: (String) -> Unit = {},
-    onSendWithPhotoResult: ((text: String, offerPrice: Double?, photoUrl: String, onSuccess: () -> Unit) -> Unit)? = null
+    onSendWithPhotoResult: ((text: String, offerPrice: Double?, photoUrl: String, onSuccess: () -> Unit) -> Unit)? = null,
+    businessPage: com.example.model.BusinessPage? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -225,8 +227,15 @@ fun ChatThreadScreen(
             fallbackLon = listing?.longitude
         )
     }
-    val primarySafeZone = listing?.safeZoneName?.takeIf { it.isNotBlank() }
-        ?: recommendedSafeZones.firstOrNull()?.name.orEmpty()
+    val isBusinessListing = listing?.sellerAccountTypeEnum == com.example.model.AccountType.BUSINESS || businessPage != null
+    val primarySafeZone = if (isBusinessListing) {
+        businessPage?.businessAddress?.takeIf { it.isNotBlank() }
+            ?: listing?.safeZoneName?.takeIf { it.isNotBlank() }
+            ?: listing?.formattedLocation.orEmpty()
+    } else {
+        listing?.safeZoneName?.takeIf { it.isNotBlank() }
+            ?: recommendedSafeZones.firstOrNull()?.name.orEmpty()
+    }
 
     LaunchedEffect(messageList.size, messageList.lastOrNull()?.id) {
         if (messageList.isNotEmpty()) {
@@ -313,16 +322,41 @@ fun ChatThreadScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = when {
-                                        counterpartProfile != null && !counterpartProfile.showLastSeen -> "Active status hidden"
-                                        counterpartProfile != null -> formatLastSeen(counterpartProfile.effectiveLastSeen)
-                                        isBuyer -> "Seller · Tap for profile"
-                                        else -> "Buyer · Tap for profile"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (counterpartProfile != null) {
+                                    val presence = remember(counterpartProfile.effectiveLastSeen, counterpartProfile.showLastSeen) {
+                                        com.example.model.formatPresenceStatus(
+                                            timestamp = counterpartProfile.effectiveLastSeen,
+                                            showLastSeen = counterpartProfile.showLastSeen
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when (presence.state) {
+                                                    com.example.model.PresenceState.ONLINE -> MaterialTheme.colorScheme.secondary
+                                                    com.example.model.PresenceState.OFFLINE -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                    com.example.model.PresenceState.HIDDEN -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                }
+                                            )
+                                    )
+                                    Text(
+                                        text = presence.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (presence.state == com.example.model.PresenceState.ONLINE) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (isBuyer) "Seller · Tap for profile" else "Buyer · Tap for profile",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 if (isCloudSignedIn) {
                                     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
                                         Text(
@@ -527,6 +561,19 @@ fun ChatThreadScreen(
                 }
             )
 
+            if (isBuyer && listing != null) {
+                val crossBorder = remember(listing, businessPage) {
+                    listing.assessCrossBorder(businessPage)
+                }
+                if (crossBorder.shouldWarnBuyer) {
+                    CrossBorderWarningBanner(
+                        assessment = crossBorder,
+                        compact = true,
+                        modifier = Modifier.testTag("chat_cross_border_banner")
+                    )
+                }
+            }
+
             if (hasOtpPhishing) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -682,10 +729,20 @@ fun ChatThreadScreen(
                         destinationLabel = primarySafeZone
                     )
                 },
-                onShareSpot = { sendTextOrOffer("Let's meet at Safe Meetup Zone: $primarySafeZone", null) },
+                onShareSpot = {
+                    val msg = if (isBusinessListing) {
+                        val hoursSuffix = businessPage?.hoursText?.takeIf { it.isNotBlank() }?.let { " (Hours: $it)" }.orEmpty()
+                        "Store pickup location: $primarySafeZone$hoursSuffix"
+                    } else {
+                        "Let's meet at Safe Meetup Zone: $primarySafeZone"
+                    }
+                    sendTextOrOffer(msg, null)
+                },
                 listingCategory = listing?.categoryEnum ?: ListingCategory.PRODUCTS,
                 level1Category = listing?.categorySelection?.level1.orEmpty(),
-                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails,
+                isBusinessListing = isBusinessListing,
+                businessHoursText = businessPage?.hoursText.orEmpty()
             )
 
             when (messagesState) {
@@ -718,7 +775,11 @@ fun ChatThreadScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Safe Meetup Tip: Keep chat & payments inside LocalTrust. Never pay deposits, gift cards, or wire transfers off-app.",
+                                    text = if (isBusinessListing) {
+                                        "Business Pickup Tip: Keep chat & confirmations inside LocalTrust. Verify registration details and request an official receipt at pickup."
+                                    } else {
+                                        "Safe Meetup Tip: Keep chat & payments inside LocalTrust. Never pay deposits, gift cards, or wire transfers off-app."
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

@@ -484,7 +484,10 @@ fun PostListingScreen(
         currencyCode: String,
         currencySymbol: String,
         locationLabel: String
-    ) -> Unit)? = null
+    ) -> Unit)? = null,
+    isBusinessAccount: Boolean = false,
+    businessAddress: String = "",
+    businessHours: String = ""
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -583,7 +586,12 @@ fun PostListingScreen(
             fallbackLon = capturedLon
         )
     }
-    var safeZoneName by remember(editKey) { mutableStateOf(seedListing?.safeZoneName ?: "") }
+    var safeZoneName by remember(editKey) {
+        mutableStateOf(
+            seedListing?.safeZoneName?.takeIf { it.isNotBlank() }
+                ?: if (isBusinessAccount) businessAddress else ""
+        )
+    }
     var buyerProtectionEnabled by remember(editKey) { mutableStateOf(seedListing?.buyerProtectionEnabled ?: true) }
     var tagsText by remember(editKey) { mutableStateOf(seedListing?.tags?.joinToString(", ") ?: "") }
     var selectedTier by remember { mutableStateOf(PromotionTier.NONE) }
@@ -1846,9 +1854,16 @@ fun PostListingScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("4. Location & Safe Meetup", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Choose country, state, city/town, and village or locality for local discovery.",
+                                text = if (isBusinessAccount) "4. Store Location & Pickup" else "4. Location & Safe Meetup",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = if (isBusinessAccount) {
+                                    "Confirm your business region and store/office pickup address for buyers."
+                                } else {
+                                    "Choose country, state, city/town, and village or locality for local discovery."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1952,7 +1967,10 @@ fun PostListingScreen(
                         safeZoneName = safeZoneName,
                         onSafeZoneNameChange = { safeZoneName = it },
                         buyerProtectionEnabled = buyerProtectionEnabled,
-                        onBuyerProtectionChange = { buyerProtectionEnabled = it }
+                        onBuyerProtectionChange = { buyerProtectionEnabled = it },
+                        isBusinessAccount = isBusinessAccount,
+                        businessAddress = businessAddress,
+                        businessHours = businessHours
                     )
                 }
 

@@ -1,6 +1,7 @@
 package com.example.ui.navigation
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import com.example.auth.reauthenticateWithGoogle
 import com.example.auth.signOut
 import com.example.location.LocationHelper
 import com.example.model.EscrowStatus
+import com.example.model.EuPolicySection
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceRegions
@@ -40,6 +42,7 @@ import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessStorefrontScreen
 import com.example.ui.screens.ChatThreadScreen
+import com.example.ui.screens.EuComplianceScreen
 import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.PostListingScreen
 import com.example.ui.screens.SellerStudioScreen
@@ -269,6 +272,34 @@ internal fun SellerStudioRoute(
         },
         onClaimBoostGuarantee = { item ->
             viewModel.claimBoostGuaranteeRefund(item.id)
+        },
+        onOpenEuCompliance = { section ->
+            onNavigateSingleTop(TradePostDestinations.euCompliance(section))
+        },
+        onSaveBusinessPageWithDetails = { bizName, tag, desc, cat, hood, hrs, handle, tags, active, lat, lon, region, bannerUrl, logoUrl, returnPolicy, invoiceAvailable, regDetails ->
+            viewModel.saveBusinessPage(
+                businessName = bizName,
+                tagline = tag,
+                description = desc,
+                categoryFocus = cat,
+                neighborhood = hood,
+                hoursText = hrs,
+                websiteOrHandle = handle,
+                serviceTags = tags,
+                active = active,
+                latitude = lat,
+                longitude = lon,
+                countryCode = region.countryCode,
+                countryName = region.countryName,
+                state = region.state,
+                city = region.city,
+                locality = region.locality,
+                bannerUrl = bannerUrl,
+                logoUrl = logoUrl,
+                returnPolicy = returnPolicy,
+                invoiceAvailable = invoiceAvailable,
+                registrationDetails = regDetails
+            )
         }
     )
 }
@@ -292,6 +323,7 @@ internal fun ListingDetailRoute(
     val savedIds by viewModel.savedListingIds.collectAsStateWithLifecycle()
     val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
+    val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
     val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
     val blockedIds by viewModel.blockedUserIds.collectAsStateWithLifecycle()
     val escrowOrdersState by viewModel.escrowOrdersState.collectAsStateWithLifecycle()
@@ -324,6 +356,11 @@ internal fun ListingDetailRoute(
     }
 
     val sellerProf = allSellersMap[listing.sellerId]
+    val sellerBusinessPage = remember(activeBusinessesState, listing.businessId, listing.sellerId) {
+        val list = (activeBusinessesState as? UiState.Success)?.data.orEmpty()
+        list.firstOrNull { !listing.businessId.isNullOrBlank() && it.id == listing.businessId }
+            ?: list.firstOrNull { it.ownerId == listing.sellerId }
+    }
     val existingConvId = (conversationsState as? UiState.Success)?.data
         ?.firstOrNull { it.listingId == listing.id && it.buyerId == currentUserId }
         ?.id
@@ -477,7 +514,11 @@ internal fun ListingDetailRoute(
             viewModel.clearAllFilters()
             viewModel.toggleGarageSaleFilter(tag = tag, onlyGarageSale = true)
             onJumpToCategory(null)
-        }
+        },
+        onOpenEuCompliance = { section ->
+            onNavigateSingleTop(TradePostDestinations.euCompliance(section))
+        },
+        businessPage = sellerBusinessPage
     )
 }
 
@@ -513,6 +554,7 @@ internal fun PostListingRoute(
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
     val myListingsState by viewModel.myListingsState.collectAsStateWithLifecycle()
     val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val myBusinessPage by viewModel.myBusinessPage.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val savedListingDraft by viewModel.savedListingDraft.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -581,6 +623,9 @@ internal fun PostListingRoute(
         defaultNeighborhood = mySellerProfile?.neighborhood ?: defaultRegion.locationName,
         availablePromoCredits = mySellerProfile?.promoCredits ?: 0L,
         isBusy = isBusy,
+        isBusinessAccount = mySellerProfile?.accountTypeEnum == com.example.model.AccountType.BUSINESS || (myBusinessPage?.active == true),
+        businessAddress = myBusinessPage?.businessAddress.orEmpty(),
+        businessHours = myBusinessPage?.hoursText.orEmpty(),
         onBack = onBack,
         onPublishNew = { title, desc, cat, price, pt, loc, attrs, tags, tier, payOneTime, lat, lon, region, photoUrls, safeZone, buyerProt ->
             viewModel.createListing(
@@ -1209,6 +1254,13 @@ internal fun ChatRoute(
             ?.firstOrNull()
     }
 
+    val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
+    val matchedBusinessPage = remember(activeBusinessesState, matchedListing?.businessId, conversation.sellerId) {
+        val list = (activeBusinessesState as? UiState.Success)?.data.orEmpty()
+        list.firstOrNull { !matchedListing?.businessId.isNullOrBlank() && it.id == matchedListing?.businessId }
+            ?: list.firstOrNull { it.ownerId == conversation.sellerId }
+    }
+
     ChatThreadScreen(
         conversation = conversation,
         messagesState = activeMessagesState,
@@ -1232,6 +1284,7 @@ internal fun ChatRoute(
         },
         counterpartProfile = allSellersMap[counterpartId],
         listing = matchedListing,
+        businessPage = matchedBusinessPage,
         isCloudSignedIn = isCloudSignedIn,
         isSending = isSendingMessage,
         onSendWithResult = { text, offer, onSent ->
@@ -1463,3 +1516,44 @@ internal fun FallbackTopBarScreen(
         }
     }
 }
+
+@Composable
+internal fun EuComplianceRoute(
+    initialSection: EuPolicySection,
+    context: Context,
+    viewModel: MarketplaceViewModel,
+    onBack: () -> Unit,
+    onOpenStudioAccountControls: () -> Unit
+) {
+    val consentPrefs by viewModel.euConsentPrefs.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val activeCountryCode = filterState.selectedCountryCode
+        ?: mySellerProfile?.countryCode?.ifBlank { null }
+        ?: MarketplaceRegions.defaultCountryCode()
+
+    EuComplianceScreen(
+        initialSection = initialSection,
+        activeCountryCode = activeCountryCode,
+        consentPrefs = consentPrefs,
+        onBack = onBack,
+        onSelectComplianceCountry = viewModel::updateComplianceCountryOverride,
+        onUpdateConsent = viewModel::updateEuConsentPrefs,
+        onAcknowledgePolicies = viewModel::acknowledgeEuPolicies,
+        onExportMyData = {
+            val payload = viewModel.buildUserDataExportJson()
+            runCatching {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_SUBJECT, "LocalTrust My Data Export")
+                    putExtra(Intent.EXTRA_TEXT, payload)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Export My LocalTrust Data"))
+            }.onFailure {
+                viewModel.showStatusMessage("Unable to open share sheet for data export.")
+            }
+        },
+        onOpenStudioAccountControls = onOpenStudioAccountControls
+    )
+}
+

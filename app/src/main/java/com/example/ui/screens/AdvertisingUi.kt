@@ -47,6 +47,7 @@ import com.example.ui.state.UiState
 internal fun AdvertisingCampaignBanner(
     campaign: AdvertisingCampaign,
     compact: Boolean = false,
+    onWhyThisAdClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Card(
@@ -89,9 +90,27 @@ internal fun AdvertisingCampaignBanner(
                     }
                 }
             }
-            Text("Advertisement", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Advertisement · Paid by ${campaign.businessName.ifBlank { "Advertiser" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onWhyThisAdClick != null) {
+                    TextButton(onClick = onWhyThisAdClick) {
+                        Text("Why this ad?", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
         }
     }
 }
@@ -124,8 +143,8 @@ internal fun SellerStudioAdvertisingSection(
     val categories = remember { MarketplaceCategories.categories }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Advertise on Trade-Post", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Book a separate paid advertisement for the homepage or relevant classified categories. Advertisements do not become ordinary listings and are labelled Sponsored.",
+        Text("Advertise on LocalTrust", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Book a separate paid advertisement for the homepage or relevant classified categories. Advertisements do not become ordinary listings and are labelled Sponsored (DSA / FTC / OSA ad transparency).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         if (!isCloudSignedIn) {
@@ -173,7 +192,7 @@ internal fun SellerStudioAdvertisingSection(
                         label = { Text(if (days == 1) "1 day" else days.toString() + " days") })
                 }
             }
-            Text("An administrator reviews and quotes each request. Payment is manually verified before publication; submitting this request does not charge or publish the advert.",
+            Text("An administrator reviews and quotes each request. Digital ad invoices are planned to be collected via Lemon Squeezy (Merchant of Record handling local VAT / sales tax / GST invoicing) once connected; submitting this request does not charge or publish the advert.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(
                 onClick = {

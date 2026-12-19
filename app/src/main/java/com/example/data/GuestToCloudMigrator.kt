@@ -148,7 +148,10 @@ class GuestToCloudMigrator(
                     photoUrls = entity.photoUrls,
                     safeZoneName = entity.safeZoneName,
                     buyerProtectionEnabled = entity.buyerProtectionEnabled,
-                    condition = entity.condition
+                    condition = entity.condition,
+                    postedFromCountryCode = entity.postedFromCountryCode,
+                    sellerHomeCountryCode = entity.sellerHomeCountryCode,
+                    originConfidence = entity.originConfidence
                 )
                 res.onSuccess { newCloudId ->
                     prefs.edit().putString(key, newCloudId).apply()

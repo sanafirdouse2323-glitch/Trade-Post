@@ -146,6 +146,11 @@ data class BusinessPageEntity(
     val hoursText: String,
     val returnPolicy: String = "",
     val invoiceAvailable: Boolean = false,
+    val registrationNumber: String = "",
+    val yearEstablished: String = "",
+    val legalEntityType: String = "",
+    val vatOrTaxId: String = "",
+    val businessAddress: String = "",
     val websiteOrHandle: String,
     val seoSlug: String,
     val serviceTags: List<String>,
@@ -180,6 +185,11 @@ data class BusinessPageEntity(
         hoursText = hoursText,
         returnPolicy = returnPolicy,
         invoiceAvailable = invoiceAvailable,
+        registrationNumber = registrationNumber,
+        yearEstablished = yearEstablished,
+        legalEntityType = legalEntityType,
+        vatOrTaxId = vatOrTaxId,
+        businessAddress = businessAddress,
         websiteOrHandle = websiteOrHandle,
         seoSlug = seoSlug,
         serviceTags = serviceTags,
@@ -250,6 +260,9 @@ data class ListingEntity(
     val boostGuaranteeCredits: Long = 0L,
     val boostGuaranteeExpiresAtMillis: Long? = null,
     val boostGuaranteeRefunded: Boolean = false,
+    val postedFromCountryCode: String = "",
+    val sellerHomeCountryCode: String = "",
+    val originConfidence: String = "",
     val createdAtMillis: Long,
     val updatedAtMillis: Long
 ) {
@@ -302,6 +315,9 @@ data class ListingEntity(
         boostGuaranteeCredits = boostGuaranteeCredits,
         boostGuaranteeExpiresAt = boostGuaranteeExpiresAtMillis?.takeIf { it > 0L }?.toTimestamp(),
         boostGuaranteeRefunded = boostGuaranteeRefunded,
+        postedFromCountryCode = postedFromCountryCode,
+        sellerHomeCountryCode = sellerHomeCountryCode,
+        originConfidence = originConfidence,
         createdAt = createdAtMillis.toTimestamp(),
         updatedAt = updatedAtMillis.toTimestamp()
     )
@@ -903,7 +919,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 12,
+    version = 14,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1106,6 +1122,24 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13: Migration = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "business_pages", "registrationNumber", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "yearEstablished", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "legalEntityType", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "vatOrTaxId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "business_pages", "businessAddress", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfMissing(db, "listings", "postedFromCountryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "sellerHomeCountryCode", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "listings", "originConfidence", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1117,7 +1151,9 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_8_9,
             MIGRATION_9_10,
             MIGRATION_10_11,
-            MIGRATION_11_12
+            MIGRATION_11_12,
+            MIGRATION_12_13,
+            MIGRATION_13_14
         )
 
         fun getInstance(context: Context): TradePostDatabase {

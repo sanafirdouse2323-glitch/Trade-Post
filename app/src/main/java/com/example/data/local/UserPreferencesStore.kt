@@ -3,10 +3,13 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.EuComplianceContent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -48,12 +51,27 @@ data class ListingDraft(
         get() = title.isNotBlank() || description.isNotBlank() || priceText.isNotBlank() || photoUrls.isNotEmpty() || locationName.isNotBlank()
 }
 
+data class EuConsentPrefs(
+    val analyticsEnabled: Boolean = false,
+    val marketingCookiesEnabled: Boolean = false,
+    val personalizedRecommendationsEnabled: Boolean = true,
+    val doNotSellOrShareOptOut: Boolean = false,
+    val acknowledgedPolicyVersion: String = "",
+    val acknowledgedJurisdiction: String = "",
+    val acknowledgedAtMillis: Long = 0L,
+    val selectedComplianceCountry: String = ""
+) {
+    val isCurrentPolicyAcknowledged: Boolean
+        get() = acknowledgedPolicyVersion == EuComplianceContent.POLICY_VERSION && acknowledgedAtMillis > 0L
+}
+
 data class PersistedUserPrefs(
     val region: PersistedRegionPrefs = PersistedRegionPrefs(),
     val savedSearches: List<String> = emptyList(),
     val recentlyViewedIds: List<String> = emptyList(),
     val customQuickReplies: List<String> = emptyList(),
-    val listingDraft: ListingDraft? = null
+    val listingDraft: ListingDraft? = null,
+    val euConsent: EuConsentPrefs = EuConsentPrefs()
 )
 
 class UserPreferencesStore(context: Context) {
@@ -68,6 +86,14 @@ class UserPreferencesStore(context: Context) {
         val RECENTLY_VIEWED_IDS = stringPreferencesKey("recently_viewed_ids_json")
         val CUSTOM_QUICK_REPLIES = stringPreferencesKey("custom_quick_replies_json")
         val LISTING_DRAFT = stringPreferencesKey("listing_draft_json")
+        val EU_ANALYTICS_ENABLED = booleanPreferencesKey("eu_analytics_enabled")
+        val EU_MARKETING_COOKIES = booleanPreferencesKey("eu_marketing_cookies")
+        val EU_PERSONALIZED_RANKING = booleanPreferencesKey("eu_personalized_ranking")
+        val EU_DO_NOT_SELL_OPT_OUT = booleanPreferencesKey("eu_do_not_sell_opt_out")
+        val EU_POLICY_VERSION = stringPreferencesKey("eu_policy_version")
+        val EU_POLICY_JURISDICTION = stringPreferencesKey("eu_policy_jurisdiction")
+        val EU_POLICY_ACK_MILLIS = longPreferencesKey("eu_policy_ack_millis")
+        val COMPLIANCE_COUNTRY_OVERRIDE = stringPreferencesKey("compliance_country_override")
     }
 
     val preferencesFlow: Flow<PersistedUserPrefs> = dataStore.data
@@ -92,7 +118,17 @@ class UserPreferencesStore(context: Context) {
                     .sorted(),
                 recentlyViewedIds = decodeStringList(prefs[Keys.RECENTLY_VIEWED_IDS]),
                 customQuickReplies = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]),
-                listingDraft = decodeListingDraft(prefs[Keys.LISTING_DRAFT])
+                listingDraft = decodeListingDraft(prefs[Keys.LISTING_DRAFT]),
+                euConsent = EuConsentPrefs(
+                    analyticsEnabled = prefs[Keys.EU_ANALYTICS_ENABLED] ?: false,
+                    marketingCookiesEnabled = prefs[Keys.EU_MARKETING_COOKIES] ?: false,
+                    personalizedRecommendationsEnabled = prefs[Keys.EU_PERSONALIZED_RANKING] ?: true,
+                    doNotSellOrShareOptOut = prefs[Keys.EU_DO_NOT_SELL_OPT_OUT] ?: false,
+                    acknowledgedPolicyVersion = prefs[Keys.EU_POLICY_VERSION].orEmpty(),
+                    acknowledgedJurisdiction = prefs[Keys.EU_POLICY_JURISDICTION].orEmpty(),
+                    acknowledgedAtMillis = prefs[Keys.EU_POLICY_ACK_MILLIS] ?: 0L,
+                    selectedComplianceCountry = prefs[Keys.COMPLIANCE_COUNTRY_OVERRIDE].orEmpty()
+                )
             )
         }
 
@@ -177,6 +213,39 @@ class UserPreferencesStore(context: Context) {
             val current = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]).toMutableList()
             current.removeAll { it.equals(template.trim(), ignoreCase = true) }
             prefs[Keys.CUSTOM_QUICK_REPLIES] = JSONArray(current).toString()
+        }
+    }
+
+    suspend fun saveEuConsentPrefs(
+        analyticsEnabled: Boolean,
+        personalizedRecommendationsEnabled: Boolean,
+        marketingCookiesEnabled: Boolean = false,
+        doNotSellOrShareOptOut: Boolean = false
+    ) {
+        dataStore.edit { prefs ->
+            prefs[Keys.EU_ANALYTICS_ENABLED] = analyticsEnabled
+            prefs[Keys.EU_PERSONALIZED_RANKING] = personalizedRecommendationsEnabled
+            prefs[Keys.EU_MARKETING_COOKIES] = marketingCookiesEnabled
+            prefs[Keys.EU_DO_NOT_SELL_OPT_OUT] = doNotSellOrShareOptOut
+        }
+    }
+
+    suspend fun saveComplianceCountryOverride(countryCode: String) {
+        dataStore.edit { prefs ->
+            if (countryCode.isBlank()) prefs.remove(Keys.COMPLIANCE_COUNTRY_OVERRIDE)
+            else prefs[Keys.COMPLIANCE_COUNTRY_OVERRIDE] = countryCode.trim().uppercase()
+        }
+    }
+
+    suspend fun acknowledgeEuPolicies(
+        version: String = EuComplianceContent.POLICY_VERSION,
+        jurisdiction: String = "",
+        acknowledgedAtMillis: Long = System.currentTimeMillis()
+    ) {
+        dataStore.edit { prefs ->
+            prefs[Keys.EU_POLICY_VERSION] = version
+            prefs[Keys.EU_POLICY_JURISDICTION] = jurisdiction
+            prefs[Keys.EU_POLICY_ACK_MILLIS] = acknowledgedAtMillis
         }
     }
 

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.outlined.StarOutline
@@ -90,6 +91,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
+import com.example.model.AccountType
 import com.example.model.CategoryInspectionChecklist
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
@@ -448,15 +450,30 @@ fun ScamWarningBanner(warnings: List<String>) {
 @Composable
 fun ListingLocationAndSafeZoneCard(
     listing: Listing,
-    recommendedZones: List<SafeMeetupZone>
+    recommendedZones: List<SafeMeetupZone>,
+    businessPage: com.example.model.BusinessPage? = null
 ) {
     val context = LocalContext.current
+    val isBusinessSeller = listing.sellerAccountTypeEnum == AccountType.BUSINESS || businessPage != null
     val primaryZone = recommendedZones.firstOrNull {
         it.name.equals(listing.safeZoneName, ignoreCase = true)
     } ?: recommendedZones.firstOrNull()
-    val zoneLabel = listing.safeZoneName.ifBlank { primaryZone?.name ?: listing.formattedLocation }
-    val zoneLat = primaryZone?.latitude ?: listing.latitude
-    val zoneLon = primaryZone?.longitude ?: listing.longitude
+    val businessAddress = businessPage?.businessAddress?.trim().orEmpty()
+    val zoneLabel = if (isBusinessSeller) {
+        businessAddress.ifBlank { listing.safeZoneName.ifBlank { listing.formattedLocation } }
+    } else {
+        listing.safeZoneName.ifBlank { primaryZone?.name ?: listing.formattedLocation }
+    }
+    val zoneLat = if (isBusinessSeller) {
+        businessPage?.latitude ?: listing.latitude ?: primaryZone?.latitude
+    } else {
+        primaryZone?.latitude ?: listing.latitude
+    }
+    val zoneLon = if (isBusinessSeller) {
+        businessPage?.longitude ?: listing.longitude ?: primaryZone?.longitude
+    } else {
+        primaryZone?.longitude ?: listing.longitude
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -473,9 +490,16 @@ fun ListingLocationAndSafeZoneCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    imageVector = if (isBusinessSeller) Icons.Filled.Storefront else Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Location & Safe Meetup Zone", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (isBusinessSeller) "Store Location & Opening Hours" else "Location & Safe Meetup Zone",
+                        style = MaterialTheme.typography.titleMedium
+                    )
                     Text(
                         text = listing.formattedLocation,
                         style = MaterialTheme.typography.bodySmall,
@@ -485,7 +509,11 @@ fun ListingLocationAndSafeZoneCard(
             }
 
             Surface(
-                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                color = if (isBusinessSeller) {
+                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -496,10 +524,38 @@ fun ListingLocationAndSafeZoneCard(
                     Text(
                         text = zoneLabel,
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        color = if (isBusinessSeller) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (primaryZone != null) {
+                    if (isBusinessSeller) {
+                        if (!businessPage?.hoursText.isNullOrBlank()) {
+                            Text(
+                                text = "Hours: ${businessPage?.hoursText}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val regLine = listOfNotNull(
+                            businessPage?.establishedLabel?.takeIf { it.isNotBlank() },
+                            businessPage?.legalEntityType?.takeIf { it.isNotBlank() },
+                            businessPage?.registrationNumber?.takeIf { it.isNotBlank() }?.let { "Reg: $it" }
+                        ).joinToString(" · ")
+                        if (regLine.isNotBlank()) {
+                            Text(
+                                text = regLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (businessPage?.invoiceAvailable == true) {
+                            Text(
+                                text = "Official GST / Tax Invoice available at counter",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (primaryZone != null) {
                         Text(
                             text = "${primaryZone.zoneType} · ${primaryZone.safetyNote}",
                             style = MaterialTheme.typography.bodySmall,
@@ -516,7 +572,7 @@ fun ListingLocationAndSafeZoneCard(
                             context = context,
                             latitude = listing.latitude ?: zoneLat,
                             longitude = listing.longitude ?: zoneLon,
-                            label = listing.formattedLocation
+                            label = if (isBusinessSeller) zoneLabel else listing.formattedLocation
                         )
                     },
                     modifier = Modifier
@@ -525,7 +581,7 @@ fun ListingLocationAndSafeZoneCard(
                 ) {
                     Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("View Area")
+                    Text(if (isBusinessSeller) "View Store" else "View Area")
                 }
                 Button(
                     onClick = {
@@ -1349,7 +1405,11 @@ fun SafetyAndReportCard(
     isOwnListing: Boolean,
     sellerName: String,
     onOpenReportDialog: () -> Unit,
-    onOpenBlockDialog: () -> Unit
+    onOpenBlockDialog: () -> Unit,
+    onOpenEuCompliance: (() -> Unit)? = null,
+    regionalConsumerHint: String = "Consumer rights depend on your country and whether the seller is Private or Business.",
+    regionalLinkLabel: String = "Consumer Rights, Cookies & Safety Reporting Info",
+    isBusinessSeller: Boolean = false
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -1366,9 +1426,26 @@ fun SafetyAndReportCard(
                 Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text("Safety Guidance & Trust Controls", style = MaterialTheme.typography.titleMedium)
             }
-            Text("• Meet during daylight at a public Safe-Exchange Zone or transit hub.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = if (isBusinessSeller) {
+                    "• Visit the business at its registered store address during posted opening hours."
+                } else {
+                    "• Meet during daylight at a public Safe-Exchange Zone or transit hub."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Text("• Keep chat inside LocalTrust and never pay via wire transfers, gift cards, or crypto.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("• Inspect serial numbers and item condition before paying in person and completing the meetup.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = if (isBusinessSeller) {
+                    "• Request an official invoice or receipt matching the business registration details above."
+                } else {
+                    "• Inspect serial numbers and item condition before paying in person and completing the meetup."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text("• $regionalConsumerHint", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
             if (!isOwnListing) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1394,6 +1471,19 @@ fun SafetyAndReportCard(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Block ${sellerName.substringBefore(" ")}")
                     }
+                }
+            }
+            if (onOpenEuCompliance != null) {
+                TextButton(
+                    onClick = onOpenEuCompliance,
+                    modifier = Modifier
+                        .align(Alignment.Start)
+                        .testTag("listing_eu_rights_button")
+                ) {
+                    Text(
+                        regionalLinkLabel,
+                        style = MaterialTheme.typography.labelMedium
+                    )
                 }
             }
         }

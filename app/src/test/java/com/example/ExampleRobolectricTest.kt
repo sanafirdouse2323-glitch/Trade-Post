@@ -22,6 +22,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
@@ -36,8 +38,10 @@ import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
 import com.example.model.Conversation
+import com.example.data.local.EuConsentPrefs
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.EuPolicySection
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingStatus
@@ -59,6 +63,7 @@ import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.ChatThreadScreen
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.EuComplianceScreen
 import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.MessagesInboxScreen
 import com.example.ui.screens.PostListingScreen
@@ -1110,7 +1115,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("category_chips_row")
             .performScrollToNode(hasTestTag("category_picker_button"))
         composeRule.onNodeWithTag("category_picker_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("listing_card_house_1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_listings_list")
+            .performScrollToNode(hasTestTag("listing_card_house_1"))
+        composeRule.onNodeWithTag("listing_card_house_1").assertIsDisplayed()
         composeRule.onNodeWithText("UNVERIFIED").assertDoesNotExist()
         composeRule.onNodeWithTag("discover_listings_list").performScrollToIndex(0)
         composeRule.waitForIdle()
@@ -1642,7 +1649,9 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("nearby_tab_gps_prompt").assertIsDisplayed()
         composeRule.onNodeWithTag("feed_tab_popular").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("listing_card_feed_a").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_listings_list")
+            .performScrollToNode(hasTestTag("listing_card_feed_a"))
+        composeRule.onNodeWithTag("listing_card_feed_a").assertIsDisplayed()
         composeRule.onNodeWithText("UNVERIFIED").assertDoesNotExist()
     }
 
@@ -1889,5 +1898,479 @@ class ExampleRobolectricTest {
 
         assertEquals(ListingCategory.VEHICLES, passedCategory)
         assertEquals("Good", passedCondition)
+    }
+
+    @Test
+    fun `eu compliance hub navigates lemon squeezy billing and handles consent and export`() {
+        var analyticsState = false
+        var rankingState = true
+        var marketingState = false
+        var doNotSellState = false
+        var selectedCountry = ""
+        var acknowledgedJur = ""
+        var ackClicks = 0
+        var exportClicks = 0
+
+        composeRule.setContent {
+            TradePostTheme {
+                var prefs by androidx.compose.runtime.remember {
+                    androidx.compose.runtime.mutableStateOf(
+                        EuConsentPrefs(
+                            analyticsEnabled = analyticsState,
+                            marketingCookiesEnabled = marketingState,
+                            personalizedRecommendationsEnabled = rankingState,
+                            doNotSellOrShareOptOut = doNotSellState
+                        )
+                    )
+                }
+                EuComplianceScreen(
+                    initialSection = EuPolicySection.OVERVIEW,
+                    activeCountryCode = "DE",
+                    consentPrefs = prefs,
+                    onBack = {},
+                    onSelectComplianceCountry = { code ->
+                        selectedCountry = code
+                        prefs = prefs.copy(selectedComplianceCountry = code)
+                    },
+                    onUpdateConsent = { analytics, ranking, marketing, doNotSell ->
+                        analyticsState = analytics
+                        rankingState = ranking
+                        marketingState = marketing
+                        doNotSellState = doNotSell
+                        prefs = prefs.copy(
+                            analyticsEnabled = analytics,
+                            personalizedRecommendationsEnabled = ranking,
+                            marketingCookiesEnabled = marketing,
+                            doNotSellOrShareOptOut = doNotSell
+                        )
+                    },
+                    onAcknowledgePolicies = { jur ->
+                        ackClicks++
+                        acknowledgedJur = jur
+                        prefs = prefs.copy(
+                            acknowledgedPolicyVersion = com.example.model.EuComplianceContent.POLICY_VERSION,
+                            acknowledgedJurisdiction = jur,
+                            acknowledgedAtMillis = 1_760_000_000_000L
+                        )
+                    },
+                    onExportMyData = { exportClicks++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Switch to US jurisdiction and verify Cookies & Billing tabs
+        composeRule.onNodeWithTag("compliance_jurisdiction_chips")
+            .performScrollToNode(hasTestTag("jurisdiction_chip_us"))
+        composeRule.onNodeWithTag("jurisdiction_chip_us").performClick()
+        composeRule.waitForIdle()
+        assertEquals("US", selectedCountry)
+
+        composeRule.onNodeWithTag("eu_compliance_section_chips")
+            .performScrollToNode(hasTestTag("eu_section_chip_cookies"))
+        composeRule.onNodeWithTag("eu_section_chip_cookies").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("eu_compliance_section_chips")
+            .performScrollToNode(hasTestTag("eu_section_chip_payments_lemon_squeezy"))
+        composeRule.onNodeWithTag("eu_section_chip_payments_lemon_squeezy").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("eu_lemon_squeezy_status_card").assertIsDisplayed()
+
+        // Consent & US Do Not Sell / Share opt-out + export
+        composeRule.onNodeWithTag("eu_compliance_section_chips")
+            .performScrollToNode(hasTestTag("eu_section_chip_consent_data"))
+        composeRule.onNodeWithTag("eu_section_chip_consent_data").performClick()
+        composeRule.waitForIdle()
+
+        fun scrollUntilVisible(tag: String) {
+            repeat(10) {
+                val displayed = runCatching {
+                    composeRule.onNodeWithTag(tag).assertIsDisplayed()
+                    true
+                }.getOrDefault(false)
+                if (displayed) return
+                composeRule.onNodeWithTag("eu_compliance_content_list")
+                    .performTouchInput {
+                        swipeUp(
+                            startY = centerY + (visibleSize.height * 0.35f),
+                            endY = centerY - (visibleSize.height * 0.35f),
+                            durationMillis = 400
+                        )
+                    }
+                composeRule.waitForIdle()
+            }
+        }
+
+        scrollUntilVisible("eu_consent_analytics_switch")
+        composeRule.onNodeWithTag("eu_consent_analytics_switch").assertIsDisplayed().performClick()
+        scrollUntilVisible("us_do_not_sell_switch")
+        composeRule.onNodeWithTag("us_do_not_sell_switch").assertIsDisplayed().performClick()
+        scrollUntilVisible("eu_acknowledge_policies_button")
+        composeRule.onNodeWithTag("eu_acknowledge_policies_button").assertIsDisplayed().performClick()
+        scrollUntilVisible("eu_export_data_button")
+        composeRule.onNodeWithTag("eu_export_data_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(analyticsState)
+        assertTrue(rankingState)
+        assertFalse(marketingState)
+        assertTrue(doNotSellState)
+        assertEquals("US", acknowledgedJur)
+        assertEquals(1, ackClicks)
+        assertEquals(1, exportClicks)
+    }
+
+    @Test
+    fun `gdpr json export returns valid portable payload without secrets`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalMarketplaceRepository(db.dao(), localUserId = "eu_user_1")
+            val vm = com.example.ui.state.MarketplaceViewModel(
+                repository = repo,
+                currentUserId = "eu_user_1",
+                currentUserDisplayName = "Ada EU"
+            )
+            val raw = vm.buildUserDataExportJson()
+            val parsed = org.json.JSONObject(raw)
+
+            assertEquals(com.example.model.EuComplianceContent.POLICY_VERSION, parsed.getString("policyVersion"))
+            assertEquals("eu_user_1", parsed.getString("userId"))
+            assertTrue(parsed.has("activeCountryCode"))
+            assertTrue(parsed.has("activeJurisdiction"))
+            assertTrue(parsed.has("privacyAndCookiePreferences"))
+            assertTrue(parsed.has("myListings"))
+            assertTrue(parsed.has("savedListingIds"))
+            assertTrue(parsed.has("euConsentPreferences"))
+            assertFalse(raw.contains("LEMON_SQUEEZY_API_KEY"))
+            assertFalse(raw.contains("password", ignoreCase = true))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `lastSeenLabel displays online offline and hidden presence pills`() {
+        val now = System.currentTimeMillis()
+        val onlineTs = Timestamp((now - 60_000L) / 1000L, 0)
+        val offlineTs = Timestamp((now - 45 * 60_000L) / 1000L, 0)
+
+        composeRule.setContent {
+            com.example.ui.theme.TradePostTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.example.ui.components.LastSeenLabel(timestamp = onlineTs, showLastSeen = true)
+                    com.example.ui.components.LastSeenLabel(timestamp = offlineTs, showLastSeen = true)
+                    com.example.ui.components.LastSeenLabel(timestamp = onlineTs, showLastSeen = false)
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Online now").assertIsDisplayed()
+        composeRule.onNodeWithText("Offline · Last seen", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active status hidden").assertIsDisplayed()
+    }
+
+    @Test
+    fun `saveBusinessPage persists registration number established year entity type vat and address`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalMarketplaceRepository(db.dao(), localUserId = "biz_owner_1")
+            repo.ensureSellerProfile("Nordic Workshop")
+            val details = com.example.model.BusinessRegistrationDetails(
+                businessAddress = "101 Oak St, Berlin",
+                registrationNumber = "HRB 554433",
+                yearEstablished = "2017",
+                legalEntityType = "LLC / Ltd. / GmbH",
+                vatOrTaxId = "DE998877665"
+            )
+            val res = repo.saveBusinessPage(
+                businessName = "Nordic Workshop GmbH",
+                tagline = "Custom oak furniture",
+                description = "Built to order",
+                categoryFocus = com.example.model.ListingCategory.PRODUCTS,
+                neighborhood = "Mitte, Berlin",
+                hoursText = "Mon–Fri · 9am – 6pm",
+                websiteOrHandle = "nordicworkshop.de",
+                serviceTags = listOf("oak", "furniture"),
+                active = true,
+                currentPlan = com.example.model.MonetizationPlan.PRO_BUSINESS,
+                countryCode = "DE",
+                countryName = "Germany",
+                state = "Berlin",
+                city = "Berlin",
+                locality = "Mitte",
+                registrationDetails = details
+            )
+            assertTrue(res.isSuccess)
+            val stored = repo.getBusinessPageOnce("biz_owner_1").getOrThrow()
+            assertNotNull(stored)
+            assertEquals("101 Oak St, Berlin", stored!!.businessAddress)
+            assertEquals("HRB 554433", stored.registrationNumber)
+            assertEquals("2017", stored.yearEstablished)
+            assertEquals("Est. 2017", stored.establishedLabel)
+            assertEquals("LLC / Ltd. / GmbH", stored.legalEntityType)
+            assertEquals("DE998877665", stored.vatOrTaxId)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `business and private listings show store pickup vs safe meetup zone appropriately`() {
+        val bizPage = com.example.model.BusinessPage(
+            id = "biz_1",
+            ownerId = "biz_1",
+            businessName = "Berlin Tools GmbH",
+            businessAddress = "42 Hauptstraße, Berlin",
+            hoursText = "Mon–Sat · 9am – 6pm",
+            registrationNumber = "HRB 112233",
+            yearEstablished = "2019",
+            legalEntityType = "LLC / Ltd. / GmbH",
+            invoiceAvailable = true
+        )
+        val bizListing = com.example.model.Listing(
+            id = "l_biz",
+            sellerId = "biz_1",
+            sellerName = "Berlin Tools GmbH",
+            sellerAccountType = com.example.model.AccountType.BUSINESS.name,
+            businessId = "biz_1",
+            title = "Cordless Drill Set",
+            locationName = "Mitte, Berlin",
+            countryCode = "DE",
+            city = "Berlin"
+        )
+        val p2pListing = bizListing.copy(
+            id = "l_p2p",
+            sellerAccountType = com.example.model.AccountType.PERSONAL.name,
+            businessId = null,
+            safeZoneName = "Central Station Safe-Exchange Zone"
+        )
+        val zones = com.example.model.MarketplaceRegions.safeMeetupZonesFor("DE", "Berlin", "Mitte", null, null)
+
+        composeRule.setContent {
+            com.example.ui.theme.TradePostTheme {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.screens.ListingLocationAndSafeZoneCard(
+                        listing = bizListing,
+                        recommendedZones = zones,
+                        businessPage = bizPage
+                    )
+                    com.example.ui.screens.ListingLocationAndSafeZoneCard(
+                        listing = p2pListing,
+                        recommendedZones = zones,
+                        businessPage = null
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Store Location & Opening Hours").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("42 Hauptstraße, Berlin").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Hours: Mon–Sat · 9am – 6pm").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Est. 2019 · LLC / Ltd. / GmbH · Reg: HRB 112233").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Location & Safe Meetup Zone").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Central Station Safe-Exchange Zone").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `postListingSafeMeetupCard switches between store pickup and safe meetup copy`() {
+        composeRule.setContent {
+            com.example.ui.theme.TradePostTheme {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    com.example.ui.screens.PostListingSafeMeetupCard(
+                        recommendedSafeZones = emptyList(),
+                        safeZoneName = "",
+                        onSafeZoneNameChange = {},
+                        buyerProtectionEnabled = true,
+                        onBuyerProtectionChange = {},
+                        isBusinessAccount = true,
+                        businessAddress = "42 Hauptstraße, Berlin",
+                        businessHours = "Mon–Fri · 9am – 5pm"
+                    )
+                    com.example.ui.screens.PostListingSafeMeetupCard(
+                        recommendedSafeZones = emptyList(),
+                        safeZoneName = "",
+                        onSafeZoneNameChange = {},
+                        buyerProtectionEnabled = true,
+                        onBuyerProtectionChange = {},
+                        isBusinessAccount = false
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Store Pickup & Order Tracking").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Store / Pickup Address or Counter").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Safe Meetup & Buyer Protection").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Preferred Safe Meetup Zone").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `room listing persists cross border origin fields cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalMarketplaceRepository(db.dao(), localUserId = "origin_seller")
+            repo.ensureSellerProfile("Origin Seller").getOrThrow()
+            val prof = repo.getSellerProfileOnce("origin_seller").getOrThrow()!!
+            val id = repo.createListing(
+                sellerProfile = prof,
+                businessPage = null,
+                title = "Cross-Border Synth",
+                description = "Listed in DE while in GB",
+                category = ListingCategory.PRODUCTS,
+                price = 290.0,
+                priceType = PriceType.FIXED,
+                locationName = "Mitte, Berlin",
+                attributes = emptyMap(),
+                tags = emptyList(),
+                promotionTier = PromotionTier.NONE,
+                countryCode = "DE",
+                countryName = "Germany",
+                currencyCode = "EUR",
+                postedFromCountryCode = "GB",
+                sellerHomeCountryCode = "GB",
+                originConfidence = com.example.model.OriginConfidence.SIM_NETWORK.name
+            ).getOrThrow()
+
+            val stored = repo.observeActiveListings().first().first { it.id == id }
+            assertEquals("DE", stored.countryCode)
+            assertEquals("GB", stored.postedFromCountryCode)
+            assertEquals("GB", stored.sellerHomeCountryCode)
+            assertEquals(com.example.model.OriginConfidence.SIM_NETWORK.name, stored.originConfidence)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `cross border badge and detail banner show to buyer and stay hidden from seller`() {
+        val crossBorderListing = Listing(
+            id = "cb_ui_1",
+            sellerId = "seller_cb",
+            sellerName = "Cross Border Seller",
+            title = "Vintage Film Camera",
+            description = "Clean 35mm body",
+            category = ListingCategory.PRODUCTS.name,
+            price = 240.0,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            countryName = "Germany",
+            locationName = "Mitte, Berlin",
+            postedFromCountryCode = "GB",
+            sellerHomeCountryCode = "GB",
+            originConfidence = com.example.model.OriginConfidence.GPS.name
+        )
+        var isOwn by mutableStateOf(false)
+        var showDetail by mutableStateOf(false)
+        composeRule.setContent {
+            TradePostTheme {
+                if (!showDetail) {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        com.example.ui.components.ListingCard(
+                            listing = crossBorderListing,
+                            isSaved = false,
+                            isOwnListing = isOwn,
+                            onClick = {},
+                            onToggleSave = {}
+                        )
+                    }
+                } else {
+                    ListingDetailScreen(
+                        listing = crossBorderListing,
+                        isSaved = false,
+                        isOwnListing = isOwn,
+                        availablePromoCredits = 0L,
+                        isBusy = false,
+                        onBack = {},
+                        onToggleSave = {},
+                        onViewSeller = { _, _ -> },
+                        onSendInquiry = { _, _ -> },
+                        onEditListing = {},
+                        onPromoteListing = { _, _ -> },
+                        onMarkSold = {},
+                        onDeleteListing = {},
+                        currentUserId = if (isOwn) "seller_cb" else "buyer_local"
+                    )
+                }
+            }
+        }
+        // Buyer sees badge on ListingCard
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1").assertIsDisplayed()
+
+        // Seller viewing their own ListingCard MUST NOT see badge
+        isOwn = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("cross_border_badge_cb_ui_1").assertDoesNotExist()
+
+        // Buyer sees warning banner on ListingDetailScreen
+        isOwn = false
+        showDetail = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_cross_border_banner").performScrollTo().assertIsDisplayed()
+
+        // Seller viewing their own ListingDetailScreen MUST NOT see banner
+        isOwn = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_cross_border_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `chat thread shows cross border reminder only to buyer and hides from seller`() {
+        val crossBorderListing = Listing(
+            id = "cb_chat_1",
+            sellerId = "seller_cb",
+            sellerName = "Cross Border Seller",
+            title = "Road Bike",
+            countryCode = "DE",
+            countryName = "Germany",
+            postedFromCountryCode = "GB",
+            sellerHomeCountryCode = "GB",
+            originConfidence = com.example.model.OriginConfidence.SIM_NETWORK.name
+        )
+        val conversation = Conversation(
+            id = "conv_cb_1",
+            listingId = "cb_chat_1",
+            listingTitle = "Road Bike",
+            sellerId = "seller_cb",
+            sellerName = "Cross Border Seller",
+            buyerId = "buyer_local",
+            buyerName = "Local Buyer",
+            participantUids = listOf("buyer_local", "seller_cb")
+        )
+        var activeUserId by mutableStateOf("buyer_local")
+        composeRule.setContent {
+            TradePostTheme {
+                ChatThreadScreen(
+                    conversation = conversation,
+                    messagesState = UiState.Success(emptyList()),
+                    currentUserId = activeUserId,
+                    onBack = {},
+                    onViewListing = {},
+                    onSendMessage = { _, _ -> },
+                    listing = crossBorderListing
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_cross_border_banner").assertIsDisplayed()
+
+        // Seller opens the exact same chat -> warning MUST NOT appear
+        activeUserId = "seller_cb"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_cross_border_banner").assertDoesNotExist()
     }
 }

@@ -256,11 +256,16 @@ fun RegionFilterBar(
     onSelectCity: (String?) -> Unit,
     onSelectLocality: (String?) -> Unit,
     onClearLocation: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    detectedCountryCode: String? = null,
+    onResetToDetectedCountry: (() -> Unit)? = null
 ) {
     var showRegionSheet by remember { mutableStateOf(false) }
 
     val activeCountry = MarketplaceRegions.findCountry(selectedCountryCode)
+    val detectedCountry = remember(detectedCountryCode) {
+        MarketplaceRegions.findCountry(detectedCountryCode)
+    }
     val orderedCountries = remember { MarketplaceRegions.orderedCountries() }
     val states = remember(activeCountry?.code) {
         MarketplaceRegions.statesFor(activeCountry?.code)
@@ -276,7 +281,7 @@ fun RegionFilterBar(
 
     val summaryText = remember(activeCountry, selectedState, selectedCity, selectedLocality) {
         if (activeCountry == null) {
-            "All locations"
+            "All Countries"
         } else {
             val parts = listOfNotNull(
                 "${activeCountry.flagEmoji} ${activeCountry.name}",
@@ -363,6 +368,62 @@ fun RegionFilterBar(
                             .size(20.dp)
                     )
                 }
+            }
+        }
+
+        // One-tap cross-country search & snap-back to detected country
+        val isAllCountries = activeCountry == null
+        val showMyCountryChip = detectedCountry != null &&
+            onResetToDetectedCountry != null &&
+            !selectedCountryCode.equals(detectedCountry.code, ignoreCase = true)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            FilterChip(
+                selected = isAllCountries,
+                onClick = onClearLocation,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = "All Countries",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier.testTag("quick_all_countries_chip")
+            )
+            if (showMyCountryChip && detectedCountry != null) {
+                FilterChip(
+                    selected = false,
+                    onClick = { onResetToDetectedCountry?.invoke() },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "My country: ${detectedCountry.flagEmoji} ${detectedCountry.code}",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1
+                        )
+                    },
+                    modifier = Modifier.testTag("quick_my_country_chip")
+                )
             }
         }
 

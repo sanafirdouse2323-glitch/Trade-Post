@@ -47,9 +47,11 @@ import com.example.model.AdCampaignDraft
 import com.example.model.AdvertisingCampaign
 import com.example.model.BlockedUser
 import com.example.model.BusinessPage
+import com.example.model.BusinessRegistrationDetails
 import com.example.model.CheckoutReceipt
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.EuPolicySection
 import com.example.model.GuestSyncSummary
 import com.example.model.Listing
 import com.example.model.ListingCategory
@@ -147,7 +149,9 @@ fun SellerStudioScreen(
     onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> },
     onUpdateListingQuantity: (Listing, Int) -> Unit = { _, _ -> },
     onSellOneUnit: (Listing) -> Unit = {},
-    onClaimBoostGuarantee: (Listing) -> Unit = {}
+    onClaimBoostGuarantee: (Listing) -> Unit = {},
+    onOpenEuCompliance: (EuPolicySection) -> Unit = {},
+    onSaveBusinessPageWithDetails: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean, BusinessRegistrationDetails) -> Unit)? = null
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -307,7 +311,6 @@ fun SellerStudioScreen(
                     )
                     LastSeenLabel(
                         timestamp = profile.effectiveLastSeen,
-                        modifier = Modifier.padding(vertical = 4.dp),
                         showLastSeen = profile.showLastSeen
                     )
                 }
@@ -420,7 +423,8 @@ fun SellerStudioScreen(
                 onVerifyAdvertisingCampaignPayment = onVerifyAdvertisingCampaignPayment,
                 onPublishAdvertisingCampaign = onPublishAdvertisingCampaign,
                 onPauseAdvertisingCampaign = onPauseAdvertisingCampaign,
-                onRejectAdvertisingCampaign = onRejectAdvertisingCampaign
+                onRejectAdvertisingCampaign = onRejectAdvertisingCampaign,
+                onOpenEuCompliance = onOpenEuCompliance
             )
         }
     }
@@ -510,6 +514,12 @@ fun SellerStudioScreen(
                 { name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable ->
                     showBusinessEditorDialog = false
                     handler(name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable)
+                }
+            },
+            onSaveBusinessPageWithDetails = onSaveBusinessPageWithDetails?.let { handler ->
+                { name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable, regDetails ->
+                    showBusinessEditorDialog = false
+                    handler(name, tag, desc, cat, hood, hours, handle, tags, active, lat, lon, region, banner, logo, returnPolicy, invoiceAvailable, regDetails)
                 }
             }
         )

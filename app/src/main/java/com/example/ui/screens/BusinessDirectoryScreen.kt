@@ -85,7 +85,9 @@ fun BusinessDirectoryScreen(
     onSelectState: (String?) -> Unit = {},
     onSelectCity: (String?) -> Unit = {},
     onSelectLocality: (String?) -> Unit = {},
-    onClearLocation: () -> Unit = {}
+    onClearLocation: () -> Unit = {},
+    detectedCountryCode: String? = null,
+    onResetToDetectedCountry: (() -> Unit)? = null
 ) {
     var search by remember { mutableStateOf("") }
 
@@ -215,7 +217,9 @@ fun BusinessDirectoryScreen(
                 onSelectState = onSelectState,
                 onSelectCity = onSelectCity,
                 onSelectLocality = onSelectLocality,
-                onClearLocation = onClearLocation
+                onClearLocation = onClearLocation,
+                detectedCountryCode = detectedCountryCode,
+                onResetToDetectedCountry = onResetToDetectedCountry
             )
         }
 
@@ -251,6 +255,7 @@ fun BusinessDirectoryScreen(
                             val effectivePos = seller?.positiveCount ?: biz.positiveCount
                             val effectiveNeg = seller?.negativeCount ?: biz.negativeCount
                             val effectiveLastSeen = seller?.effectiveLastSeen ?: biz.effectiveLastSeen
+                            val effectiveShowLastSeen = seller?.showLastSeen ?: true
                             val bizLat = seller?.latitude ?: biz.latitude
                             val bizLon = seller?.longitude ?: biz.longitude
                             val distanceLabel = remember(
@@ -279,6 +284,7 @@ fun BusinessDirectoryScreen(
                                 effectivePos = effectivePos,
                                 effectiveNeg = effectiveNeg,
                                 effectiveLastSeen = effectiveLastSeen,
+                                effectiveShowLastSeen = effectiveShowLastSeen,
                                 distanceLabel = distanceLabel,
                                 activeCount = activeCount,
                                 onClick = { onBusinessClick(biz) }
@@ -376,6 +382,7 @@ private fun BusinessDirectoryCard(
     effectivePos: Int,
     effectiveNeg: Int,
     effectiveLastSeen: com.google.firebase.Timestamp?,
+    effectiveShowLastSeen: Boolean = true,
     distanceLabel: String?,
     activeCount: Int,
     onClick: () -> Unit
@@ -450,6 +457,20 @@ private fun BusinessDirectoryCard(
                     negativeCount = effectiveNeg,
                     compact = false
                 )
+                if (biz.establishedLabel.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = biz.establishedLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 if (distanceLabel != null) {
                     DistancePill(distanceLabel = distanceLabel)
                 }
@@ -480,7 +501,10 @@ private fun BusinessDirectoryCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                LastSeenLabel(timestamp = effectiveLastSeen)
+                LastSeenLabel(
+                    timestamp = effectiveLastSeen,
+                    showLastSeen = effectiveShowLastSeen
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

@@ -157,7 +157,7 @@ internal fun PlanUpgradeCheckoutDialog(
                     color = MaterialTheme.colorScheme.primary
                 )
                 Text(
-                    text = "${plan.perks}. Status: Pending Payment Verification — no live card charge occurs in-app; entitlements activate after billing confirmation.",
+                    text = "${plan.perks}. Planned billing: Lemon Squeezy (Merchant of Record handling local VAT / sales tax / GST & invoices) for digital platform fees only — no live card charge occurs in this build. Where statutory cooling-off rights apply (EU/UK), immediate digital delivery waives withdrawal once started upon confirmation.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -295,6 +295,10 @@ internal fun PrivacyNoticeDialog(onDismiss: () -> Unit) {
                 )
                 Text(
                     text = "• Account Deletion: Deleting your account removes your seller profile, business page, active listings, media, saved bookmarks, blocked list, private GPS record, and checkout requests. Completed meetup order records and safety reports are retained for counterparty integrity.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = "• Legal, Cookies & Privacy Hub: Open Seller Studio → Policies, Cookies & Legal Hub to view rules matched to your country (EU/EEA, UK, US, Canada, Australia, Switzerland, Singapore, Malaysia, India, or Global), manage cookies/opt-out, and export your data as JSON.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

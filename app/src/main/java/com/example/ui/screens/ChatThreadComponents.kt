@@ -420,7 +420,9 @@ internal fun ChatSafeMeetupStrip(
     onShareSpot: () -> Unit,
     listingCategory: ListingCategory = ListingCategory.PRODUCTS,
     level1Category: String = "",
-    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null
+    onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
+    isBusinessListing: Boolean = false,
+    businessHoursText: String = ""
 ) {
     if (activeEscrowOrder == null && primarySafeZone.isBlank()) return
     var showSellerPinEntry by remember { mutableStateOf(false) }
@@ -501,7 +503,14 @@ internal fun ChatSafeMeetupStrip(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Safe Zone: $primarySafeZone",
+                        text = if (isBusinessListing) {
+                            buildString {
+                                append("Store: $primarySafeZone")
+                                if (businessHoursText.isNotBlank()) append(" · $businessHoursText")
+                            }
+                        } else {
+                            "Safe Zone: $primarySafeZone"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -518,7 +527,7 @@ internal fun ChatSafeMeetupStrip(
                         enabled = !isSending,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
-                        Text("Share Spot", style = MaterialTheme.typography.labelSmall)
+                        Text(if (isBusinessListing) "Share Store" else "Share Spot", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

@@ -114,6 +114,11 @@ service cloud.firestore {
              (!('hoursText' in data) || (data.hoursText is string && data.hoursText.size() <= 80)) &&
              (!('returnPolicy' in data) || (data.returnPolicy is string && data.returnPolicy.size() <= 300)) &&
              (!('invoiceAvailable' in data) || data.invoiceAvailable is bool) &&
+             (!('registrationNumber' in data) || (data.registrationNumber is string && data.registrationNumber.size() <= 64)) &&
+             (!('yearEstablished' in data) || (data.yearEstablished is string && data.yearEstablished.size() <= 8)) &&
+             (!('legalEntityType' in data) || (data.legalEntityType is string && data.legalEntityType.size() <= 60)) &&
+             (!('vatOrTaxId' in data) || (data.vatOrTaxId is string && data.vatOrTaxId.size() <= 64)) &&
+             (!('businessAddress' in data) || (data.businessAddress is string && data.businessAddress.size() <= 160)) &&
              (!('websiteOrHandle' in data) || (data.websiteOrHandle is string && data.websiteOrHandle.size() <= 120)) &&
              data.seoSlug is string && data.seoSlug.size() >= 2 && data.seoSlug.size() <= 80 &&
              isValidTagList(data.serviceTags) &&
@@ -165,6 +170,9 @@ service cloud.firestore {
              (!('boostGuaranteeExpiresAt' in data) || data.boostGuaranteeExpiresAt is timestamp) &&
              (!('sellerShowLastSeen' in data) || data.sellerShowLastSeen is bool) &&
              (!('sellerLastSeenAt' in data) || (data.sellerLastSeenAt is timestamp && data.sellerLastSeenAt <= request.time)) &&
+             (!('postedFromCountryCode' in data) || (data.postedFromCountryCode is string && data.postedFromCountryCode.size() <= 8)) &&
+             (!('sellerHomeCountryCode' in data) || (data.sellerHomeCountryCode is string && data.sellerHomeCountryCode.size() <= 8)) &&
+             (!('originConfidence' in data) || data.originConfidence in ['', 'GPS', 'SIM_NETWORK', 'LOCALE', 'UNVERIFIED']) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -452,7 +460,7 @@ service cloud.firestore {
                        (!('positiveCount' in incoming()) || incoming().positiveCount == 0) &&
                        (!('negativeCount' in incoming()) || incoming().negativeCount == 0) &&
                        incoming().keys().hasAll(['ownerId', 'businessName', 'categoryFocus', 'neighborhood', 'seoSlug', 'serviceTags', 'active', 'planTier', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'registrationNumber', 'yearEstablished', 'legalEntityType', 'vatOrTaxId', 'businessAddress', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'planTier', 'verified', 'ratingAverage', 'reviewCount', 'positiveCount', 'negativeCount', 'latitude', 'longitude', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
                        isValidBusinessPage(incoming());
 
       allow update: if isSignedIn() &&
@@ -462,7 +470,7 @@ service cloud.firestore {
                        isValidBusinessPage(incoming()) &&
                        (
                          (existing().ownerId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'tagline', 'description', 'categoryFocus', 'neighborhood', 'countryCode', 'countryName', 'state', 'city', 'locality', 'hoursText', 'returnPolicy', 'invoiceAvailable', 'registrationNumber', 'yearEstablished', 'legalEntityType', 'vatOrTaxId', 'businessAddress', 'websiteOrHandle', 'seoSlug', 'serviceTags', 'bannerUrl', 'logoUrl', 'active', 'latitude', 'longitude', 'lastSeenAt', 'updatedAt'])) ||
                          (isAdmin() &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['verified', 'planTier', 'active', 'updatedAt']))
                        );
@@ -496,7 +504,7 @@ service cloud.firestore {
                        isValidListingSellerBusinessBinding(incoming(), request.auth.uid) &&
                        isValidClientListingPromotion(incoming(), request.auth.uid) &&
                        incoming().keys().hasAll(['sellerId', 'sellerName', 'sellerAccountType', 'title', 'description', 'category', 'price', 'priceType', 'locationName', 'attributes', 'tags', 'seoSlug', 'promotionTier', 'promoted', 'status', 'inquiriesCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'postedFromCountryCode', 'sellerHomeCountryCode', 'originConfidence', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
       allow update: if isSignedIn() &&
