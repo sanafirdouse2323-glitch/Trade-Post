@@ -7,7 +7,22 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.dp
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark");
+
+    companion object {
+        fun fromStored(raw: String?): ThemeMode =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: SYSTEM
+    }
+}
+
+val LocalReducedMotion = staticCompositionLocalOf { false }
 
 private val LightColorScheme = lightColorScheme(
     primary = TerracottaPrimary,
@@ -81,14 +96,17 @@ val TradePostShapes = Shapes(
 @Composable
 fun TradePostTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    reducedMotion: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = TradePostTypography,
-        shapes = TradePostShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = TradePostTypography,
+            shapes = TradePostShapes,
+            content = content
+        )
+    }
 }

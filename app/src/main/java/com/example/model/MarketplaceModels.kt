@@ -148,7 +148,7 @@ enum class CarryabilityTier(
     val description: String
 ) {
     NONE("Not specified", "Any size", "Standard pickup or non-physical listing"),
-    BACKPACK("Backpack / Hand-Carry", "Backpack", "Fits in a backpack, tote, or easy hand-carry"),
+    BACKPACK("Backpack / Walk-Friendly", "Walk / Backpack", "Fits in a backpack, tote, or easy walk/bus hand-carry"),
     CAR_TRUNK("Car Trunk", "Car Trunk", "Fits in a standard sedan trunk or back seat"),
     SUV_OR_VAN("SUV / Van Required", "SUV / Van", "Bulky item — bring an SUV, hatchback, van, or helper")
 }
@@ -341,8 +341,67 @@ enum class ReportReason(val label: String) {
 
 enum class VerificationMethodOption(val label: String, val description: String) {
     ID_DOCUMENT("Government ID Check", "Reviewed against regional ID criteria by trust reviewers."),
+    STUDENT_EMAIL("Student / University Email", "Moderator review of school/university email (.edu, .ac.uk, etc.) for campus trust badge."),
     BUSINESS_REGISTRY("Business Registry Number", "Verify commercial registration (e.g. HRB, Companies House, SSM, Org.nr)."),
     COMMUNITY_VOUCH("Local Partner Audit", "Manual storefront & neighborhood residency verification.")
+}
+
+enum class ListingIntent(val label: String, val badgeLabel: String) {
+    OFFER("For Sale / Offer", ""),
+    WANTED("Wanted / ISO", "WANTED")
+}
+
+enum class ExchangeMode(val label: String, val shortLabel: String) {
+    SALE("Sale", ""),
+    SWAP("Swap / Trade", "SWAP"),
+    LOAN("Short-Term Loan", "LOAN"),
+    FREE("Free Giveaway", "FREE")
+}
+
+object StudentListingMeta {
+    const val ATTR_LISTING_INTENT = "listingIntent"
+    const val ATTR_EXCHANGE_MODE = "exchangeMode"
+    const val ATTR_CAMPUS_TAG = "campusTag"
+    const val ATTR_PICKUP_BY = "pickupBy"
+
+    val INTERNAL_KEYS = setOf(
+        ATTR_LISTING_INTENT,
+        ATTR_EXCHANGE_MODE,
+        ATTR_CAMPUS_TAG,
+        ATTR_PICKUP_BY
+    )
+
+    fun applyToAttributes(
+        attributes: MutableMap<String, String>,
+        intent: ListingIntent,
+        exchangeMode: ExchangeMode,
+        campusTag: String,
+        pickupBy: String,
+        maxKeys: Int = 20
+    ) {
+        if (intent == ListingIntent.WANTED) {
+            attributes[ATTR_LISTING_INTENT] = ListingIntent.WANTED.name
+        } else {
+            attributes.remove(ATTR_LISTING_INTENT)
+        }
+        if (exchangeMode != ExchangeMode.SALE) {
+            attributes[ATTR_EXCHANGE_MODE] = exchangeMode.name
+        } else {
+            attributes.remove(ATTR_EXCHANGE_MODE)
+        }
+        val cleanCampus = campusTag.trim().take(48)
+        if (cleanCampus.isNotEmpty() && (ATTR_CAMPUS_TAG in attributes || attributes.size < maxKeys)) {
+            attributes[ATTR_CAMPUS_TAG] = cleanCampus
+        } else {
+            attributes.remove(ATTR_CAMPUS_TAG)
+        }
+        val cleanPickup = pickupBy.trim().take(32)
+        if (cleanPickup.isNotEmpty() && (ATTR_PICKUP_BY in attributes || attributes.size < maxKeys)) {
+            attributes[ATTR_PICKUP_BY] = cleanPickup
+        } else {
+            attributes.remove(ATTR_PICKUP_BY)
+        }
+    }
 }
 
 enum class CheckoutItemType(val label: String) {
@@ -503,6 +562,11 @@ object ScamSafetyDetector {
         "otp" to "Asks for a one-time passcode",
         "pay a deposit first" to "Requests upfront deposit before inspection",
         "deposit first" to "Requests upfront deposit before inspection",
+        "holding deposit" to "Requests a holding deposit before an in-person tour/inspection",
+        "key fee" to "Requests an upfront key fee before viewing a room",
+        "deposit before viewing" to "Asks for a deposit before viewing the room or item",
+        "deposit to hold" to "Asks for a deposit to hold an item before inspection",
+        "pay before touring" to "Asks for payment before an in-person housing tour",
         "advance fee" to "Requests advance fee",
         "bit.ly" to "Contains shortened external URL",
         "tinyurl" to "Contains shortened external URL"
@@ -1249,7 +1313,7 @@ data class Listing(
         get() = categorySelection.formatBreadcrumb().ifBlank { categoryEnum.label }
     val displayAttributes: Map<String, String>
         get() = MarketplaceCategories.stripCategoryAttributes(attributes)
-            .filterKeys { it != ConditionWordingAudit.ATTR_VISUAL_AI_CHECK }
+            .filterKeys { it != ConditionWordingAudit.ATTR_VISUAL_AI_CHECK && it !in StudentListingMeta.INTERNAL_KEYS }
     val visualAiCheckNote: String
         get() = attributes[ConditionWordingAudit.ATTR_VISUAL_AI_CHECK].orEmpty()
     val effectiveCondition: String
@@ -1287,7 +1351,26 @@ data class Listing(
     val sellerAccountTypeEnum: AccountType get() = safeEnum(sellerAccountType, AccountType.PERSONAL)
     val effectiveCurrencyCode: String
         get() = resolveEffectiveCurrencyCode(currencyCode, countryCode)
-    val formattedPrice: String get() = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
+    val listingIntentEnum: ListingIntent
+        get() = safeEnum(attributes[StudentListingMeta.ATTR_LISTING_INTENT].orEmpty(), ListingIntent.OFFER)
+    val isWantedPost: Boolean get() = listingIntentEnum == ListingIntent.WANTED
+    val exchangeModeEnum: ExchangeMode
+        get() = when {
+            priceTypeEnum == PriceType.FREE -> ExchangeMode.FREE
+            else -> safeEnum(attributes[StudentListingMeta.ATTR_EXCHANGE_MODE].orEmpty(), ExchangeMode.SALE)
+        }
+    val campusTag: String get() = attributes[StudentListingMeta.ATTR_CAMPUS_TAG].orEmpty().trim()
+    val pickupByLabel: String get() = attributes[StudentListingMeta.ATTR_PICKUP_BY].orEmpty().trim()
+    val formattedPrice: String get() {
+        val base = formatListingPrice(price, priceTypeEnum, effectiveCurrencyCode, countryCode)
+        return when {
+            isWantedPost && price > 0.0 -> "Up to $base"
+            isWantedPost -> "Wanted"
+            exchangeModeEnum == ExchangeMode.SWAP && price <= 0.0 -> "Swap / Trade"
+            exchangeModeEnum == ExchangeMode.LOAN && price <= 0.0 -> "Borrow / Loan"
+            else -> base
+        }
+    }
     val formattedPostedDate: String get() = formatPostedDate(createdAt)
     val formattedLocation: String
         get() = MarketplaceRegions.formatLocationLine(

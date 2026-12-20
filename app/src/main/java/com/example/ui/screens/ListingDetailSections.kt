@@ -105,6 +105,7 @@ import com.example.ui.components.BuyerProtectionBadge
 import com.example.ui.components.categoryIcon
 import com.example.ui.components.categoryTint
 import com.example.ui.state.UiState
+import com.example.util.MeetupScheduleHelper
 import com.example.util.QrCodeImage
 import kotlinx.coroutines.launch
 
@@ -715,8 +716,12 @@ fun EscrowProtectionCard(
     isBusy: Boolean,
     onRequestEscrow: (safeZoneName: String) -> Unit,
     onAdvanceEscrow: (order: EscrowOrder, nextStatus: EscrowStatus) -> Unit,
-    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null
+    onAdvanceEscrowWithDetails: ((order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String?, disputeReason: String) -> Unit)? = null,
+    onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null
 ) {
+    val meetupContext = LocalContext.current
+    val meetupSlots = remember { MeetupScheduleHelper.suggestedSlots() }
+    var selectedSlotIndex by remember { mutableStateOf(1) }
     var showBuyerPinDialog by remember { mutableStateOf(false) }
     var showSellerPinEntry by remember { mutableStateOf(false) }
     var showPreReleaseChecklist by remember { mutableStateOf(false) }
@@ -865,6 +870,86 @@ fun EscrowProtectionCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
+                        }
+                    }
+                }
+
+                if ((isBuyer || isSeller) && (st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED)) {
+                    val chosenSlot = meetupSlots.getOrElse(selectedSlotIndex) { meetupSlots.first() }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("meetup_schedule_section")
+                    ) {
+                        Text(
+                            text = "Schedule & Check-In",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            meetupSlots.forEachIndexed { idx, slot ->
+                                FilterChip(
+                                    selected = idx == selectedSlotIndex,
+                                    onClick = { selectedSlotIndex = idx },
+                                    label = { Text(slot.label, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("meetup_slot_${slot.id}")
+                                )
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    MeetupScheduleHelper.openAddToCalendar(
+                                        context = meetupContext,
+                                        listingTitle = listing.title,
+                                        safeZoneName = escrowOrder.safeZoneName.ifBlank { defaultSafeZone },
+                                        slot = chosenSlot
+                                    )
+                                },
+                                modifier = Modifier.testTag("add_meetup_calendar_button")
+                            ) {
+                                Text("Add to Calendar", style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (onSendMeetupCheckIn != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSendMeetupCheckIn(
+                                            escrowOrder,
+                                            MeetupScheduleHelper.checkInMessage(
+                                                MeetupScheduleHelper.CheckInKind.ON_MY_WAY,
+                                                escrowOrder.safeZoneName.ifBlank { defaultSafeZone }
+                                            )
+                                        )
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("checkin_on_my_way_button")
+                                ) {
+                                    Text("On my way", style = MaterialTheme.typography.labelSmall)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onSendMeetupCheckIn(
+                                            escrowOrder,
+                                            MeetupScheduleHelper.checkInMessage(
+                                                MeetupScheduleHelper.CheckInKind.ARRIVED,
+                                                escrowOrder.safeZoneName.ifBlank { defaultSafeZone }
+                                            )
+                                        )
+                                    },
+                                    enabled = !isBusy,
+                                    modifier = Modifier.testTag("checkin_arrived_button")
+                                ) {
+                                    Text("I'm here", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
                         }
                     }
                 }

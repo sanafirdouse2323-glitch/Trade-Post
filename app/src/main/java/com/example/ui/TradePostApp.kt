@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -70,6 +71,9 @@ import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
 import com.example.location.LocationHelper
 import com.example.model.EuPolicySection
+import com.example.ui.components.InAppNotificationCenterSheet
+import com.example.ui.components.OfflineStatusBanner
+import com.example.ui.components.OnboardingTourDialog
 import com.example.ui.navigation.AiStudioRoute
 import com.example.ui.navigation.BusinessDirectoryRoute
 import com.example.ui.navigation.ChatRoute
@@ -85,6 +89,7 @@ import com.example.ui.screens.AiStudioTab
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
+import com.example.util.NetworkMonitor
 import com.google.firebase.firestore.FirebaseFirestore
 
 private data class TopDestination(
@@ -98,7 +103,9 @@ private data class TopDestination(
 fun TradePostApp(
     currentUserId: String,
     currentUserDisplayName: String,
-    isCloudSignedIn: Boolean
+    isCloudSignedIn: Boolean,
+    pendingDeepLinkListingKey: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -150,7 +157,19 @@ fun TradePostApp(
     val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
     val totalUnreadMessagesCount by viewModel.totalUnreadMessagesCount.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
+    val hasSeenOnboarding by viewModel.hasSeenOnboarding.collectAsStateWithLifecycle()
+    val inAppNotifications by viewModel.inAppNotifications.collectAsStateWithLifecycle()
+    val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
 
+    val networkMonitor = remember(context) { NetworkMonitor(context) }
+    val isOnline by networkMonitor.isOnline.collectAsStateWithLifecycle()
+    DisposableEffect(networkMonitor) {
+        networkMonitor.start()
+        onDispose { networkMonitor.stop() }
+    }
+
+    var showNotificationCenter by remember { mutableStateOf(false) }
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
@@ -217,6 +236,22 @@ fun TradePostApp(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    // Handle incoming QR / App Link directly to the listing detail screen
+    LaunchedEffect(pendingDeepLinkListingKey, activeListingsState) {
+        val rawKey = pendingDeepLinkListingKey?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val loaded = (activeListingsState as? UiState.Success)?.data
+        if (loaded == null && activeListingsState is UiState.Loading) {
+            // Wait briefly for the catalog snapshot so SEO slugs resolve accurately.
+            return@LaunchedEffect
+        }
+        val matched = loaded?.firstOrNull {
+            it.id == rawKey || it.seoSlug.equals(rawKey, ignoreCase = true)
+        }
+        val targetId = matched?.id ?: rawKey
+        navigateSingleTop(TradePostDestinations.listingDetail(targetId))
+        onConsumeDeepLink()
     }
 
     val destinations = remember {
@@ -299,20 +334,33 @@ fun TradePostApp(
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = TradePostDestinations.DISCOVER,
+                Column(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    composable(TradePostDestinations.DISCOVER) {
-                        DiscoverRoute(
-                            viewModel = viewModel,
-                            currentUserId = currentUserId,
-                            onNavigateSingleTop = ::navigateSingleTop
-                        )
+                    if (!isOnline) {
+                        OfflineStatusBanner()
                     }
+                    NavHost(
+                        navController = navController,
+                        startDestination = TradePostDestinations.DISCOVER,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    ) {
+                        composable(TradePostDestinations.DISCOVER) {
+                            DiscoverRoute(
+                                viewModel = viewModel,
+                                currentUserId = currentUserId,
+                                unreadNotificationsCount = unreadNotificationsCount,
+                                onOpenNotifications = {
+                                    showNotificationCenter = true
+                                    viewModel.markNotificationsSeen()
+                                },
+                                onNavigateSingleTop = ::navigateSingleTop
+                            )
+                        }
 
                     composable(TradePostDestinations.BUSINESSES) {
                         BusinessDirectoryRoute(
@@ -482,10 +530,33 @@ fun TradePostApp(
                                 navigateToTopTab(TradePostDestinations.STUDIO)
                             }
                         )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (hasSeenOnboarding == false) {
+        OnboardingTourDialog(onDismiss = { viewModel.completeOnboarding() })
+    }
+
+    if (showNotificationCenter) {
+        InAppNotificationCenterSheet(
+            items = inAppNotifications,
+            onDismiss = { showNotificationCenter = false },
+            onItemClick = { item ->
+                showNotificationCenter = false
+                when {
+                    !item.targetConversationId.isNullOrBlank() ->
+                        navigateSingleTop(TradePostDestinations.chat(item.targetConversationId))
+                    !item.targetListingId.isNullOrBlank() ->
+                        navigateSingleTop(TradePostDestinations.listingDetail(item.targetListingId))
+                    item.openStudioTab != null ->
+                        navigateToTopTab(TradePostDestinations.STUDIO)
+                }
+            }
+        )
     }
 }
 

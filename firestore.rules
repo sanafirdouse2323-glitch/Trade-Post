@@ -964,7 +964,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(requestId) &&
                        incoming().userId == request.auth.uid &&
-                       incoming().requestedMethod in ['ID_DOCUMENT', 'BUSINESS_REGISTRY', 'COMMUNITY_VOUCH'] &&
+                       incoming().requestedMethod in ['ID_DOCUMENT', 'BUSINESS_REGISTRY', 'COMMUNITY_VOUCH', 'STUDENT_EMAIL'] &&
                        incoming().submittedNote is string && incoming().submittedNote.size() >= 4 && incoming().submittedNote.size() <= 300 &&
                        incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
                        incoming().status == 'PENDING_REVIEW' &&

@@ -161,7 +161,9 @@ fun BusinessStorefrontScreen(
         comments: List<String>
     ) -> Unit = { _, _, _, _, _, _ -> },
     completedHandoffsCount: Int = 0,
-    onSendBundleInquiry: ((anchorListing: Listing, message: String, offerAmount: Double) -> Unit)? = null
+    onSendBundleInquiry: ((anchorListing: Listing, message: String, offerAmount: Double) -> Unit)? = null,
+    isFollowing: Boolean = false,
+    onToggleFollow: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
@@ -252,6 +254,19 @@ fun BusinessStorefrontScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (canReview && onToggleFollow != null) {
+                        TextButton(
+                            onClick = onToggleFollow,
+                            modifier = Modifier.testTag("storefront_follow_button")
+                        ) {
+                            Text(
+                                text = if (isFollowing) "Following" else "Follow",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)

@@ -918,6 +918,8 @@ class ExampleRobolectricTest {
                 "Business to Business",
                 "Pets",
                 "Travel",
+                "Community",
+                "Boats",
                 "Everything Else"
             ),
             categories.map { it.name }

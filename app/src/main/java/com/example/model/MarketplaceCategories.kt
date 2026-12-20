@@ -139,7 +139,10 @@ object MarketplaceCategories {
         HomeCategoryShortcut("fashion", "Fashion", "Home & Personal Items", "Women's Collection"),
         HomeCategoryShortcut("home", "Home", "Home & Personal Items", "Home Appliances & Kitchen"),
         HomeCategoryShortcut("jobs", "Jobs", "Jobs & Services", "Jobs"),
-        HomeCategoryShortcut("services", "Services", "Jobs & Services", "Services")
+        HomeCategoryShortcut("services", "Services", "Jobs & Services", "Services"),
+        HomeCategoryShortcut("pets", "Pets", "Pets"),
+        HomeCategoryShortcut("boats", "Boats", "Boats"),
+        HomeCategoryShortcut("community", "Community", "Community")
     )
 
     private val apartmentLevel4 = listOf(
@@ -428,6 +431,10 @@ object MarketplaceCategories {
                                 "DE" to "Sportwagen / Cabrio", "AT" to "Sportwagen / Cabrio", "CH" to "Sportwagen / Cabrio"
                             )
                         ),
+                        CategoryLevel3(
+                            "Browse by Make / Brand",
+                            level4 = GlobalTaxonomyData.carMakes
+                        ),
                         CategoryLevel3("Others")
                     )
                 ),
@@ -492,7 +499,11 @@ object MarketplaceCategories {
                         ),
                         CategoryLevel3("Superbikes / Sport & Naked"),
                         CategoryLevel3("Cruisers & Touring"),
-                        CategoryLevel3("Electric Motorcycles & Scooters")
+                        CategoryLevel3("Electric Motorcycles & Scooters"),
+                        CategoryLevel3(
+                            "Browse by Make / Brand",
+                            level4 = GlobalTaxonomyData.motorcycleMakes
+                        )
                     )
                 ),
                 CategoryLevel2(
@@ -535,7 +546,11 @@ object MarketplaceCategories {
                         CategoryLevel3("Vans & Pickups"),
                         CategoryLevel3("Boats & Marine")
                     )
-                )
+                ),
+                CategoryLevel2("Trucks & Commercial Vehicles"),
+                CategoryLevel2("Trailers"),
+                CategoryLevel2("Agriculture & Machinery"),
+                CategoryLevel2("Other Vehicles")
             )
         ),
         CategoryLevel1(
@@ -670,6 +685,18 @@ object MarketplaceCategories {
                         "DE" to "Neubauprojekte",
                         "GB" to "New Homes & Developments"
                     )
+                ),
+                CategoryLevel2("Holiday Rentals"),
+                CategoryLevel2("Housing Swap"),
+                CategoryLevel2("Caravans & Chalets"),
+                CategoryLevel2("Parking Spots"),
+                CategoryLevel2("Shops for Rent or Sale"),
+                CategoryLevel2("Office & Commercial Space"),
+                CategoryLevel2("Businesses for Sale", legacyCategoryOverride = ListingCategory.PRODUCTS),
+                CategoryLevel2(
+                    name = "Real Estate Agents",
+                    legacyCategoryOverride = ListingCategory.SERVICES,
+                    regionalLabels = mapOf("GB" to "Estate Agents", "IE" to "Estate Agents")
                 )
             )
         ),
@@ -681,13 +708,7 @@ object MarketplaceCategories {
             level2 = listOf(
                 CategoryLevel2(
                     name = "Mobile Phones & Gadgets",
-                    level3 = listOf(
-                        CategoryLevel3("Phones"),
-                        CategoryLevel3("Tablets"),
-                        CategoryLevel3("Smartwatches & Wearables"),
-                        CategoryLevel3("Refurbished & Warranty Phones"),
-                        CategoryLevel3("Electronics Repair / Service", legacyCategoryOverride = ListingCategory.SERVICES)
-                    )
+                    level3 = GlobalTaxonomyData.phonesLevel3
                 ),
                 CategoryLevel2(
                     name = "Accessories for Phones & Gadgets",
@@ -699,37 +720,19 @@ object MarketplaceCategories {
                 ),
                 CategoryLevel2(
                     name = "TV / Audio / Video",
-                    level3 = listOf(
-                        CategoryLevel3("Televisions"),
-                        CategoryLevel3("Home Theater & Soundbars"),
-                        CategoryLevel3("Speakers, Amplifiers & Karaoke")
-                    )
+                    level3 = GlobalTaxonomyData.audioVideoLevel3
                 ),
                 CategoryLevel2(
                     name = "Computers & Accessories",
-                    level3 = listOf(
-                        CategoryLevel3("Laptops & Notebooks"),
-                        CategoryLevel3("Desktops & PCs"),
-                        CategoryLevel3("Monitors & Displays"),
-                        CategoryLevel3("Printers & Scanners"),
-                        CategoryLevel3("Networking & PC Components")
-                    )
+                    level3 = GlobalTaxonomyData.computersLevel3
                 ),
                 CategoryLevel2(
                     name = "Cameras & Photography",
-                    level3 = listOf(
-                        CategoryLevel3("DSLR & Mirrorless Cameras"),
-                        CategoryLevel3("Action Cameras & Drones"),
-                        CategoryLevel3("Lenses, Tripods & Lighting")
-                    )
+                    level3 = GlobalTaxonomyData.camerasLevel3
                 ),
                 CategoryLevel2(
                     name = "Games & Consoles",
-                    level3 = listOf(
-                        CategoryLevel3("Gaming Consoles"),
-                        CategoryLevel3("Video Games"),
-                        CategoryLevel3("Controllers & Gaming Accessories")
-                    )
+                    level3 = GlobalTaxonomyData.gamingLevel3
                 ),
                 CategoryLevel2(
                     name = "Smart Home & Security",
@@ -750,7 +753,7 @@ object MarketplaceCategories {
                 CategoryLevel2(
                     name = "Women's Collection",
                     level3 = listOf(
-                        CategoryLevel3("Apparel / Clothes"),
+                        CategoryLevel3("Apparel / Clothes", level4 = GlobalTaxonomyData.womensClothingLevel4),
                         CategoryLevel3("Bags & Wallets"),
                         CategoryLevel3("Shoes"),
                         CategoryLevel3("Watches & Fashion Accessories"),
@@ -765,19 +768,24 @@ object MarketplaceCategories {
                         CategoryLevel3("Men Shoes"),
                         CategoryLevel3("Men Watches & Fashion Accessories"),
                         CategoryLevel3("Men Health & Beauty"),
-                        CategoryLevel3("Men Wedding")
+                        CategoryLevel3("Men Wedding"),
+                        CategoryLevel3("Workwear & Safety Wear")
                     )
                 ),
-                CategoryLevel2("Unisex Collection"),
+                CategoryLevel2(
+                    name = "Unisex Collection",
+                    level3 = listOf(
+                        CategoryLevel3("Jewellery"),
+                        CategoryLevel3("Watches"),
+                        CategoryLevel3("Sunglasses"),
+                        CategoryLevel3("Sewing & Knitting Machines"),
+                        CategoryLevel3("Wedding Clothes & Accessories")
+                    )
+                ),
                 CategoryLevel2(
                     name = "Baby, Kids & Maternity",
                     regionalLabels = mapOf("DE" to "Familie, Kind & Baby", "GB" to "Baby & Kids"),
-                    level3 = listOf(
-                        CategoryLevel3("Strollers & Car Seats", regionalLabels = mapOf("GB" to "Prams, Buggies & Car Seats")),
-                        CategoryLevel3("Nursery & Cribs", regionalLabels = mapOf("GB" to "Cots & Nursery")),
-                        CategoryLevel3("Kids Clothing & Toys"),
-                        CategoryLevel3("Maternity & Feeding")
-                    )
+                    level3 = GlobalTaxonomyData.babyKidsLevel3
                 ),
                 CategoryLevel2(
                     name = "Bed & Bath",
@@ -789,30 +797,25 @@ object MarketplaceCategories {
                 ),
                 CategoryLevel2(
                     name = "Home Appliances & Kitchen",
-                    level3 = listOf(
-                        CategoryLevel3("Refrigerators & Washing Machines"),
-                        CategoryLevel3("Air Conditioners & Fans"),
-                        CategoryLevel3("Kitchen Appliances & Cookware"),
-                        CategoryLevel3("Water Purifiers & Home Maintenance")
-                    )
+                    level3 = GlobalTaxonomyData.applianceLevel3
                 ),
                 CategoryLevel2(
                     name = "Furniture & Decoration",
-                    level3 = listOf(
-                        CategoryLevel3("Sofas & Living Room"),
-                        CategoryLevel3("Dining Tables & Chairs"),
-                        CategoryLevel3("Beds, Mattresses & Wardrobes"),
-                        CategoryLevel3("Carpets, Mirrors & Interior Decor")
-                    )
+                    level3 = GlobalTaxonomyData.furnitureLevel3
                 ),
                 CategoryLevel2(
                     name = "Garden Items",
-                    level3 = listOf(
-                        CategoryLevel3("Outdoor Furniture"),
-                        CategoryLevel3("Plants & Pots"),
-                        CategoryLevel3("Gardening Tools")
-                    )
-                )
+                    level3 = GlobalTaxonomyData.gardenLevel3
+                ),
+                CategoryLevel2(
+                    name = "Health & Beauty",
+                    level3 = GlobalTaxonomyData.healthAndBeautyLevel3
+                ),
+                CategoryLevel2(
+                    name = "DIY Tools & Materials",
+                    level3 = GlobalTaxonomyData.diyToolsLevel3
+                ),
+                CategoryLevel2("Office Furniture & Equipment")
             )
         ),
         CategoryLevel1(
@@ -831,23 +834,22 @@ object MarketplaceCategories {
                 ),
                 CategoryLevel2(
                     name = "Sports & Outdoors",
-                    level3 = listOf(
-                        CategoryLevel3("Fitness & Gym Equipment"),
-                        CategoryLevel3("Cycling", regionalLabels = mapOf("NL" to "Fietsen / Cycling", "DE" to "Fahrräder & E-Bikes")),
-                        CategoryLevel3("Camping & Outdoor Gear"),
-                        CategoryLevel3("Golf & Team Sports"),
-                        CategoryLevel3("Winter & Water Sports")
-                    )
+                    level3 = GlobalTaxonomyData.sportsLevel3
                 ),
                 CategoryLevel2(
                     name = "Hobby & Collectibles",
                     level3 = listOf(
+                        CategoryLevel3("Art & Collectibles"),
+                        CategoryLevel3("Hobbies & Interests"),
                         CategoryLevel3("Trading Cards & Diecast"),
                         CategoryLevel3("Stamps, Coins & Antiques"),
                         CategoryLevel3("Memorabilia & Board Games")
                     )
                 ),
-                CategoryLevel2("Music / Movies / Books / Magazines"),
+                CategoryLevel2(
+                    name = "Music / Movies / Books / Magazines",
+                    level3 = GlobalTaxonomyData.booksMediaLevel3
+                ),
                 CategoryLevel2(
                     name = "Tickets & Vouchers",
                     level3 = listOf(
@@ -856,7 +858,10 @@ object MarketplaceCategories {
                         CategoryLevel3("Shopping & Gift Vouchers")
                     )
                 ),
-                CategoryLevel2("Music Instruments")
+                CategoryLevel2(
+                    name = "Music Instruments",
+                    level3 = GlobalTaxonomyData.musicInstrumentsLevel3
+                )
             )
         ),
         CategoryLevel1(
@@ -867,51 +872,11 @@ object MarketplaceCategories {
             level2 = listOf(
                 CategoryLevel2(
                     name = "Jobs",
-                    level3 = listOf(
-                        CategoryLevel3("Admin / Data Entry"),
-                        CategoryLevel3("Sales & Marketing"),
-                        CategoryLevel3("Transport & Delivery"),
-                        CategoryLevel3("Food / Restaurants / Cafe (F&B)"),
-                        CategoryLevel3("IT (Technology)"),
-                        CategoryLevel3("Engineering"),
-                        CategoryLevel3("Customer Service & Retail"),
-                        CategoryLevel3(
-                            "Apprenticeships & Internships",
-                            regionalLabels = mapOf(
-                                "DE" to "Ausbildung & Praktikum",
-                                "AT" to "Lehre & Praktikum",
-                                "CH" to "Lehrstellen & Praktika",
-                                "GB" to "Apprenticeships",
-                                "US" to "Internships & Entry-Level"
-                            )
-                        )
-                    )
+                    level3 = GlobalTaxonomyData.jobsLevel3
                 ),
                 CategoryLevel2(
                     name = "Services",
-                    level3 = listOf(
-                        CategoryLevel3("Renovation & Designs"),
-                        CategoryLevel3("Electrical & Plumbing / Repair"),
-                        CategoryLevel3(
-                            "Air Conditioning",
-                            regionalLabels = mapOf(
-                                "DE" to "Heizung, Klima & Wärmepumpe",
-                                "AT" to "Heizung & Klima",
-                                "CH" to "Heizung & Klima",
-                                "GB" to "Boiler, Heating & Cooling",
-                                "IE" to "Boiler & Heating Services",
-                                "US" to "HVAC Heating & Cooling",
-                                "CA" to "HVAC & Furnace Services",
-                                "SE" to "Värmepump & Ventilation",
-                                "NO" to "Varmepumpe & Ventilasjon",
-                                "FI" to "Lämpöpumput & Ilmastointi"
-                            )
-                        ),
-                        CategoryLevel3("Cleaning & Disinfection"),
-                        CategoryLevel3("Moving & Delivery"),
-                        CategoryLevel3("Tuition / Education"),
-                        CategoryLevel3("Events & Others")
-                    )
+                    level3 = GlobalTaxonomyData.servicesLevel3
                 )
             )
         ),
@@ -930,12 +895,20 @@ object MarketplaceCategories {
                         CategoryLevel3("Solar, Generators & Power")
                     )
                 ),
+                CategoryLevel2("Commercial Equipment"),
                 CategoryLevel2(
                     name = "Business for Sale",
                     level3 = listOf(
                         CategoryLevel3("F&B / Cafe / Restaurant"),
                         CategoryLevel3("Retail & Laundry"),
                         CategoryLevel3("Tuition / Clinic / Homestay")
+                    )
+                ),
+                CategoryLevel2(
+                    name = "Business Opportunities",
+                    level3 = listOf(
+                        CategoryLevel3("Business Opportunities"),
+                        CategoryLevel3("Franchise for Sale")
                     )
                 )
             )
@@ -952,16 +925,33 @@ object MarketplaceCategories {
             ),
             level2 = listOf(
                 CategoryLevel2(
-                    name = "All Pets",
+                    name = "Puppies & Dogs",
+                    level3 = GlobalTaxonomyData.dogBreeds.map { CategoryLevel3(it) }
+                ),
+                CategoryLevel2(
+                    name = "Kittens & Cats",
+                    level3 = GlobalTaxonomyData.catBreeds.map { CategoryLevel3(it) }
+                ),
+                CategoryLevel2(
+                    name = "Birds",
+                    level3 = GlobalTaxonomyData.birdTypes.map { CategoryLevel3(it) }
+                ),
+                CategoryLevel2("Rabbits & Bunnies"),
+                CategoryLevel2("Horses & Ponies"),
+                CategoryLevel2("Fish"),
+                CategoryLevel2("Frogs & Amphibians"),
+                CategoryLevel2("Reptiles"),
+                CategoryLevel2("Small Furries"),
+                CategoryLevel2("Exotic Pets"),
+                CategoryLevel2("Livestock & Farm Animals"),
+                CategoryLevel2(
+                    name = "Pet Food & Accessories",
                     level3 = listOf(
-                        CategoryLevel3("Cats"),
-                        CategoryLevel3("Dogs"),
-                        CategoryLevel3("Birds"),
-                        CategoryLevel3("Fish"),
-                        CategoryLevel3("Small Mammals"),
                         CategoryLevel3("Pet Supplies & Accessories")
                     )
-                )
+                ),
+                CategoryLevel2("Pet Services", legacyCategoryOverride = ListingCategory.SERVICES),
+                CategoryLevel2("Missing, Lost & Found Pets", legacyCategoryOverride = ListingCategory.COMMUNITY)
             )
         ),
         CategoryLevel1(
@@ -983,8 +973,64 @@ object MarketplaceCategories {
                         "SE" to "Stugor & Semesterboende"
                     )
                 ),
-                CategoryLevel2("Tours and Holidays")
+                CategoryLevel2(
+                    name = "Domestic Holiday Accommodation",
+                    legacyCategoryOverride = ListingCategory.HOUSING,
+                    regionalLabels = mapOf(
+                        "GB" to "UK Holiday Accommodation",
+                        "US" to "Domestic Vacation Stays"
+                    )
+                ),
+                CategoryLevel2("Hotels & Hotel Accommodation", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2("Serviced Apartments", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2("Holiday Homes", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2("Nearby Regional Getaways"),
+                CategoryLevel2("Holiday Caravans & Chalets", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2("Activity Holidays"),
+                CategoryLevel2("Boat Charter"),
+                CategoryLevel2("Campsites & Camping"),
+                CategoryLevel2("Day Trips & Coach Tours"),
+                CategoryLevel2(
+                    name = "Continental & Regional Stays",
+                    regionalLabels = mapOf("GB" to "Europe Holiday Accommodation", "IE" to "Europe Holiday Accommodation")
+                ),
+                CategoryLevel2(
+                    name = "Long-Haul & Overseas Holidays",
+                    regionalLabels = mapOf("GB" to "Holidays in USA & Overseas")
+                ),
+                CategoryLevel2("House Swap Holidays", legacyCategoryOverride = ListingCategory.HOUSING),
+                CategoryLevel2("Tours and Holidays"),
+                CategoryLevel2("Travel Agents"),
+                CategoryLevel2("Travel Companion Wanted", legacyCategoryOverride = ListingCategory.COMMUNITY),
+                CategoryLevel2("Travel Services"),
+                CategoryLevel2("Working Holidays")
             )
+        ),
+        CategoryLevel1(
+            id = "community",
+            name = "Community",
+            shortName = "Community",
+            legacyCategory = ListingCategory.COMMUNITY,
+            regionalLabels = mapOf(
+                "DE" to "Nachbarschaft & Community",
+                "FR" to "Communauté",
+                "ES" to "Comunidad",
+                "SE" to "Gemenskap & Lokalt"
+            ),
+            level2 = GlobalTaxonomyData.communityLevel2
+        ),
+        CategoryLevel1(
+            id = "boats",
+            name = "Boats",
+            shortName = "Boats",
+            legacyCategory = ListingCategory.VEHICLES,
+            regionalLabels = mapOf(
+                "DE" to "Boote & Wassersport",
+                "SE" to "Båtar & Marint",
+                "NO" to "Båt & Sjø",
+                "FR" to "Bateaux & Nautisme"
+            ),
+            level2 = GlobalTaxonomyData.boatsLevel2
         ),
         CategoryLevel1(
             id = "everything_else",
@@ -1094,7 +1140,7 @@ object MarketplaceCategories {
             ListingCategory.VEHICLES -> findLevel1("Autos")
             ListingCategory.HOUSING -> findLevel1("Property")
             ListingCategory.SERVICES -> findLevel1("Jobs & Services")
-            ListingCategory.COMMUNITY -> findLevel1("Everything Else")
+            ListingCategory.COMMUNITY -> findLevel1("Community") ?: findLevel1("Everything Else")
             ListingCategory.PRODUCTS -> findLevel1("Home & Personal Items")
         } ?: categories.first()
         val l2 = l1.level2.firstOrNull {
@@ -1210,72 +1256,113 @@ object MarketplaceCategories {
 
     fun searchPaths(
         query: String,
-        limit: Int = 18,
+        limit: Int = 20,
         countryCode: String? = null
     ): List<CategorySearchHit> {
         val q = query.trim().lowercase(Locale.US)
         if (q.length < 2) return emptyList()
-        val hits = mutableListOf<CategorySearchHit>()
+
+        fun scoreNode(canonical: String, display: String): Int {
+            val cLow = canonical.lowercase(Locale.US)
+            val dLow = display.lowercase(Locale.US)
+            if (cLow == q || dLow == q) return 0
+            if (cLow.startsWith(q) || dLow.startsWith(q)) return 1
+            val aliases = GlobalTaxonomyData.searchAliases[canonical].orEmpty()
+            if (aliases.any { it == q || it.startsWith(q) }) return 2
+            if (cLow.contains(q) || dLow.contains(q)) return 3
+            if (aliases.any { it.contains(q) }) return 4
+            return -1
+        }
+
+        val scored = mutableListOf<Pair<Int, CategorySearchHit>>()
+        val seenKeys = HashSet<String>()
+
+        fun addHit(rank: Int, hit: CategorySearchHit) {
+            val key = "${hit.level1}|${hit.level2.orEmpty()}|${hit.level3.orEmpty()}|${hit.level4.orEmpty()}"
+            if (seenKeys.add(key)) {
+                scored += rank to hit
+            }
+        }
+
         for (l1 in categories) {
             val l1Display = l1.displayName(countryCode)
             val l2Visible = l1.level2.filter { it.isAvailableIn(countryCode) }
-            if (l1.name.lowercase(Locale.US).contains(q) || l1Display.lowercase(Locale.US).contains(q)) {
-                hits += CategorySearchHit(
-                    level1 = l1.name,
-                    displayTitle = l1Display,
-                    displaySubtitle = "Top Category · ${l2Visible.size} subcategories",
-                    resolvedListingCategory = l1.legacyCategory
+            val s1 = scoreNode(l1.name, l1Display)
+            if (s1 >= 0) {
+                addHit(
+                    s1 * 10,
+                    CategorySearchHit(
+                        level1 = l1.name,
+                        displayTitle = l1Display,
+                        displaySubtitle = "Top Category · ${l2Visible.size} subcategories",
+                        resolvedListingCategory = l1.legacyCategory
+                    )
                 )
             }
             for (l2 in l2Visible) {
                 val l2Display = l2.displayName(countryCode)
                 val l2Cat = l2.legacyCategoryOverride ?: l1.legacyCategory
                 val l3Visible = l2.level3.filter { it.isAvailableIn(countryCode) }
-                if (l2.name.lowercase(Locale.US).contains(q) || l2Display.lowercase(Locale.US).contains(q)) {
-                    hits += CategorySearchHit(
-                        level1 = l1.name,
-                        level2 = l2.name,
-                        displayTitle = l2Display,
-                        displaySubtitle = if (l3Visible.isNotEmpty()) {
-                            "$l1Display · ${l3Visible.size} subcategories"
-                        } else {
-                            l1Display
-                        },
-                        resolvedListingCategory = l2Cat
+                val s2 = scoreNode(l2.name, l2Display)
+                if (s2 >= 0) {
+                    addHit(
+                        s2 * 10 + 1,
+                        CategorySearchHit(
+                            level1 = l1.name,
+                            level2 = l2.name,
+                            displayTitle = l2Display,
+                            displaySubtitle = if (l3Visible.isNotEmpty()) {
+                                "$l1Display · ${l3Visible.size} subcategories"
+                            } else {
+                                l1Display
+                            },
+                            resolvedListingCategory = l2Cat
+                        )
                     )
                 }
                 for (l3 in l3Visible) {
                     val l3Display = l3.displayName(countryCode)
                     val l3Cat = l3.legacyCategoryOverride ?: l2Cat
                     val l4Visible = l3.level4ForCountry(countryCode)
-                    if (l3.name.lowercase(Locale.US).contains(q) || l3Display.lowercase(Locale.US).contains(q)) {
-                        hits += CategorySearchHit(
-                            level1 = l1.name,
-                            level2 = l2.name,
-                            level3 = l3.name,
-                            displayTitle = l3Display,
-                            displaySubtitle = "$l1Display › $l2Display" +
-                                if (l4Visible.isNotEmpty()) " · ${l4Visible.size} types" else "",
-                            resolvedListingCategory = l3Cat
+                    val s3 = scoreNode(l3.name, l3Display)
+                    if (s3 >= 0) {
+                        addHit(
+                            s3 * 10 + 2,
+                            CategorySearchHit(
+                                level1 = l1.name,
+                                level2 = l2.name,
+                                level3 = l3.name,
+                                displayTitle = l3Display,
+                                displaySubtitle = "$l1Display › $l2Display" +
+                                    if (l4Visible.isNotEmpty()) " · ${l4Visible.size} types" else "",
+                                resolvedListingCategory = l3Cat
+                            )
                         )
                     }
                     for (l4 in l4Visible) {
                         val l4Display = l3.displayLevel4Name(l4, countryCode)
-                        if (l4.lowercase(Locale.US).contains(q) || l4Display.lowercase(Locale.US).contains(q)) {
-                            hits += CategorySearchHit(
-                                level1 = l1.name,
-                                level2 = l2.name,
-                                level3 = l3.name,
-                                level4 = l4,
-                                displayTitle = l4Display,
-                                displaySubtitle = "$l1Display › $l2Display › $l3Display",
-                                resolvedListingCategory = l3Cat
+                        val s4 = scoreNode(l4, l4Display)
+                        if (s4 >= 0) {
+                            addHit(
+                                s4 * 10 + 3,
+                                CategorySearchHit(
+                                    level1 = l1.name,
+                                    level2 = l2.name,
+                                    level3 = l3.name,
+                                    level4 = l4,
+                                    displayTitle = l4Display,
+                                    displaySubtitle = "$l1Display › $l2Display › $l3Display",
+                                    resolvedListingCategory = l3Cat
+                                )
                             )
                         }
                     }
                 }
             }
         }
-        return hits.take(limit)
+        return scored
+            .sortedBy { it.first }
+            .take(limit)
+            .map { it.second }
     }
 }

@@ -2981,6 +2981,7 @@ class MarketplaceRepository(
             )
             if (approve && sellerSnap.exists()) {
                 val methodLabel = when (request.requestedMethod) {
+                    VerificationMethodOption.STUDENT_EMAIL.name -> "Verified Student Email"
                     VerificationMethodOption.BUSINESS_REGISTRY.name -> "Verified Business Registry"
                     VerificationMethodOption.COMMUNITY_VOUCH.name -> "Local Partner Audit"
                     else -> "Moderator ID Check"

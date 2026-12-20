@@ -52,6 +52,8 @@ internal object TradePostDestinations {
 internal fun DiscoverRoute(
     viewModel: MarketplaceViewModel,
     currentUserId: String,
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     onNavigateSingleTop: (String) -> Unit
 ) {
     val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
@@ -67,6 +69,8 @@ internal fun DiscoverRoute(
     val viewerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
     val availableExtractedSpecChips by viewModel.availableExtractedSpecChips.collectAsStateWithLifecycle()
     val availableGarageSales by viewModel.availableGarageSales.collectAsStateWithLifecycle()
+    val availableCampuses by viewModel.availableCampuses.collectAsStateWithLifecycle()
+    val followedSellerListings by viewModel.followedSellerListings.collectAsStateWithLifecycle()
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
     val allActiveListings = remember(activeListingsState) {
         (activeListingsState as? UiState.Success)?.data.orEmpty()
@@ -137,14 +141,22 @@ internal fun DiscoverRoute(
         isLoadingMore = isLoadingMore,
         availableExtractedSpecChips = availableExtractedSpecChips,
         availableGarageSales = availableGarageSales,
+        availableCampuses = availableCampuses,
         onSelectCarryability = viewModel::selectCarryabilityFilter,
         onToggleGarageSale = viewModel::toggleGarageSaleFilter,
+        onToggleWanted = viewModel::toggleWantedFilter,
+        onSelectExchangeMode = viewModel::selectExchangeModeFilter,
+        onSelectCampus = viewModel::selectCampusFilter,
+        onToggleBudgetUnder20 = viewModel::toggleBudgetUnder20Filter,
         onOpenEuCompliance = { section ->
             onNavigateSingleTop(TradePostDestinations.euCompliance(section))
         },
         detectedCountryCode = detectedCountryCode,
         onResetToDetectedCountry = viewModel::resetToDetectedCountry,
-        businessesByOwnerId = businessesByOwnerId
+        businessesByOwnerId = businessesByOwnerId,
+        followedSellerListings = followedSellerListings,
+        unreadNotificationsCount = unreadNotificationsCount,
+        onOpenNotifications = onOpenNotifications
     )
 }
 

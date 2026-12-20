@@ -29,8 +29,11 @@ import com.example.model.ComparablePriceGuidance
 import com.example.model.Conversation
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.ExchangeMode
 import com.example.model.GuestSyncSummary
 import com.example.model.HomeCategoryShortcut
+import com.example.model.InAppNotificationBuilder
+import com.example.model.InAppNotificationItem
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
@@ -52,8 +55,10 @@ import com.example.model.SellerProfile
 import com.example.model.VerificationMethodOption
 import com.example.model.VerificationRequest
 import com.example.model.haversineDistanceKm
+import com.example.ui.theme.ThemeMode
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
+import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +120,9 @@ data class DiscoverFilterState(
     val carryabilityFilter: CarryabilityTier? = null,
     val onlyGarageSale: Boolean = false,
     val garageSaleTagFilter: String? = null,
+    val onlyWanted: Boolean = false,
+    val exchangeModeFilter: ExchangeMode? = null,
+    val campusFilter: String? = null,
     val sortOption: SortOption = SortOption.FEATURED_FIRST,
     val userLatitude: Double? = null,
     val userLongitude: Double? = null,
@@ -551,9 +559,84 @@ class MarketplaceViewModel(
         (preferencesStore?.preferencesFlow?.map { it.euConsent } ?: flowOf(EuConsentPrefs()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), EuConsentPrefs())
 
+    val followedSellerIds: StateFlow<Set<String>> =
+        (preferencesStore?.preferencesFlow?.map { it.followedSellerIds } ?: flowOf(emptySet()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    val hasSeenOnboarding: StateFlow<Boolean?> =
+        (preferencesStore?.preferencesFlow?.map<_, Boolean?> { it.hasSeenOnboarding } ?: flowOf(true))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    val themeMode: StateFlow<ThemeMode> =
+        (preferencesStore?.preferencesFlow?.map { ThemeMode.fromStored(it.themeModeName) } ?: flowOf(ThemeMode.SYSTEM))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ThemeMode.SYSTEM)
+
+    val reducedMotion: StateFlow<Boolean> =
+        (preferencesStore?.preferencesFlow?.map { it.reducedMotion } ?: flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val lastSeenNotificationsAtMillis: StateFlow<Long> =
+        (preferencesStore?.preferencesFlow?.map { it.lastSeenNotificationsAtMillis } ?: flowOf(0L))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
+
     val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
         if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
+
+    val followedSellerListings: StateFlow<List<Listing>> =
+        combine(followedSellerIds, activeListingsState, blockedUserIds) { followed, listingsUi, blocked ->
+            if (listingsUi !is UiState.Success || followed.isEmpty()) {
+                emptyList()
+            } else {
+                val nowMs = System.currentTimeMillis()
+                listingsUi.data
+                    .filter {
+                        it.sellerId in followed &&
+                            it.sellerId != currentUserId &&
+                            it.sellerId !in blocked &&
+                            it.effectiveStatusEnum(nowMs) == ListingStatus.ACTIVE
+                    }
+                    .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    .take(12)
+            }
+        }.flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val inAppNotifications: StateFlow<List<InAppNotificationItem>> =
+        combine(
+            combine(conversationsState, escrowOrdersState, myListingsState) { convs, orders, mine ->
+                Triple(
+                    (convs as? UiState.Success)?.data.orEmpty(),
+                    (orders as? UiState.Success)?.data.orEmpty(),
+                    (mine as? UiState.Success)?.data.orEmpty()
+                )
+            },
+            combine(activeListingsState, savedListingIds, followedSellerIds) { active, saved, followed ->
+                Triple(
+                    (active as? UiState.Success)?.data.orEmpty(),
+                    saved,
+                    followed
+                )
+            },
+            verificationRequestsState
+        ) { first, second, verifs ->
+            InAppNotificationBuilder.build(
+                currentUserId = currentUserId,
+                conversations = first.first,
+                escrowOrders = first.second,
+                myListings = first.third,
+                activeListings = second.first,
+                savedListingIds = second.second,
+                followedSellerIds = second.third,
+                verificationRequests = (verifs as? UiState.Success)?.data.orEmpty()
+            )
+        }.flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val unreadNotificationsCount: StateFlow<Int> =
+        combine(inAppNotifications, lastSeenNotificationsAtMillis) { items, lastSeen ->
+            InAppNotificationBuilder.unreadCount(items, lastSeen)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
     val recentlyViewedListings: StateFlow<List<Listing>> =
         combine(recentlyViewedIds, activeListingsState, blockedUserIds) { ids, listingsUi, blocked ->
@@ -628,6 +711,26 @@ class MarketplaceViewModel(
                             it.hasGarageSale
                     }
                     .groupBy { it.garageSaleTag.trim() }
+                    .entries
+                    .sortedByDescending { it.value.size }
+                    .map { it.key to it.value.size }
+            }
+        }.flowOn(computeDispatcher)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val availableCampuses: StateFlow<List<Pair<String, Int>>> =
+        combine(activeListingsState, blockedUserIds) { listingsUi, blocked ->
+            if (listingsUi !is UiState.Success) {
+                emptyList()
+            } else {
+                val nowMs = System.currentTimeMillis()
+                listingsUi.data
+                    .filter {
+                        it.sellerId !in blocked &&
+                            it.effectiveStatusEnum(nowMs) == ListingStatus.ACTIVE &&
+                            it.campusTag.isNotBlank()
+                    }
+                    .groupBy { it.campusTag.trim() }
                     .entries
                     .sortedByDescending { it.value.size }
                     .map { it.key to it.value.size }
@@ -765,6 +868,11 @@ class MarketplaceViewModel(
                         val matchesGarageSale = (!filter.onlyGarageSale || item.hasGarageSale) &&
                             (filter.garageSaleTagFilter.isNullOrBlank() ||
                                 item.garageSaleTag.equals(filter.garageSaleTagFilter, ignoreCase = true))
+                        val matchesWanted = !filter.onlyWanted || item.isWantedPost
+                        val matchesExchangeMode = filter.exchangeModeFilter == null ||
+                            item.exchangeModeEnum == filter.exchangeModeFilter
+                        val matchesCampus = filter.campusFilter.isNullOrBlank() ||
+                            item.campusTag.equals(filter.campusFilter, ignoreCase = true)
                         val matchesDist = if (maxDistKm != null && uLat != null && uLon != null) {
                             val d = distanceFor(item)
                             d != null && d <= maxDistKm
@@ -774,7 +882,8 @@ class MarketplaceViewModel(
                             matchesLocality && matchesQuery && matchesAttrs && matchesCondition &&
                             matchesMinPrice && matchesMaxPrice && matchesPostedWithin &&
                             matchesBiz && matchesSaved && matchesCarryability &&
-                            matchesGarageSale && matchesDist
+                            matchesGarageSale && matchesWanted && matchesExchangeMode &&
+                            matchesCampus && matchesDist
                     }
 
                     val sorted = when (filter.sortOption) {
@@ -1189,6 +1298,131 @@ class MarketplaceViewModel(
         _statusBanner.value = message
     }
 
+    fun toggleFollowSeller(sellerId: String, sellerName: String = "") {
+        val cleanId = sellerId.trim()
+        if (cleanId.isEmpty() || cleanId == currentUserId) return
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            val nowFollowing = store.toggleFollowSeller(cleanId)
+            val label = sellerName.trim().ifBlank { "seller" }
+            _statusBanner.value = if (nowFollowing) {
+                "Following $label — new listings will appear in Discover."
+            } else {
+                "Unfollowed $label."
+            }
+        }
+    }
+
+    fun completeOnboarding() {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.setHasSeenOnboarding(true)
+        }
+    }
+
+    fun replayOnboarding() {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.setHasSeenOnboarding(false)
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveThemeMode(mode.name)
+        }
+    }
+
+    fun setReducedMotion(enabled: Boolean) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveReducedMotion(enabled)
+        }
+    }
+
+    fun markNotificationsSeen() {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveLastSeenNotificationsAt(System.currentTimeMillis())
+        }
+    }
+
+    fun renewListing(listing: Listing, extraDays: Int = 30) {
+        if (_isBusy.value || listing.id.isBlank()) return
+        val nextExpiry = Timestamp(Date(System.currentTimeMillis() + extraDays * 86_400_000L))
+        updateListing(
+            listingId = listing.id,
+            title = listing.title,
+            description = listing.description,
+            category = listing.categoryEnum,
+            price = listing.price,
+            priceType = listing.priceTypeEnum,
+            locationName = listing.locationName,
+            attributes = listing.attributes,
+            tags = listing.tags,
+            status = ListingStatus.ACTIVE,
+            latitude = listing.latitude,
+            longitude = listing.longitude,
+            countryCode = listing.countryCode,
+            countryName = listing.countryName,
+            state = listing.state,
+            city = listing.city,
+            locality = listing.locality,
+            currencyCode = listing.currencyCode,
+            photoUrls = listing.photoUrls,
+            safeZoneName = listing.safeZoneName,
+            buyerProtectionEnabled = listing.buyerProtectionEnabled,
+            condition = listing.effectiveCondition,
+            expiresAt = nextExpiry,
+            carryability = listing.carryabilityEnum,
+            estimatedDimensions = listing.estimatedDimensions,
+            garageSaleTag = listing.garageSaleTag,
+            garageSaleWindow = listing.garageSaleWindow,
+            availableCount = listing.effectiveAvailableCount,
+            onSuccess = {
+                _statusBanner.value = "Renewed \"${listing.title}\" for $extraDays days!"
+            }
+        )
+    }
+
+    fun sendMeetupCheckIn(
+        listing: Listing,
+        orderBuyerId: String,
+        orderSellerId: String,
+        message: String
+    ) {
+        val cleanMsg = message.trim()
+        if (cleanMsg.isEmpty()) return
+        val existing = (conversationsState.value as? UiState.Success)?.data.orEmpty()
+            .firstOrNull {
+                it.listingId == listing.id &&
+                    it.buyerId == orderBuyerId &&
+                    it.sellerId == orderSellerId
+            }
+        if (existing != null) {
+            sendMessage(
+                conversation = existing,
+                text = cleanMsg,
+                offerPrice = null,
+                onSuccess = {
+                    _statusBanner.value = "Meetup update sent in chat."
+                }
+            )
+        } else if (currentUserId != listing.sellerId) {
+            startInquiry(
+                listing = listing,
+                initialMessage = cleanMsg,
+                offerAmount = null,
+                onConversationReady = {
+                    _statusBanner.value = "Meetup update sent in chat."
+                }
+            )
+        } else {
+            _statusBanner.value = "Open Messages to coordinate meetup updates with the buyer."
+        }
+    }
+
     fun updateSearchQuery(query: String) {
         _filterState.update { it.copy(query = query) }
         if (searchDebounceMs <= 0L) {
@@ -1391,6 +1625,34 @@ class MarketplaceViewModel(
 
     fun clearGarageSaleFilter() {
         _filterState.update { it.copy(onlyGarageSale = false, garageSaleTagFilter = null) }
+    }
+
+    fun toggleWantedFilter(onlyWanted: Boolean? = null) {
+        _filterState.update { state ->
+            state.copy(onlyWanted = onlyWanted ?: !state.onlyWanted)
+        }
+    }
+
+    fun selectExchangeModeFilter(mode: ExchangeMode?) {
+        _filterState.update { state ->
+            val next = if (mode != null && state.exchangeModeFilter == mode) null else mode
+            state.copy(exchangeModeFilter = next)
+        }
+    }
+
+    fun selectCampusFilter(campus: String?) {
+        val clean = campus?.trim()?.takeIf { it.isNotEmpty() }
+        _filterState.update { state ->
+            val next = if (clean != null && state.campusFilter.equals(clean, ignoreCase = true)) null else clean
+            state.copy(campusFilter = next)
+        }
+    }
+
+    fun toggleBudgetUnder20Filter() {
+        _filterState.update { state ->
+            val nextMax = if (state.maxPrice == 20.0) null else 20.0
+            state.copy(maxPrice = nextMax)
+        }
     }
 
     fun setGpsLocation(latitude: Double, longitude: Double, label: String) {

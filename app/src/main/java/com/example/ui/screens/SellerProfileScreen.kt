@@ -72,6 +72,7 @@ import com.example.ui.components.RatingBadge
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
+import com.example.ui.theme.ThemeMode
 
 private data class StudioRatingSnapshot(
     val reviewCount: Int,
@@ -151,7 +152,13 @@ fun SellerStudioScreen(
     onSellOneUnit: (Listing) -> Unit = {},
     onClaimBoostGuarantee: (Listing) -> Unit = {},
     onOpenEuCompliance: (EuPolicySection) -> Unit = {},
-    onSaveBusinessPageWithDetails: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean, BusinessRegistrationDetails) -> Unit)? = null
+    onSaveBusinessPageWithDetails: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean, BusinessRegistrationDetails) -> Unit)? = null,
+    onRenewListing: (Listing) -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    reducedMotion: Boolean = false,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
+    onToggleReducedMotion: (Boolean) -> Unit = {},
+    onReplayTour: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -359,7 +366,8 @@ fun SellerStudioScreen(
                 onToggleAwayMode = onToggleAwayMode,
                 onUpdateQuantity = onUpdateListingQuantity,
                 onSellOneUnit = onSellOneUnit,
-                onClaimBoostGuarantee = onClaimBoostGuarantee
+                onClaimBoostGuarantee = onClaimBoostGuarantee,
+                onRenewListing = onRenewListing
             )
 
             1 -> SellerStudioSavedTab(
@@ -424,7 +432,12 @@ fun SellerStudioScreen(
                 onPublishAdvertisingCampaign = onPublishAdvertisingCampaign,
                 onPauseAdvertisingCampaign = onPauseAdvertisingCampaign,
                 onRejectAdvertisingCampaign = onRejectAdvertisingCampaign,
-                onOpenEuCompliance = onOpenEuCompliance
+                onOpenEuCompliance = onOpenEuCompliance,
+                themeMode = themeMode,
+                reducedMotion = reducedMotion,
+                onSelectThemeMode = onSelectThemeMode,
+                onToggleReducedMotion = onToggleReducedMotion,
+                onReplayTour = onReplayTour
             )
         }
     }

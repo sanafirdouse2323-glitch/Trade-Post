@@ -717,7 +717,7 @@ class ExampleUnitTest {
     @Test
     fun marketplaceCategories_haveZeroDuplicates_andRespectFirestoreLimits() {
         val topCategories = MarketplaceCategories.categories
-        assertEquals(10, topCategories.size)
+        assertEquals(12, topCategories.size)
         assertEquals(
             listOf(
                 "Autos",
@@ -729,6 +729,8 @@ class ExampleUnitTest {
                 "Business to Business",
                 "Pets",
                 "Travel",
+                "Community",
+                "Boats",
                 "Everything Else"
             ),
             topCategories.map { it.name }

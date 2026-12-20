@@ -1,9 +1,11 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -12,32 +14,71 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ai.TradePostImageLoader
 import com.example.ai.configureAppCheck
 import com.example.data.local.LocalMarketplaceRepository
+import com.example.data.local.PersistedUserPrefs
+import com.example.data.local.UserPreferencesStore
 import com.example.ui.TradePostApp
+import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.TradePostTheme
+import com.example.util.ListingDeepLinkParser
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val pendingDeepLinkListingKey = MutableStateFlow<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        handleDeepLinkIntent(intent)
         TradePostImageLoader.ensureInitialized(this)
         enableEdgeToEdge()
         setContent {
-            TradePostTheme {
-                AppContent()
+            val context = LocalContext.current
+            val prefsStore = remember(context) { UserPreferencesStore(context) }
+            val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PersistedUserPrefs())
+            val themeMode = ThemeMode.fromStored(prefs.themeModeName)
+            val useDark = when (themeMode) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
             }
+            val deepLinkKey by pendingDeepLinkListingKey.collectAsStateWithLifecycle()
+            TradePostTheme(darkTheme = useDark, reducedMotion = prefs.reducedMotion) {
+                AppContent(
+                    pendingDeepLinkListingKey = deepLinkKey,
+                    onConsumeDeepLink = { pendingDeepLinkListingKey.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val key = ListingDeepLinkParser.parseListingKey(intent.dataString)
+        if (!key.isNullOrBlank()) {
+            pendingDeepLinkListingKey.value = key
         }
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    pendingDeepLinkListingKey: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
     var currentUser by remember(isFirebaseInitialized) {
@@ -70,7 +111,9 @@ fun AppContent() {
         TradePostApp(
             currentUserId = uid,
             currentUserDisplayName = displayName,
-            isCloudSignedIn = isCloudSignedIn
+            isCloudSignedIn = isCloudSignedIn,
+            pendingDeepLinkListingKey = pendingDeepLinkListingKey,
+            onConsumeDeepLink = onConsumeDeepLink
         )
     }
 }

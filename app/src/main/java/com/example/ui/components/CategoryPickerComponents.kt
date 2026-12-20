@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Apps
@@ -30,8 +32,10 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.DirectionsBoat
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pets
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +94,8 @@ fun categoryLevel1Icon(idOrName: String): ImageVector = when (idOrName.lowercase
     "business_to_business", "business to business" -> Icons.Filled.Store
     "pets" -> Icons.Filled.Pets
     "travel" -> Icons.Filled.Flight
+    "community" -> Icons.Filled.Groups
+    "boats" -> Icons.Filled.DirectionsBoat
     "everything_else", "everything else" -> Icons.Filled.Apps
     else -> Icons.Filled.Category
 }
@@ -116,6 +123,174 @@ private fun <T> CategoryDropdownField(
     leadingIcon: @Composable (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val useSearchDialog = options.size > 14
+
+    if (useSearchDialog) {
+        var menuQuery by remember(expanded) { mutableStateOf("") }
+        androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = selectedLabel,
+                onValueChange = {},
+                readOnly = true,
+                enabled = enabled,
+                singleLine = true,
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+                    )
+                },
+                textStyle = if (compact) {
+                    MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                } else {
+                    MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                },
+                leadingIcon = leadingIcon,
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Search $label",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.background,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.background
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(enabled = enabled) { expanded = true }
+                    .then(if (fieldTestTag.isNotBlank()) Modifier.testTag(fieldTestTag) else Modifier)
+            )
+        }
+
+        if (expanded && enabled) {
+            val filteredOptions = remember(options, menuQuery) {
+                val q = menuQuery.trim().lowercase()
+                if (q.isEmpty()) options
+                else options.filter {
+                    it.label.lowercase().contains(q) ||
+                        it.subtitle.orEmpty().lowercase().contains(q)
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { expanded = false },
+                title = {
+                    Text(
+                        text = "$label (${options.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = menuQuery,
+                            onValueChange = { menuQuery = it },
+                            placeholder = { Text("Filter options...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (menuQuery.isNotEmpty()) {
+                                    IconButton(onClick = { menuQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear filter")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${fieldTestTag}_search_input")
+                        )
+                        Text(
+                            text = "${filteredOptions.size} matching",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                        ) {
+                            items(filteredOptions, key = { "${it.tagSuffix}_${it.label}" }) { option ->
+                                val isSelected = isOptionSelected(option.value)
+                                Surface(
+                                    onClick = {
+                                        expanded = false
+                                        onSelect(option.value)
+                                    },
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .then(
+                                            if (itemTagPrefix.isNotBlank()) {
+                                                Modifier.testTag("${itemTagPrefix}_${option.tagSuffix}")
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = option.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (!option.subtitle.isNullOrBlank()) {
+                                                Text(
+                                                    text = option.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { expanded = false }) {
+                        Text("Close")
+                    }
+                }
+            )
+        }
+        return
+    }
 
     ExposedDropdownMenuBox(
         expanded = expanded && enabled,
@@ -591,7 +766,7 @@ fun CategoryPickerBottomSheet(
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Search category (e.g. Terraced, Kapcai, Condominium, Laptops)...") },
+                placeholder = { Text("Search category, brand, breed, or trade (e.g. MOT, Toyota, Plumber)...") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (search.isNotEmpty()) {
@@ -607,6 +782,59 @@ fun CategoryPickerBottomSheet(
                     .testTag("category_sheet_search_input")
             )
 
+            AnimatedVisibility(visible = search.isBlank()) {
+                val quickJumps = remember {
+                    listOf(
+                        Triple("Cars", "Autos", "Cars"),
+                        Triple("Apartments", "Property", "Properties for Rent"),
+                        Triple("Phones", "Electronics", "Mobile Phones & Gadgets"),
+                        Triple("Laptops", "Electronics", "Computers & Accessories"),
+                        Triple("Dogs", "Pets", "Puppies & Dogs"),
+                        Triple("Trades", "Jobs & Services", "Services"),
+                        Triple("Jobs", "Jobs & Services", "Jobs"),
+                        Triple("Boats", "Boats", null),
+                        Triple("Community", "Community", null)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Quick Browse",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("category_quick_jump_row")
+                    ) {
+                        items(quickJumps, key = { it.first }) { (label, l1, l2) ->
+                            FilterChip(
+                                selected = draftL1.equals(l1, ignoreCase = true) &&
+                                    (l2 == null || draftL2.equals(l2, ignoreCase = true)),
+                                onClick = {
+                                    if (allowAllCategories) {
+                                        onSelectCategory(l1, l2, null, null)
+                                    } else {
+                                        draftL1 = l1
+                                        draftL2 = l2
+                                        draftL3 = null
+                                        draftL4 = null
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = categoryLevel1Icon(l1),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("quick_jump_${label.toCatTagSlug()}")
+                            )
+                        }
+                    }
+                }
+            }
+
             AnimatedVisibility(visible = quickMatches.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -617,7 +845,11 @@ fun CategoryPickerBottomSheet(
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
                         Text(
-                            text = "Instant Category Matches",
+                            text = if (allowAllCategories) {
+                                "Instant Matches · tap to filter"
+                            } else {
+                                "Instant Matches · tap to select"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -625,16 +857,21 @@ fun CategoryPickerBottomSheet(
                         quickMatches.forEachIndexed { idx, hit ->
                             Surface(
                                 onClick = {
-                                    draftL1 = hit.level1
-                                    draftL2 = hit.level2
-                                    draftL3 = hit.level3
-                                    draftL4 = hit.level4
-                                    search = ""
+                                    if (allowAllCategories) {
+                                        onSelectCategory(hit.level1, hit.level2, hit.level3, hit.level4)
+                                    } else {
+                                        draftL1 = hit.level1
+                                        draftL2 = hit.level2
+                                        draftL3 = hit.level3
+                                        draftL4 = hit.level4
+                                        search = ""
+                                    }
                                 },
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .padding(vertical = 2.dp)
                             ) {
                                 Row(

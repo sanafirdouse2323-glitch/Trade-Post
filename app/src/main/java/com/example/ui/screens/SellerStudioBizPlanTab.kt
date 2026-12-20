@@ -75,9 +75,11 @@ import com.example.model.PromotionTier
 import com.example.model.SafetyReport
 import com.example.model.SellerProfile
 import com.example.model.VerificationRequest
+import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
+import com.example.ui.theme.ThemeMode
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -124,7 +126,12 @@ internal fun SellerStudioBizPlanTab(
     onPublishAdvertisingCampaign: (String) -> Unit = {},
     onPauseAdvertisingCampaign: (String) -> Unit = {},
     onRejectAdvertisingCampaign: (String, String) -> Unit = { _, _ -> },
-    onOpenEuCompliance: (EuPolicySection) -> Unit = {}
+    onOpenEuCompliance: (EuPolicySection) -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    reducedMotion: Boolean = false,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
+    onToggleReducedMotion: (Boolean) -> Unit = {},
+    onReplayTour: () -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
@@ -936,6 +943,14 @@ internal fun SellerStudioBizPlanTab(
                 }
             }
         }
+
+        AppearanceSettingsCard(
+            themeMode = themeMode,
+            reducedMotion = reducedMotion,
+            onSelectThemeMode = onSelectThemeMode,
+            onToggleReducedMotion = onToggleReducedMotion,
+            onReplayTour = onReplayTour
+        )
 
         // Privacy, AI & Account Controls Card
         Surface(

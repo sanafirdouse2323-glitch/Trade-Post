@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
@@ -82,8 +83,10 @@ import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComparablePriceGuidance
 import com.example.model.ConditionMismatchReport
+import com.example.model.ExchangeMode
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.ListingCategory
+import com.example.model.ListingIntent
 import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
@@ -92,6 +95,7 @@ import com.example.model.OnDevicePhotoReport
 import com.example.model.PhotoQualitySeverity
 import com.example.model.PromotionTier
 import com.example.model.SafeMeetupZone
+import com.example.model.StudentListingMeta
 import com.example.model.VisualConditionAssessment
 import com.example.model.toSeoSlug
 import com.example.ui.components.RegionSelection
@@ -1195,11 +1199,43 @@ internal fun PostListingAttributesAndSeoSection(
         regionalFields.map { it.key }.toSet() + "condition"
     }
     val extraSpecs = attributesMap.entries.filter { (k, v) ->
-        k !in standardKeys && !k.startsWith("cat_l") && k != "visualAiCheck" && v.isNotBlank()
+        k !in standardKeys &&
+            k !in StudentListingMeta.INTERNAL_KEYS &&
+            !k.startsWith("cat_l") &&
+            k != "visualAiCheck" &&
+            v.isNotBlank()
     }
     var specKeyInput by remember { mutableStateOf("") }
     var specValInput by remember { mutableStateOf("") }
     var showGarageSaleFields by remember(isEditing, garageSaleTag) { mutableStateOf(garageSaleTag.isNotBlank()) }
+    var studentIntent by remember(isEditing) {
+        mutableStateOf(
+            ListingIntent.entries.firstOrNull {
+                it.name.equals(attributesMap[StudentListingMeta.ATTR_LISTING_INTENT], ignoreCase = true)
+            } ?: ListingIntent.OFFER
+        )
+    }
+    var studentExchangeMode by remember(isEditing) {
+        mutableStateOf(
+            ExchangeMode.entries.firstOrNull {
+                it.name.equals(attributesMap[StudentListingMeta.ATTR_EXCHANGE_MODE], ignoreCase = true)
+            } ?: ExchangeMode.SALE
+        )
+    }
+    var studentCampusTag by remember(isEditing) {
+        mutableStateOf(attributesMap[StudentListingMeta.ATTR_CAMPUS_TAG].orEmpty())
+    }
+    var studentPickupBy by remember(isEditing) {
+        mutableStateOf(attributesMap[StudentListingMeta.ATTR_PICKUP_BY].orEmpty())
+    }
+    var showStudentOptions by remember(isEditing) {
+        mutableStateOf(
+            studentIntent == ListingIntent.WANTED ||
+                studentExchangeMode != ExchangeMode.SALE ||
+                studentCampusTag.isNotBlank() ||
+                studentPickupBy.isNotBlank()
+        )
+    }
 
     val specSectionTitle = remember(category, categorySelection, countryCode, isJobs, isLivePet) {
         when {
@@ -1554,6 +1590,22 @@ internal fun PostListingAttributesAndSeoSection(
                             }
                         }
                     }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Dorm Move-Out Sale", "Semester Bundle").forEach { preset ->
+                            val selected = garageSaleTag.equals(preset, ignoreCase = true)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onGarageSaleTagChange(preset) },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag(
+                                    "garage_sale_preset_${preset.lowercase().replace(' ', '_').replace('-', '_')}"
+                                )
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = garageSaleTag,
                         onValueChange = { if (it.length <= 50) onGarageSaleTagChange(it) },
@@ -1587,6 +1639,139 @@ internal fun PostListingAttributesAndSeoSection(
                         placeholder = { Text("e.g. Sat–Sun 9am–2pm") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            // Collapsible Student, Campus & Trade Options
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { showStudentOptions = !showStudentOptions }
+                    .padding(vertical = 6.dp)
+                    .testTag("student_options_toggle")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.School,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Optional: Student, Campus & Trade Options",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Icon(
+                    imageVector = if (showStudentOptions) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (showStudentOptions) "Hide student and trade options" else "Show student and trade options",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            AnimatedVisibility(visible = showStudentOptions) {
+                fun syncStudentMeta() {
+                    StudentListingMeta.applyToAttributes(
+                        attributes = attributesMap,
+                        intent = studentIntent,
+                        exchangeMode = studentExchangeMode,
+                        campusTag = studentCampusTag,
+                        pickupBy = studentPickupBy
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Post Type",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            ListingIntent.OFFER to "For Sale / Offer",
+                            ListingIntent.WANTED to "Wanted / ISO"
+                        ).forEach { (intent, label) ->
+                            FilterChip(
+                                selected = studentIntent == intent,
+                                onClick = {
+                                    studentIntent = intent
+                                    syncStudentMeta()
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("post_intent_${intent.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "Exchange Mode",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            ExchangeMode.SALE to "Sale",
+                            ExchangeMode.SWAP to "Swap / Trade",
+                            ExchangeMode.LOAN to "Short-Term Loan",
+                            ExchangeMode.FREE to "Free"
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = studentExchangeMode == mode,
+                                onClick = {
+                                    studentExchangeMode = mode
+                                    syncStudentMeta()
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("post_exchange_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = studentCampusTag,
+                        onValueChange = {
+                            if (it.length <= 48) {
+                                studentCampusTag = it
+                                syncStudentMeta()
+                            }
+                        },
+                        label = { Text("Campus Hub (Optional)") },
+                        placeholder = { Text("e.g. TU Berlin, UCL, UT Austin") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_campus_tag_input")
+                    )
+                    OutlinedTextField(
+                        value = studentPickupBy,
+                        onValueChange = {
+                            if (it.length <= 32) {
+                                studentPickupBy = it
+                                syncStudentMeta()
+                            }
+                        },
+                        label = { Text("Pick Up By (Optional)") },
+                        placeholder = { Text("e.g. May 18") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("post_pickup_by_input")
                     )
                 }
             }

@@ -23,16 +23,32 @@ object CategoryAttributeRegistry {
         }
         if (l2.equals("Jobs", ignoreCase = true) ||
             l2.equals("Business for Sale", ignoreCase = true) ||
+            l2.equals("Businesses for Sale", ignoreCase = true) ||
+            l2.equals("Business Opportunities", ignoreCase = true) ||
             l2.equals("Free Stuff & Giveaways", ignoreCase = true) ||
             l2.equals("Accommodation & Homestays", ignoreCase = true) ||
-            l2.equals("Tours and Holidays", ignoreCase = true)
+            l2.equals("Domestic Holiday Accommodation", ignoreCase = true) ||
+            l2.equals("Hotels & Hotel Accommodation", ignoreCase = true) ||
+            l2.equals("Serviced Apartments", ignoreCase = true) ||
+            l2.equals("Holiday Homes", ignoreCase = true) ||
+            l2.equals("Holiday Rentals", ignoreCase = true) ||
+            l2.equals("House Swap Holidays", ignoreCase = true) ||
+            l2.equals("Holiday Caravans & Chalets", ignoreCase = true) ||
+            l2.equals("Tours and Holidays", ignoreCase = true) ||
+            l2.equals("Real Estate Agents", ignoreCase = true) ||
+            l2.equals("Pet Services", ignoreCase = true) ||
+            l2.equals("Missing, Lost & Found Pets", ignoreCase = true) ||
+            l2.equals("Boat Chartering", ignoreCase = true) ||
+            l2.equals("Housing Swap", ignoreCase = true) ||
+            l2.equals("Parking Spots", ignoreCase = true)
         ) {
             return false
         }
-        if (l1.equals("Property", ignoreCase = true)) {
+        if (l1.equals("Property", ignoreCase = true) || l1.equals("Community", ignoreCase = true)) {
             return false
         }
         if (l1.equals("Pets", ignoreCase = true) &&
+            !l2.equals("Pet Food & Accessories", ignoreCase = true) &&
             !l3.equals("Pet Supplies & Accessories", ignoreCase = true)
         ) {
             return false
@@ -47,22 +63,40 @@ object CategoryAttributeRegistry {
         val l1 = selection.level1.trim()
         val l2 = selection.level2.trim()
         val l3 = selection.level3.trim()
-        if (category == ListingCategory.HOUSING || category == ListingCategory.SERVICES) {
+        if (category == ListingCategory.HOUSING ||
+            category == ListingCategory.SERVICES ||
+            category == ListingCategory.COMMUNITY
+        ) {
             return false
         }
         if (l1.equals("Property", ignoreCase = true) ||
+            l1.equals("Community", ignoreCase = true) ||
             l2.equals("Jobs", ignoreCase = true) ||
             l2.equals("Business for Sale", ignoreCase = true) ||
+            l2.equals("Businesses for Sale", ignoreCase = true) ||
+            l2.equals("Business Opportunities", ignoreCase = true) ||
             l2.equals("Tickets & Vouchers", ignoreCase = true) ||
             l2.equals("Number Plates", ignoreCase = true) ||
             l2.equals("Cars", ignoreCase = true) ||
             l2.equals("Certified Cars", ignoreCase = true) ||
             l2.equals("Caravans, Campers & RVs", ignoreCase = true) ||
-            l2.equals("Commercial Vehicle & Boats", ignoreCase = true)
+            l2.equals("Commercial Vehicle & Boats", ignoreCase = true) ||
+            l2.equals("Trucks & Commercial Vehicles", ignoreCase = true) ||
+            l2.equals("Trailers", ignoreCase = true) ||
+            l2.equals("Agriculture & Machinery", ignoreCase = true) ||
+            l2.equals("Pet Services", ignoreCase = true) ||
+            l2.equals("Missing, Lost & Found Pets", ignoreCase = true)
+        ) {
+            return false
+        }
+        if (l1.equals("Boats", ignoreCase = true) &&
+            !l2.equals("Boat Accessories", ignoreCase = true) &&
+            !l2.equals("Canoes & Kayaks", ignoreCase = true)
         ) {
             return false
         }
         if (l1.equals("Pets", ignoreCase = true) &&
+            !l2.equals("Pet Food & Accessories", ignoreCase = true) &&
             !l3.equals("Pet Supplies & Accessories", ignoreCase = true)
         ) {
             return false
@@ -87,22 +121,40 @@ object CategoryAttributeRegistry {
             fallbackCategory ?: ListingCategory.PRODUCTS
         }
 
-        if (l2.equals("Accommodation & Homestays", ignoreCase = true)) {
+        if (l2.equals("Accommodation & Homestays", ignoreCase = true) ||
+            l2.equals("Domestic Holiday Accommodation", ignoreCase = true) ||
+            l2.equals("Hotels & Hotel Accommodation", ignoreCase = true) ||
+            l2.equals("Serviced Apartments", ignoreCase = true) ||
+            l2.equals("Holiday Homes", ignoreCase = true) ||
+            l2.equals("Holiday Rentals", ignoreCase = true) ||
+            l2.equals("Holiday Caravans & Chalets", ignoreCase = true) ||
+            l2.equals("House Swap Holidays", ignoreCase = true)
+        ) {
             return travelAccommodationFields(effectiveCode)
         }
-        if (l2.equals("Tours and Holidays", ignoreCase = true)) {
+        if (l2.equals("Tours and Holidays", ignoreCase = true) ||
+            l2.equals("Day Trips & Coach Tours", ignoreCase = true) ||
+            l2.equals("Activity Holidays", ignoreCase = true)
+        ) {
             return tourFields()
         }
         if (l2.equals("Jobs", ignoreCase = true)) {
             return jobFields(effectiveCode)
         }
         if (l2.equals("Services", ignoreCase = true) ||
+            l2.equals("Pet Services", ignoreCase = true) ||
+            l2.equals("Real Estate Agents", ignoreCase = true) ||
+            l2.equals("Boat Chartering", ignoreCase = true) ||
             l3.equals("Electronics Repair / Service", ignoreCase = true)
         ) {
-            return serviceFields(l3, effectiveCode)
+            return serviceFields(l3.ifBlank { l2 }, effectiveCode)
         }
 
         return when {
+            l1.equals("Boats", ignoreCase = true) ->
+                boatFields(l2)
+            l1.equals("Community", ignoreCase = true) ->
+                communityFields(l2)
             l1.equals("Property", ignoreCase = true) || resolvedCategory == ListingCategory.HOUSING ->
                 propertyFields(l2, l3, l4, effectiveCode)
             l1.equals("Autos", ignoreCase = true) || resolvedCategory == ListingCategory.VEHICLES ->
@@ -116,7 +168,7 @@ object CategoryAttributeRegistry {
             l1.equals("Business to Business", ignoreCase = true) ->
                 b2bFields(l2)
             l1.equals("Pets", ignoreCase = true) ->
-                petFields(l3)
+                petFields(l2, l3)
             l1.equals("Everything Else", ignoreCase = true) || resolvedCategory == ListingCategory.COMMUNITY ->
                 everythingElseFields(l2, resolvedCategory)
             else -> listOf(
@@ -250,6 +302,8 @@ object CategoryAttributeRegistry {
                     base += CustomFieldDef("petsAllowed", "House Rules", listOf("Non-Smoking", "Pets OK", "Quiet / Prof."))
                 }
             }
+            base += CustomFieldDef("campusDistance", "To Campus", listOf("Walk (<10m)", "Bike / Bus (10–20m)", "Transit (20m+)"))
+            base += CustomFieldDef("subletDates", "Sublet / Move-In Dates", placeholder = "e.g. May 15 – Aug 20")
             return base
         }
 
@@ -823,7 +877,10 @@ object CategoryAttributeRegistry {
                     }
                 ),
                 CustomFieldDef("editionYear", "Edition / Subject", placeholder = "e.g. 2024 4th Ed. Organic Chem"),
-                CustomFieldDef("annotations", "Markings", listOf("Clean / No Notes", "Light Pencil", "Highlighted"))
+                CustomFieldDef("courseCode", "Course Code", placeholder = "e.g. CS 101 / BIO 202"),
+                CustomFieldDef("isbn", "ISBN (Optional)", placeholder = "e.g. 978-0-13-468599-1"),
+                CustomFieldDef("annotations", "Markings", listOf("Clean / No Notes", "Light Pencil", "Highlighted")),
+                CustomFieldDef("accessCode", "Online Access Code", listOf("Unused Code", "Code Used", "No Code Needed"))
             )
             l2.equals("Tickets & Vouchers", ignoreCase = true) -> listOf(
                 CustomFieldDef("ticketFormat", "Format", listOf("Mobile Transfer", "E-Ticket PDF", "Physical Pass")),
@@ -893,8 +950,60 @@ object CategoryAttributeRegistry {
         )
     }
 
-    private fun petFields(l3: String): List<CustomFieldDef> {
-        if (l3.equals("Pet Supplies & Accessories", ignoreCase = true)) {
+    private fun boatFields(l2: String): List<CustomFieldDef> {
+        if (l2.equals("Boat Accessories", ignoreCase = true) || l2.equals("Marine Engines", ignoreCase = true)) {
+            return listOf(
+                CustomFieldDef("brand", "Brand / Model", placeholder = "e.g. Yamaha, Mercury, Garmin"),
+                CustomFieldDef("condition", "Condition", listOf("New", "Like New", "Good", "For Parts")),
+                CustomFieldDef("delivery", "Fulfillment", listOf("Local Pickup", "Local Delivery", "Both"))
+            )
+        }
+        return listOf(
+            CustomFieldDef("year", "Model Year", placeholder = "e.g. 2019"),
+            CustomFieldDef("hullLength", "Length", placeholder = "e.g. 24 ft / 7.3 m"),
+            CustomFieldDef("engineType", "Propulsion", listOf("Outboard", "Inboard", "Sail / Wind", "Electric / Manual")),
+            CustomFieldDef("trailerIncluded", "Trailer / Mooring", listOf("Trailer Included", "Mooring Opt.", "Vessel Only"))
+        )
+    }
+
+    private fun communityFields(l2: String): List<CustomFieldDef> {
+        return when {
+            l2.equals("Lost and Found", ignoreCase = true) -> listOf(
+                CustomFieldDef("postType", "Status", listOf("Lost Item", "Found Item")),
+                CustomFieldDef("eventDate", "Date Lost / Found", placeholder = "e.g. Oct 12"),
+                CustomFieldDef("distinctiveMarks", "Details / Marks", placeholder = "e.g. Blue leather strap")
+            )
+            l2.equals("Carpool & Rideshare", ignoreCase = true) -> listOf(
+                CustomFieldDef("route", "Route", placeholder = "e.g. Downtown to Airport"),
+                CustomFieldDef("schedule", "Frequency", listOf("One-Time Trip", "Daily Commute", "Weekends")),
+                CustomFieldDef("seatCount", "Seats Available", listOf("1 Seat", "2 Seats", "3+ Seats"))
+            )
+            l2.equals("Events", ignoreCase = true) ||
+                l2.equals("Yard, Garage & Flea Markets", ignoreCase = true) ||
+                l2.equals("Classes & Workshops", ignoreCase = true) -> listOf(
+                CustomFieldDef("eventDate", "Date & Time", placeholder = "e.g. Sat 10 AM – 3 PM"),
+                CustomFieldDef("entryFee", "Entry", listOf("Free Entry", "Paid Ticket", "Donation / Tip")),
+                CustomFieldDef("schedule", "Repeat", listOf("One-Time", "Weekly", "Monthly"))
+            )
+            else -> listOf(
+                CustomFieldDef("schedule", "When / Availability", listOf("Flexible", "Weekends", "Evenings", "Ongoing")),
+                CustomFieldDef("entryFee", "Cost", listOf("Free / Volunteer", "Shared Costs", "Paid"))
+            )
+        }
+    }
+
+    private fun petFields(l2: String, l3: String): List<CustomFieldDef> {
+        if (l2.equals("Missing, Lost & Found Pets", ignoreCase = true)) {
+            return listOf(
+                CustomFieldDef("petSpecies", "Pet Type", listOf("Dog", "Cat", "Bird", "Other Pet")),
+                CustomFieldDef("lastSeenDate", "Date Last Seen", placeholder = "e.g. Yesterday evening"),
+                CustomFieldDef("distinctiveMarks", "Collar / Markings", placeholder = "e.g. Red collar, white paws"),
+                CustomFieldDef("rewardOffered", "Reward", listOf("Reward Offered", "None / Just Help"))
+            )
+        }
+        if (l2.equals("Pet Food & Accessories", ignoreCase = true) ||
+            l3.equals("Pet Supplies & Accessories", ignoreCase = true)
+        ) {
             return listOf(
                 CustomFieldDef("petSpecies", "Suitable For", listOf("Dog", "Cat", "Bird / Fish", "Small Animal")),
                 CustomFieldDef("brand", "Brand", placeholder = "e.g. Royal Canin, Fluval, Kong"),

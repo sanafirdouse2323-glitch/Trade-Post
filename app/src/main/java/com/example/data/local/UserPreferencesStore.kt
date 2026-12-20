@@ -71,7 +71,12 @@ data class PersistedUserPrefs(
     val recentlyViewedIds: List<String> = emptyList(),
     val customQuickReplies: List<String> = emptyList(),
     val listingDraft: ListingDraft? = null,
-    val euConsent: EuConsentPrefs = EuConsentPrefs()
+    val euConsent: EuConsentPrefs = EuConsentPrefs(),
+    val followedSellerIds: Set<String> = emptySet(),
+    val hasSeenOnboarding: Boolean = false,
+    val themeModeName: String = "SYSTEM",
+    val reducedMotion: Boolean = false,
+    val lastSeenNotificationsAtMillis: Long = 0L
 )
 
 class UserPreferencesStore(context: Context) {
@@ -94,6 +99,11 @@ class UserPreferencesStore(context: Context) {
         val EU_POLICY_JURISDICTION = stringPreferencesKey("eu_policy_jurisdiction")
         val EU_POLICY_ACK_MILLIS = longPreferencesKey("eu_policy_ack_millis")
         val COMPLIANCE_COUNTRY_OVERRIDE = stringPreferencesKey("compliance_country_override")
+        val FOLLOWED_SELLER_IDS = stringSetPreferencesKey("followed_seller_ids")
+        val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val LAST_SEEN_NOTIFICATIONS_MILLIS = longPreferencesKey("last_seen_notifications_millis")
     }
 
     val preferencesFlow: Flow<PersistedUserPrefs> = dataStore.data
@@ -128,7 +138,15 @@ class UserPreferencesStore(context: Context) {
                     acknowledgedJurisdiction = prefs[Keys.EU_POLICY_JURISDICTION].orEmpty(),
                     acknowledgedAtMillis = prefs[Keys.EU_POLICY_ACK_MILLIS] ?: 0L,
                     selectedComplianceCountry = prefs[Keys.COMPLIANCE_COUNTRY_OVERRIDE].orEmpty()
-                )
+                ),
+                followedSellerIds = prefs[Keys.FOLLOWED_SELLER_IDS]
+                    .orEmpty()
+                    .filter { it.isNotBlank() }
+                    .toSet(),
+                hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
+                themeModeName = prefs[Keys.THEME_MODE]?.takeIf { it.isNotBlank() } ?: "SYSTEM",
+                reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+                lastSeenNotificationsAtMillis = prefs[Keys.LAST_SEEN_NOTIFICATIONS_MILLIS] ?: 0L
             )
         }
 
@@ -246,6 +264,52 @@ class UserPreferencesStore(context: Context) {
             prefs[Keys.EU_POLICY_VERSION] = version
             prefs[Keys.EU_POLICY_JURISDICTION] = jurisdiction
             prefs[Keys.EU_POLICY_ACK_MILLIS] = acknowledgedAtMillis
+        }
+    }
+
+    suspend fun toggleFollowSeller(sellerId: String): Boolean {
+        val clean = sellerId.trim()
+        if (clean.isEmpty()) return false
+        var nowFollowing = false
+        dataStore.edit { prefs ->
+            val current = prefs[Keys.FOLLOWED_SELLER_IDS].orEmpty().toMutableSet()
+            nowFollowing = if (clean in current) {
+                current.remove(clean)
+                false
+            } else {
+                if (current.size >= 100) {
+                    current.firstOrNull()?.let { current.remove(it) }
+                }
+                current.add(clean)
+                true
+            }
+            prefs[Keys.FOLLOWED_SELLER_IDS] = current
+        }
+        return nowFollowing
+    }
+
+    suspend fun setHasSeenOnboarding(seen: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.HAS_SEEN_ONBOARDING] = seen
+        }
+    }
+
+    suspend fun saveThemeMode(modeName: String) {
+        val clean = modeName.trim().uppercase().ifBlank { "SYSTEM" }
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = clean
+        }
+    }
+
+    suspend fun saveReducedMotion(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.REDUCED_MOTION] = enabled
+        }
+    }
+
+    suspend fun saveLastSeenNotificationsAt(timestampMillis: Long = System.currentTimeMillis()) {
+        dataStore.edit { prefs ->
+            prefs[Keys.LAST_SEEN_NOTIFICATIONS_MILLIS] = timestampMillis
         }
     }
 

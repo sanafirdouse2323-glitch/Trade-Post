@@ -35,13 +35,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -103,6 +108,7 @@ import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComplianceJurisdiction
 import com.example.model.EuPolicySection
+import com.example.model.ExchangeMode
 import com.example.model.HomeCategoryShortcut
 import com.example.model.LISTING_CONDITION_OPTIONS
 import com.example.model.Listing
@@ -182,12 +188,20 @@ fun DiscoverScreen(
     viewerProfile: SellerProfile? = null,
     availableExtractedSpecChips: List<Pair<String, List<String>>> = emptyList(),
     availableGarageSales: List<Pair<String, Int>> = emptyList(),
+    availableCampuses: List<Pair<String, Int>> = emptyList(),
     onSelectCarryability: (CarryabilityTier?) -> Unit = {},
     onToggleGarageSale: (tag: String?, onlyGarageSale: Boolean?) -> Unit = { _, _ -> },
+    onToggleWanted: (Boolean?) -> Unit = {},
+    onSelectExchangeMode: (ExchangeMode?) -> Unit = {},
+    onSelectCampus: (String?) -> Unit = {},
+    onToggleBudgetUnder20: () -> Unit = {},
     onOpenEuCompliance: (EuPolicySection) -> Unit = {},
     detectedCountryCode: String? = null,
     onResetToDetectedCountry: (() -> Unit)? = null,
-    businessesByOwnerId: Map<String, BusinessPage> = emptyMap()
+    businessesByOwnerId: Map<String, BusinessPage> = emptyMap(),
+    followedSellerListings: List<Listing> = emptyList(),
+    unreadNotificationsCount: Int = 0,
+    onOpenNotifications: () -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -301,6 +315,9 @@ fun DiscoverScreen(
             (if (filterState.maxDistanceKm != null) 1 else 0) +
             (if (filterState.carryabilityFilter != null) 1 else 0) +
             (if (filterState.onlyGarageSale || !filterState.garageSaleTagFilter.isNullOrBlank()) 1 else 0) +
+            (if (filterState.onlyWanted) 1 else 0) +
+            (if (filterState.exchangeModeFilter != null) 1 else 0) +
+            (if (!filterState.campusFilter.isNullOrBlank()) 1 else 0) +
             filterState.attributeFilters.size +
             (if (filterState.sortOption != SortOption.FEATURED_FIRST) 1 else 0)
     }
@@ -356,6 +373,37 @@ fun DiscoverScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("discover_notifications_button")
+                    ) {
+                        if (unreadNotificationsCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge {
+                                        Text(
+                                            text = unreadNotificationsCount.coerceAtMost(99).toString(),
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = "Notifications ($unreadNotificationsCount unread)",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = "Notifications",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Surface(
                         color = if (hasGps) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(14.dp),
@@ -654,8 +702,13 @@ fun DiscoverScreen(
                     onToggleAttribute = onToggleAttribute,
                     availableExtractedSpecChips = availableExtractedSpecChips,
                     availableGarageSales = availableGarageSales,
+                    availableCampuses = availableCampuses,
                     onSelectCarryability = onSelectCarryability,
                     onToggleGarageSale = onToggleGarageSale,
+                    onToggleWanted = onToggleWanted,
+                    onSelectExchangeMode = onSelectExchangeMode,
+                    onSelectCampus = onSelectCampus,
+                    onToggleBudgetUnder20 = onToggleBudgetUnder20,
                     detectedCountryCode = detectedCountryCode,
                     onResetToDetectedCountry = onResetToDetectedCountry,
                     horizontalPadding = 0.dp
@@ -769,6 +822,9 @@ fun DiscoverScreen(
                             filterState.carryabilityFilter != null ||
                             filterState.onlyGarageSale ||
                             !filterState.garageSaleTagFilter.isNullOrBlank() ||
+                            filterState.onlyWanted ||
+                            filterState.exchangeModeFilter != null ||
+                            !filterState.campusFilter.isNullOrBlank() ||
                             filterState.attributeFilters.isNotEmpty()
                         val showFeaturedStrip = filterState.query.isBlank() &&
                             filterState.selectedCategory == null &&
@@ -784,6 +840,26 @@ fun DiscoverScreen(
                                     icon = Icons.Filled.Star,
                                     tint = MaterialTheme.colorScheme.tertiary,
                                     items = promoted,
+                                    sellersById = sellersById,
+                                    businessesByOwnerId = businessesByOwnerId,
+                                    currentUserId = currentUserId,
+                                    distanceProvider = ::distanceLabelFor,
+                                    onListingClick = onListingClick
+                                )
+                            }
+                        }
+
+                        if (followedSellerListings.isNotEmpty() &&
+                            filterState.query.isBlank() &&
+                            !hasNarrowingFilter &&
+                            activeFeedTab == HomeFeedTab.ALL
+                        ) {
+                            item(key = "home_following_strip") {
+                                DiscoveryRailSection(
+                                    title = "From Sellers You Follow",
+                                    icon = Icons.Filled.Storefront,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    items = followedSellerListings,
                                     sellersById = sellersById,
                                     businessesByOwnerId = businessesByOwnerId,
                                     currentUserId = currentUserId,
@@ -1379,8 +1455,13 @@ private fun DiscoverFilterBars(
     onToggleAttribute: (String, String) -> Unit,
     availableExtractedSpecChips: List<Pair<String, List<String>>> = emptyList(),
     availableGarageSales: List<Pair<String, Int>> = emptyList(),
+    availableCampuses: List<Pair<String, Int>> = emptyList(),
     onSelectCarryability: (CarryabilityTier?) -> Unit = {},
     onToggleGarageSale: (String?, Boolean?) -> Unit = { _, _ -> },
+    onToggleWanted: (Boolean?) -> Unit = {},
+    onSelectExchangeMode: (ExchangeMode?) -> Unit = {},
+    onSelectCampus: (String?) -> Unit = {},
+    onToggleBudgetUnder20: () -> Unit = {},
     detectedCountryCode: String? = null,
     onResetToDetectedCountry: (() -> Unit)? = null,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp
@@ -1448,6 +1529,98 @@ private fun DiscoverFilterBars(
                         selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
                     ),
                     modifier = Modifier.testTag("filter_garage_sales_all")
+                )
+            }
+            item(key = "student_budget_under_20_chip") {
+                val symbol = MarketplaceRegions.currencySymbolFor(null, filterState.selectedCountryCode)
+                val active = filterState.maxPrice == 20.0
+                FilterChip(
+                    selected = active,
+                    onClick = onToggleBudgetUnder20,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.LocalOffer,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text("Free / ≤${symbol}20", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_budget_under_20")
+                )
+            }
+            item(key = "student_wanted_iso_chip") {
+                FilterChip(
+                    selected = filterState.onlyWanted,
+                    onClick = { onToggleWanted(null) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Campaign,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text("Wanted / ISO", style = MaterialTheme.typography.labelSmall) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onErrorContainer
+                    ),
+                    modifier = Modifier.testTag("filter_wanted_iso")
+                )
+            }
+            items(listOf(ExchangeMode.SWAP, ExchangeMode.LOAN), key = { "exchange_${it.name}" }) { mode ->
+                val active = filterState.exchangeModeFilter == mode
+                FilterChip(
+                    selected = active,
+                    onClick = { onSelectExchangeMode(mode) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = if (mode == ExchangeMode.SWAP) "Swap" else "Loan",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_exchange_${mode.name.lowercase()}")
+                )
+            }
+            items(availableCampuses, key = { "campus_${it.first}" }) { (campus, count) ->
+                val active = filterState.campusFilter.equals(campus, ignoreCase = true)
+                FilterChip(
+                    selected = active,
+                    onClick = { onSelectCampus(campus) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.School,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = "$campus ($count)",
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.testTag("filter_campus_${campus.lowercase().replace(' ', '_')}")
                 )
             }
             items(availableGarageSales, key = { "gs_${it.first}" }) { (saleTag, count) ->

@@ -1340,6 +1340,15 @@ object MarketplaceRegions {
                 safetyNote = "Indoor lobby ideal for inspecting electronics, books, and smaller items.",
                 latitude = baseLat - 0.004,
                 longitude = baseLon - 0.002
+            ),
+            SafeMeetupZone(
+                id = "safe_campus_${areaLabel.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}",
+                name = "$areaLabel University Union / Campus Security Desk",
+                zoneType = "Staffed Campus Safe Zone",
+                areaLabel = areaLabel,
+                safetyNote = "High student foot traffic with staffed desk — ideal for textbooks, calculators, and dorm gear.",
+                latitude = baseLat + 0.005,
+                longitude = baseLon - 0.003
             )
         )
     }

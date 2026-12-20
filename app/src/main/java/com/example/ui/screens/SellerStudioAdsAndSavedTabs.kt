@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.Listing
 import com.example.model.ListingCategory
+import com.example.model.ListingInsightsHelper
 import com.example.model.ListingStatus
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
@@ -92,7 +93,8 @@ internal fun SellerStudioMyAdsTab(
     onToggleAwayMode: (Boolean) -> Unit = {},
     onUpdateQuantity: (Listing, Int) -> Unit = { _, _ -> },
     onSellOneUnit: (Listing) -> Unit = {},
-    onClaimBoostGuarantee: (Listing) -> Unit = {}
+    onClaimBoostGuarantee: (Listing) -> Unit = {},
+    onRenewListing: (Listing) -> Unit = {}
 ) {
     val myItems = (myListingsState as? UiState.Success)?.data.orEmpty()
     val garageSaleGroups = remember(myItems) {
@@ -301,7 +303,8 @@ internal fun SellerStudioMyAdsTab(
                     onDeleteClick = { onDeleteClick(item) },
                     onUpdateQuantity = { nextQty -> onUpdateQuantity(item, nextQty) },
                     onSellOneUnit = { onSellOneUnit(item) },
-                    onClaimBoostGuarantee = { onClaimBoostGuarantee(item) }
+                    onClaimBoostGuarantee = { onClaimBoostGuarantee(item) },
+                    onRenewListing = { onRenewListing(item) }
                 )
             }
         }
@@ -323,9 +326,11 @@ private fun SellerAdManagementItem(
     onDeleteClick: () -> Unit,
     onUpdateQuantity: (Int) -> Unit = {},
     onSellOneUnit: () -> Unit = {},
-    onClaimBoostGuarantee: () -> Unit = {}
+    onClaimBoostGuarantee: () -> Unit = {},
+    onRenewListing: () -> Unit = {}
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val insight = remember(item) { ListingInsightsHelper.analyze(item) }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ListingCard(
@@ -447,6 +452,33 @@ private fun SellerAdManagementItem(
                             ) {
                                 Text("Claim +1 Credit", style = MaterialTheme.typography.labelSmall)
                             }
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("studio_insight_row_${item.id}")
+                ) {
+                    Text(
+                        text = insight.hintText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when {
+                            insight.isExpired || insight.isExpiringSoon -> MaterialTheme.colorScheme.error
+                            insight.isStale -> MaterialTheme.colorScheme.tertiary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (insight.isExpired || insight.isExpiringSoon || insight.isStale) {
+                        TextButton(
+                            onClick = onRenewListing,
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("studio_renew_button_${item.id}")
+                        ) {
+                            Text("Renew +30d", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

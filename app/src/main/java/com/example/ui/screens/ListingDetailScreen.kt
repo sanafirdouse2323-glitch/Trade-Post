@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -49,10 +50,13 @@ import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.RequestQuote
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -100,6 +104,7 @@ import com.example.model.BoostGuaranteePolicy
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
+import com.example.model.ExchangeMode
 import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.ListingComment
@@ -177,7 +182,10 @@ fun ListingDetailScreen(
     onSpecChipClick: ((key: String, value: String) -> Unit)? = null,
     onGarageSaleTagClick: ((String) -> Unit)? = null,
     onOpenEuCompliance: (EuPolicySection) -> Unit = {},
-    businessPage: com.example.model.BusinessPage? = null
+    businessPage: com.example.model.BusinessPage? = null,
+    isFollowingSeller: Boolean = false,
+    onToggleFollowSeller: (() -> Unit)? = null,
+    onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -649,6 +657,115 @@ fun ListingDetailScreen(
                                 )
                             }
                         }
+                        if (listing.isWantedPost) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_wanted_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Campaign,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "WANTED / ISO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        val detailExchangeMode = listing.exchangeModeEnum
+                        if (detailExchangeMode == ExchangeMode.SWAP || detailExchangeMode == ExchangeMode.LOAN) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_exchange_mode_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (detailExchangeMode == ExchangeMode.SWAP) "Swap / Trade" else "Short-Term Loan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                        if (listing.campusTag.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_campus_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.School,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = listing.campusTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (listing.pickupByLabel.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("detail_pickup_by_pill")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Pick up by ${listing.pickupByLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                         if (listingStatus != ListingStatus.ACTIVE) {
                             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(50)) {
                                 Text(
@@ -1111,16 +1228,34 @@ fun ListingDetailScreen(
                             timestamp = effectiveLastSeen,
                             showLastSeen = sellerProfile?.showLastSeen ?: listing.sellerShowLastSeen
                         )
-                        Text(
-                            text = if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
-                                "Visit Business Page ->"
-                            } else {
-                                "View Seller Profile ->"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isOwnListing && onToggleFollowSeller != null) {
+                                FilterChip(
+                                    selected = isFollowingSeller,
+                                    onClick = onToggleFollowSeller,
+                                    label = {
+                                        Text(
+                                            text = if (isFollowingSeller) "Following" else "Follow",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("detail_follow_seller_button")
+                                )
+                            }
+                            Text(
+                                text = if (listing.sellerAccountTypeEnum == AccountType.BUSINESS) {
+                                    "Visit Business Page ->"
+                                } else {
+                                    "View Seller Profile ->"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
@@ -1135,7 +1270,8 @@ fun ListingDetailScreen(
                 isBusy = isBusy,
                 onRequestEscrow = onRequestEscrow,
                 onAdvanceEscrow = onAdvanceEscrow,
-                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails
+                onAdvanceEscrowWithDetails = onAdvanceEscrowWithDetails,
+                onSendMeetupCheckIn = onSendMeetupCheckIn
             )
 
             // 6. Seller Location, Safe-Exchange Zone or Store Address & Google Maps Directions
@@ -1144,6 +1280,46 @@ fun ListingDetailScreen(
                 recommendedZones = recommendedSafeZones,
                 businessPage = businessPage
             )
+
+            if (listing.categoryEnum == ListingCategory.HOUSING) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("housing_deposit_safety_notice")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Student Sublet & Deposit Safety",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Text(
+                                text = "Never pay a holding deposit, key fee, or wire transfer before touring the room in person.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
+            }
 
             // 7. Scannable Listing QR Code
             ListingQrCodeCard(

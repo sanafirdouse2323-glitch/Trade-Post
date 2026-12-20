@@ -87,6 +87,8 @@ internal fun SellerStudioRoute(
     val recentlyViewedListings by viewModel.recentlyViewedListings.collectAsStateWithLifecycle()
     val myAdvertisingCampaignsState by viewModel.myAdvertisingCampaignsState.collectAsStateWithLifecycle()
     val adminAdvertisingCampaignsState by viewModel.adminAdvertisingCampaignsState.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val reducedMotion by viewModel.reducedMotion.collectAsStateWithLifecycle()
 
     SellerStudioScreen(
         sellerProfile = mySellerProfile,
@@ -300,7 +302,13 @@ internal fun SellerStudioRoute(
                 invoiceAvailable = invoiceAvailable,
                 registrationDetails = regDetails
             )
-        }
+        },
+        onRenewListing = { viewModel.renewListing(it) },
+        themeMode = themeMode,
+        reducedMotion = reducedMotion,
+        onSelectThemeMode = viewModel::setThemeMode,
+        onToggleReducedMotion = viewModel::setReducedMotion,
+        onReplayTour = viewModel::replayOnboarding
     )
 }
 
@@ -330,6 +338,7 @@ internal fun ListingDetailRoute(
     val viewedListingCommentsState by viewModel.viewedListingCommentsState.collectAsStateWithLifecycle()
     val viewedListingGalleryPhotos by viewModel.viewedListingGalleryPhotos.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val followedSellerIds by viewModel.followedSellerIds.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     val activeList = (activeListingsState as? UiState.Success)?.data.orEmpty()
@@ -518,7 +527,19 @@ internal fun ListingDetailRoute(
         onOpenEuCompliance = { section ->
             onNavigateSingleTop(TradePostDestinations.euCompliance(section))
         },
-        businessPage = sellerBusinessPage
+        businessPage = sellerBusinessPage,
+        isFollowingSeller = listing.sellerId in followedSellerIds,
+        onToggleFollowSeller = {
+            viewModel.toggleFollowSeller(listing.sellerId, listing.sellerName)
+        },
+        onSendMeetupCheckIn = { order, message ->
+            viewModel.sendMeetupCheckIn(
+                listing = listing,
+                orderBuyerId = order.buyerId,
+                orderSellerId = order.sellerId,
+                message = message
+            )
+        }
     )
 }
 
@@ -1088,6 +1109,7 @@ internal fun StorefrontRoute(
     val viewedBusinessPage by viewModel.viewedBusinessPage.collectAsStateWithLifecycle()
     val viewedProfileReviewsState by viewModel.viewedProfileReviewsState.collectAsStateWithLifecycle()
     val savedIds by viewModel.savedListingIds.collectAsStateWithLifecycle()
+    val followedSellerIds by viewModel.followedSellerIds.collectAsStateWithLifecycle()
     val eligibleReviewOrdersBySeller by viewModel.eligibleReviewOrdersBySeller.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -1179,6 +1201,11 @@ internal fun StorefrontRoute(
             viewModel.startInquiry(anchorListing, message, offerAmount) { convId ->
                 onNavigateSingleTop(TradePostDestinations.chat(convId))
             }
+        },
+        isFollowing = sellerId in followedSellerIds,
+        onToggleFollow = {
+            val sellerLabel = matchedBiz?.businessName ?: matchedSeller?.displayName ?: "Seller"
+            viewModel.toggleFollowSeller(sellerId, sellerLabel)
         }
     )
 }
