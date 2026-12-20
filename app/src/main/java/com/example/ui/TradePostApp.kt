@@ -74,6 +74,7 @@ import com.example.model.EuPolicySection
 import com.example.ui.components.InAppNotificationCenterSheet
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.OnboardingTourDialog
+import com.example.ui.navigation.AdminConsoleRoute
 import com.example.ui.navigation.AiStudioRoute
 import com.example.ui.navigation.BusinessDirectoryRoute
 import com.example.ui.navigation.ChatRoute
@@ -85,6 +86,7 @@ import com.example.ui.navigation.PostListingRoute
 import com.example.ui.navigation.SellerStudioRoute
 import com.example.ui.navigation.StorefrontRoute
 import com.example.ui.navigation.TradePostDestinations
+import com.example.ui.screens.AdminConsoleTab
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
@@ -530,11 +532,29 @@ fun TradePostApp(
                                 navigateToTopTab(TradePostDestinations.STUDIO)
                             }
                         )
-                        }
+                    }
+
+                    composable(
+                        route = TradePostDestinations.ADMIN_CONSOLE,
+                        arguments = listOf(
+                            navArgument("tab") {
+                                type = NavType.StringType
+                                defaultValue = AdminConsoleTab.REPORTS.name
+                            }
+                        )
+                    ) { entry ->
+                        val tab = AdminConsoleTab.fromRouteArg(entry.arguments?.getString("tab"))
+                        AdminConsoleRoute(
+                            initialTab = tab,
+                            viewModel = viewModel,
+                            onBack = { navController.popBackStack() },
+                            onNavigateSingleTop = ::navigateSingleTop
+                        )
                     }
                 }
             }
         }
+    }
     }
 
     if (hasSeenOnboarding == false) {

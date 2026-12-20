@@ -158,7 +158,8 @@ fun SellerStudioScreen(
     reducedMotion: Boolean = false,
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit = {},
-    onReplayTour: () -> Unit = {}
+    onReplayTour: () -> Unit = {},
+    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -437,7 +438,8 @@ fun SellerStudioScreen(
                 reducedMotion = reducedMotion,
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleReducedMotion = onToggleReducedMotion,
-                onReplayTour = onReplayTour
+                onReplayTour = onReplayTour,
+                onOpenAdminConsole = onOpenAdminConsole
             )
         }
     }

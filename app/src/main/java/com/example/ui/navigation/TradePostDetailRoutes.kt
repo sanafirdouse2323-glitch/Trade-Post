@@ -38,6 +38,8 @@ import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
 import com.example.model.ReportTargetType
 import com.example.ui.components.RegionSelection
+import com.example.ui.screens.AdminConsoleScreen
+import com.example.ui.screens.AdminConsoleTab
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessStorefrontScreen
@@ -308,7 +310,10 @@ internal fun SellerStudioRoute(
         reducedMotion = reducedMotion,
         onSelectThemeMode = viewModel::setThemeMode,
         onToggleReducedMotion = viewModel::setReducedMotion,
-        onReplayTour = viewModel::replayOnboarding
+        onReplayTour = viewModel::replayOnboarding,
+        onOpenAdminConsole = { tab ->
+            onNavigateSingleTop(TradePostDestinations.adminConsole(tab))
+        }
     )
 }
 
@@ -1583,4 +1588,51 @@ internal fun EuComplianceRoute(
         onOpenStudioAccountControls = onOpenStudioAccountControls
     )
 }
+
+@Composable
+internal fun AdminConsoleRoute(
+    initialTab: AdminConsoleTab,
+    viewModel: MarketplaceViewModel,
+    onBack: () -> Unit,
+    onNavigateSingleTop: (String) -> Unit
+) {
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val moderationReportsState by viewModel.moderationReportsState.collectAsStateWithLifecycle()
+    val moderationVerificationRequestsState by viewModel.moderationVerificationRequestsState.collectAsStateWithLifecycle()
+    val moderationDisputedOrdersState by viewModel.moderationDisputedOrdersState.collectAsStateWithLifecycle()
+    val adminAdvertisingCampaignsState by viewModel.adminAdvertisingCampaignsState.collectAsStateWithLifecycle()
+
+    val activeCountry = filterState.selectedCountryCode
+        ?: mySellerProfile?.countryCode?.ifBlank { null }
+        ?: MarketplaceRegions.defaultCountryCode()
+    val activeCurrency = MarketplaceRegions.currencyCodeForCountry(activeCountry)
+
+    AdminConsoleScreen(
+        isAdmin = isAdmin,
+        isBusy = isBusy,
+        activeCurrency = activeCurrency,
+        initialTab = initialTab,
+        moderationReportsState = moderationReportsState,
+        moderationVerificationRequestsState = moderationVerificationRequestsState,
+        moderationDisputedOrdersState = moderationDisputedOrdersState,
+        adminAdvertisingCampaignsState = adminAdvertisingCampaignsState,
+        onBack = onBack,
+        onInspectListing = { listingId ->
+            onNavigateSingleTop(TradePostDestinations.listingDetail(listingId))
+        },
+        onReviewSafetyReport = viewModel::reviewSafetyReport,
+        onModerateReportedListing = viewModel::moderateReportedListing,
+        onReviewVerificationRequest = viewModel::reviewVerificationRequest,
+        onResolveDisputedOrder = viewModel::resolveDisputedOrder,
+        onQuoteAdvertisingCampaign = viewModel::quoteAdvertisingCampaign,
+        onVerifyAdvertisingCampaignPayment = viewModel::verifyAdvertisingCampaignPayment,
+        onPublishAdvertisingCampaign = viewModel::publishAdvertisingCampaign,
+        onPauseAdvertisingCampaign = viewModel::pauseAdvertisingCampaign,
+        onRejectAdvertisingCampaign = viewModel::rejectAdvertisingCampaign
+    )
+}
+
 

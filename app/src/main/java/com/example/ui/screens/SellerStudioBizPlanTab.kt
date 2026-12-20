@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Block
@@ -131,13 +132,13 @@ internal fun SellerStudioBizPlanTab(
     reducedMotion: Boolean = false,
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit = {},
-    onReplayTour: () -> Unit = {}
+    onReplayTour: () -> Unit = {},
+    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
     var sellerPinEntryOrder by remember { mutableStateOf<EscrowOrder?>(null) }
     var preReleaseOrder by remember { mutableStateOf<EscrowOrder?>(null) }
-    var pendingDisputeResolution by remember { mutableStateOf<Pair<EscrowOrder, EscrowStatus>?>(null) }
 
     fun advanceOrder(order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String? = null) {
         val detailed = onAdvanceEscrowWithDetails
@@ -153,17 +154,12 @@ internal fun SellerStudioBizPlanTab(
     val escrowList = (escrowOrdersState as? UiState.Success)?.data.orEmpty()
     val receipts = (checkoutReceiptsState as? UiState.Success)?.data.orEmpty()
     val blockedList = (blockedUsersState as? UiState.Success)?.data.orEmpty()
-    val modReports = remember(moderationReportsState) {
-        (moderationReportsState as? UiState.Success)?.data.orEmpty()
-            .filter { it.status == "OPEN" || it.status == "SUBMITTED" || it.status == "UNDER_REVIEW" }
-    }
-    val modVerifs = remember(moderationVerificationRequestsState) {
-        (moderationVerificationRequestsState as? UiState.Success)?.data.orEmpty()
-            .filter { it.status == "PENDING_REVIEW" }
-    }
-    val disputedOrders = remember(moderationDisputedOrdersState) {
-        (moderationDisputedOrdersState as? UiState.Success)?.data.orEmpty()
-            .filter { it.statusEnum == EscrowStatus.DISPUTED }
+    val allModReports = (moderationReportsState as? UiState.Success)?.data.orEmpty()
+    val allModVerifs = (moderationVerificationRequestsState as? UiState.Success)?.data.orEmpty()
+    val allModOrders = (moderationDisputedOrdersState as? UiState.Success)?.data.orEmpty()
+    val allAdminAds = (adminAdvertisingCampaignsState as? UiState.Success)?.data.orEmpty()
+    val adminKpis = remember(allModReports, allModVerifs, allModOrders, allAdminAds) {
+        computeAdminKpiSummary(allModReports, allModVerifs, allModOrders, allAdminAds)
     }
 
     // Use verticalScroll Column so static account & privacy controls remain composed and reachable via performScrollTo()
@@ -465,7 +461,8 @@ internal fun SellerStudioBizPlanTab(
             onVerifyPayment = onVerifyAdvertisingCampaignPayment,
             onPublish = onPublishAdvertisingCampaign,
             onPause = onPauseAdvertisingCampaign,
-            onReject = onRejectAdvertisingCampaign
+            onReject = onRejectAdvertisingCampaign,
+            onOpenAdminAds = { onOpenAdminConsole(AdminConsoleTab.ADS) }
         )
 
         // Safe-Meetup Orders Tracker
@@ -607,198 +604,78 @@ internal fun SellerStudioBizPlanTab(
             }
         }
 
-        // Moderator Queue (Admin only)
+        // Admin Console Hub Card (Admin only)
         if (isAdmin) {
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.5.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(20.dp))
                     .testTag("admin_moderation_queue_card")
             ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Text(
-                            text = "Moderator Queue (${modReports.size} reports · ${modVerifs.size} verifications · ${disputedOrders.size} disputes)",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                    if (modReports.isEmpty() && modVerifs.isEmpty() && disputedOrders.isEmpty()) {
-                        Text(
-                            text = "All pending safety reports, verification audits, and order disputes have been reviewed.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (disputedOrders.isNotEmpty()) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.testTag("admin_disputed_orders_section")
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = "Disputed Orders (${disputedOrders.size})",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.Bold
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Column {
+                                Text(
+                                    text = "Admin Console",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${adminKpis.pendingReports} reports · ${adminKpis.pendingVerifications} verifs · ${adminKpis.openDisputes} disputes · ${adminKpis.adRequests} ads",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (adminKpis.totalPending > 0) {
+                            AdminStatusPill(
+                                label = "${adminKpis.totalPending} open",
+                                highlightError = true
                             )
-                            disputedOrders.take(6).forEach { disputed ->
-                                Surface(
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                            Text(disputed.listingTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                            Text(disputed.formattedAmount, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                        }
-                                        Text(
-                                            text = "Buyer: ${disputed.buyerName} · Seller: ${disputed.sellerName}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (disputed.disputeReason.isNotBlank()) {
-                                            Text(
-                                                text = "Reason: ${disputed.disputeReason}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Button(
-                                                onClick = { pendingDisputeResolution = disputed to EscrowStatus.RELEASED },
-                                                enabled = !isBusy
-                                            ) {
-                                                Text("Complete Order", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                            OutlinedButton(
-                                                onClick = { pendingDisputeResolution = disputed to EscrowStatus.CANCELLED },
-                                                enabled = !isBusy
-                                            ) {
-                                                Text("Cancel Order", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        } else {
+                            AdminStatusPill(label = "All clear", highlightPositive = true)
                         }
                     }
-                    modVerifs.take(4).forEach { req ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Verification: ${req.requestedMethod} (${req.countryCode})",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "User: ${req.userId.take(14)} · Note: ${req.submittedNote.ifBlank { "No note" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = { onReviewVerificationRequest(req, true, "Approved by moderator") },
-                                        enabled = !isBusy
-                                    ) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Approve", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onReviewVerificationRequest(req, false, "Rejected — insufficient documentation") },
-                                        enabled = !isBusy
-                                    ) {
-                                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Reject", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = { onOpenAdminConsole(AdminConsoleTab.REPORTS) }) {
+                            Text("Reports (${adminKpis.pendingReports})")
+                        }
+                        OutlinedButton(onClick = { onOpenAdminConsole(AdminConsoleTab.VERIFICATIONS) }) {
+                            Text("Verifs (${adminKpis.pendingVerifications})")
+                        }
+                        OutlinedButton(onClick = { onOpenAdminConsole(AdminConsoleTab.DISPUTES) }) {
+                            Text("Disputes (${adminKpis.openDisputes})")
+                        }
+                        OutlinedButton(onClick = { onOpenAdminConsole(AdminConsoleTab.ADS) }) {
+                            Text("Ads (${adminKpis.adRequests})")
                         }
                     }
-                    modReports.take(4).forEach { report ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Report (${report.targetType}): ${report.targetLabel}",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "Reason: ${report.reason} · ${report.details.ifBlank { "No details" }}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (report.targetType == "LISTING" && report.targetId.isNotBlank()) {
-                                        Button(
-                                            onClick = {
-                                                onModerateReportedListing(
-                                                    report.targetId,
-                                                    ListingStatus.PAUSED,
-                                                    report.id,
-                                                    "Paused by moderator for review"
-                                                )
-                                            },
-                                            enabled = !isBusy
-                                        ) {
-                                            Text("Pause Ad", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                onModerateReportedListing(
-                                                    report.targetId,
-                                                    ListingStatus.EXPIRED,
-                                                    report.id,
-                                                    "Expired/removed by moderator"
-                                                )
-                                            },
-                                            enabled = !isBusy
-                                        ) {
-                                            Text("Expire Ad", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                onModerateReportedListing(
-                                                    report.targetId,
-                                                    ListingStatus.ACTIVE,
-                                                    report.id,
-                                                    "Restored active after review"
-                                                )
-                                            },
-                                            enabled = !isBusy
-                                        ) {
-                                            Text("Restore Active", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { onReviewSafetyReport(report.id, "RESOLVED", "Reviewed & actioned by moderator") },
-                                            enabled = !isBusy
-                                        ) {
-                                            Text("Resolve", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onReviewSafetyReport(report.id, "DISMISSED", "No policy violation found") },
-                                        enabled = !isBusy
-                                    ) {
-                                        Text("Dismiss", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        }
+                    Button(
+                        onClick = { onOpenAdminConsole(AdminConsoleTab.REPORTS) },
+                        modifier = Modifier.fillMaxWidth().testTag("open_admin_console_button")
+                    ) {
+                        Text("Open Full Admin Console")
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -1069,49 +946,4 @@ internal fun SellerStudioBizPlanTab(
         )
     }
 
-    pendingDisputeResolution?.let { (order, targetStatus) ->
-        var note by remember(order.id, targetStatus) {
-            mutableStateOf(
-                if (targetStatus == EscrowStatus.RELEASED) "Resolved in favor of completion after review"
-                else "Order cancelled after moderator dispute review"
-            )
-        }
-        AlertDialog(
-            onDismissRequest = { pendingDisputeResolution = null },
-            title = {
-                Text(if (targetStatus == EscrowStatus.RELEASED) "Complete Disputed Order?" else "Cancel Disputed Order?")
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "${order.listingTitle} (${order.formattedAmount})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    OutlinedTextField(
-                        value = note,
-                        onValueChange = { if (it.length <= 240) note = it },
-                        label = { Text("Moderator Resolution Note") },
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingDisputeResolution = null
-                        onResolveDisputedOrder(order, targetStatus, note.trim())
-                    },
-                    enabled = note.trim().isNotEmpty(),
-                    modifier = Modifier.testTag("confirm_resolve_dispute_button")
-                ) {
-                    Text("Confirm Resolution")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDisputeResolution = null }) { Text("Back") }
-            }
-        )
-    }
 }

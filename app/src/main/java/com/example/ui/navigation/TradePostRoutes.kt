@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.EuPolicySection
+import com.example.ui.screens.AdminConsoleTab
 import com.example.ui.screens.AiStudioTab
 import com.example.ui.screens.BusinessDirectoryScreen
 import com.example.ui.screens.DiscoverScreen
@@ -24,6 +25,7 @@ internal object TradePostDestinations {
     const val CHAT = "chat/{conversationId}"
     const val AI_STUDIO = "ai_studio?tab={tab}&query={query}"
     const val EU_COMPLIANCE = "eu_compliance?section={section}"
+    const val ADMIN_CONSOLE = "admin_console?tab={tab}"
 
     fun listingDetail(id: String) = "listing/${Uri.encode(id)}"
 
@@ -46,6 +48,9 @@ internal object TradePostDestinations {
 
     fun euCompliance(section: EuPolicySection = EuPolicySection.OVERVIEW) =
         "eu_compliance?section=${Uri.encode(section.name)}"
+
+    fun adminConsole(tab: AdminConsoleTab = AdminConsoleTab.REPORTS) =
+        "admin_console?tab=${Uri.encode(tab.name)}"
 }
 
 @Composable

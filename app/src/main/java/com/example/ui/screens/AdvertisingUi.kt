@@ -130,7 +130,8 @@ internal fun SellerStudioAdvertisingSection(
     onVerifyPayment: (String) -> Unit,
     onPublish: (String) -> Unit,
     onPause: (String) -> Unit,
-    onReject: (String, String) -> Unit
+    onReject: (String, String) -> Unit,
+    onOpenAdminAds: () -> Unit = {}
 ) {
     var businessName by remember(profile.userId) { mutableStateOf(profile.displayName) }
     var headline by rememberSaveable { mutableStateOf("") }
@@ -237,65 +238,26 @@ internal fun SellerStudioAdvertisingSection(
         }
 
         if (isAdmin) {
-            Spacer(Modifier.height(8.dp))
-            Text("Admin · Advertising campaigns", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text("Confirm payments only after checking actual payment evidence through your approved payment channel. This version does not connect a payment gateway.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            when (adminCampaignsState) {
-                is UiState.Loading -> Text("Loading admin campaign queue…", style = MaterialTheme.typography.bodySmall)
-                is UiState.Error -> Text(adminCampaignsState.message, color = MaterialTheme.colorScheme.error)
-                is UiState.Success -> if (adminCampaignsState.data.isEmpty()) {
-                    Text("No advertising requests are waiting.", style = MaterialTheme.typography.bodySmall)
-                } else adminCampaignsState.data.forEach { campaign ->
-                    var quoteText by remember(campaign.id, campaign.quotedPrice) {
-                        mutableStateOf(if (campaign.quotedPrice > 0.0) campaign.quotedPrice.toString() else "")
-                    }
-                    var adminNote by remember(campaign.id, campaign.adminNotes) { mutableStateOf(campaign.adminNotes) }
-                    val campaignCurrency = campaign.countryCode.takeIf { it.isNotBlank() }
-                        ?.let { MarketplaceRegions.currencyCodeForCountry(it) } ?: activeCurrency
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(campaign.headline, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(campaign.businessName + " · " + campaign.advertiserName, style = MaterialTheme.typography.bodySmall)
-                            Text(campaign.placementLabels + " · " + campaign.categoryTargets.joinToString() +
-                                " · " + campaign.requestedDurationDays + " day(s)", style = MaterialTheme.typography.bodySmall)
-                            Text("Status: " + campaign.statusEnum.label + " · Payment: " + campaign.paymentStatusEnum.label,
-                                style = MaterialTheme.typography.labelSmall)
-                            OutlinedTextField(value = quoteText,
-                                onValueChange = { quoteText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
-                                label = { Text("Quote amount (" + campaignCurrency + ")") },
-                                modifier = Modifier.fillMaxWidth(), singleLine = true)
-                            OutlinedTextField(value = adminNote, onValueChange = { adminNote = it.take(400) },
-                                label = { Text("Payment instructions / admin note") },
-                                modifier = Modifier.fillMaxWidth(), minLines = 2)
-                            if (campaign.status == AdCampaignStatus.SUBMITTED.name) {
-                                Button(onClick = {
-                                    onQuote(campaign.id, quoteText.toDoubleOrNull() ?: 0.0, campaignCurrency, adminNote.trim())
-                                }, enabled = !isBusy && (quoteText.toDoubleOrNull() ?: 0.0) > 0.0,
-                                    modifier = Modifier.fillMaxWidth()) { Text("Send quote and payment instructions") }
-                            }
-                            if (campaign.status == AdCampaignStatus.PAYMENT_PENDING.name &&
-                                campaign.paymentStatus == AdPaymentStatus.AWAITING_MANUAL_CONFIRMATION.name) {
-                                Button(onClick = { onVerifyPayment(campaign.id) }, enabled = !isBusy,
-                                    modifier = Modifier.fillMaxWidth()) { Text("Confirm payment received") }
-                            }
-                            if (campaign.status == AdCampaignStatus.PAYMENT_PENDING.name &&
-                                campaign.paymentStatus == AdPaymentStatus.VERIFIED.name) {
-                                Button(onClick = { onPublish(campaign.id) }, enabled = !isBusy,
-                                    modifier = Modifier.fillMaxWidth()) { Text("Publish campaign now") }
-                            }
-                            if (campaign.status == AdCampaignStatus.LIVE.name) {
-                                TextButton(onClick = { onPause(campaign.id) }, enabled = !isBusy) { Text("Pause campaign") }
-                            }
-                            if (campaign.status != AdCampaignStatus.LIVE.name &&
-                                campaign.status != AdCampaignStatus.COMPLETED.name &&
-                                campaign.status != AdCampaignStatus.REJECTED.name &&
-                                campaign.paymentStatus != AdPaymentStatus.VERIFIED.name) {
-                                TextButton(onClick = {
-                                    onReject(campaign.id, adminNote.ifBlank { "Campaign rejected by admin." })
-                                }, enabled = !isBusy) { Text("Reject request", color = MaterialTheme.colorScheme.error) }
-                            }
-                        }
+            val adminAdsList = (adminCampaignsState as? UiState.Success)?.data.orEmpty()
+            val actionableCount = adminAdsList.count(::isActionableAdRequest)
+            Spacer(Modifier.height(6.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Admin · Advertising Queue ($actionableCount pending · ${adminAdsList.size} total)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Review artwork previews, send quotes, verify payments, and publish campaigns in the dedicated Admin Console.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onOpenAdminAds,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Manage Ad Campaigns in Admin Console")
                     }
                 }
             }
