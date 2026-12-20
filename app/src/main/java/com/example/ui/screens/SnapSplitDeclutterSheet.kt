@@ -215,20 +215,25 @@ fun SnapSplitDeclutterDialog(
                 try {
                     val useRefs = onRunSnapAndSplitFromRefs != null
                     uris.take(10).forEachIndexed { idx, uri ->
-                        val dataUri = MediaPickerUtils.encodeCompressedPhotoDataUri(
-                            context = context,
-                            uri = uri,
-                            isCoverThumbnail = idx == 0
-                        ).getOrNull()
-                        if (dataUri != null) {
-                            if (useRefs) {
+                        if (useRefs) {
+                            val dataUri = MediaPickerUtils.encodeCompressedPhotoDataUri(
+                                context = context,
+                                uri = uri,
+                                isCoverThumbnail = idx == 0
+                            ).getOrNull()
+                            if (dataUri != null) {
                                 nextUris.add(dataUri)
-                            } else {
-                                val bmp = MediaPickerUtils.loadScaledBitmap(context, uri).getOrNull()
-                                if (bmp != null) {
-                                    nextBmps.add(bmp)
-                                    nextUris.add(dataUri)
-                                }
+                            }
+                        } else {
+                            val bmp = MediaPickerUtils.loadScaledBitmap(context, uri).getOrNull()
+                            if (bmp != null) {
+                                val dataUri = MediaPickerUtils.encodeBitmapToWebpDataUri(
+                                    source = bmp,
+                                    maxDim = if (idx == 0) 360 else 680,
+                                    maxBytes = if (idx == 0) 26 * 1024 else 50 * 1024
+                                )
+                                nextBmps.add(bmp)
+                                nextUris.add(dataUri)
                             }
                         }
                     }

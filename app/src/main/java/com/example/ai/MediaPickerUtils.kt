@@ -17,10 +17,11 @@ import kotlin.math.roundToInt
 
 private const val MAX_INLINE_BYTES = 18 * 1024 * 1024
 private const val MAX_AI_VISION_DIM = 896
-private const val MAX_COVER_THUMB_DIM = 380
-private const val MAX_COVER_THUMB_BYTES = 32 * 1024
-private const val MAX_GALLERY_PHOTO_DIM = 720
-private const val MAX_GALLERY_PHOTO_BYTES = 65 * 1024
+private const val MAX_COVER_THUMB_DIM = 360
+private const val MAX_COVER_THUMB_BYTES = 26 * 1024
+private const val MAX_GALLERY_PHOTO_DIM = 680
+private const val MAX_GALLERY_PHOTO_BYTES = 50 * 1024
+private const val MIN_FALLBACK_DIM = 160
 
 data class LoadedDocumentBytes(
     val bytes: ByteArray,
@@ -106,8 +107,8 @@ object MediaPickerUtils {
 
     /**
      * Scales & normalizes EXIF orientation (stripping GPS/EXIF metadata on re-encode) into a compact WebP data URI.
-     * - Cover thumbnail: <= 380px, <= 32 KB raw (~43 KB Base64) for ultra-fast Discover feed reads.
-     * - Gallery photo: <= 720px, <= 65 KB raw (~87 KB Base64) for crisp detail pager views.
+     * - Cover thumbnail: <= 360px, <= 26 KB raw (~35 KB Base64) for ultra-fast Discover feed reads.
+     * - Gallery photo: <= 680px, <= 50 KB raw (~67 KB Base64) for crisp detail pager views.
      */
     suspend fun encodeCompressedPhotoDataUri(
         context: Context,
@@ -157,36 +158,69 @@ object MediaPickerUtils {
         maxDim: Int = MAX_COVER_THUMB_DIM,
         maxBytes: Int = MAX_COVER_THUMB_BYTES
     ): String {
-        val scale = maxDim.toFloat() / max(source.width, source.height).coerceAtLeast(1).toFloat()
-        val scaled = if (scale < 1f) {
-            Bitmap.createScaledBitmap(
-                source,
-                (source.width * scale).roundToInt().coerceAtLeast(1),
-                (source.height * scale).roundToInt().coerceAtLeast(1),
-                true
-            )
-        } else {
-            source
-        }
+        val format = webpFormat()
+        val out = ByteArrayOutputStream(maxBytes.coerceAtLeast(1024))
+        var targetDim = maxDim.coerceAtLeast(MIN_FALLBACK_DIM)
+        var current: Bitmap = source
+        var encodedBytes: ByteArray = ByteArray(0)
 
         return try {
-            var quality = 78
-            var encodedBytes: ByteArray
-            val format = webpFormat()
-            do {
-                val out = ByteArrayOutputStream()
-                scaled.compress(format, quality, out)
-                encodedBytes = out.toByteArray()
-                quality -= 10
-            } while (encodedBytes.size > maxBytes && quality >= 28)
+            // Up to 4 passes: step quality down first, then shrink dimensions 20% if still over budget.
+            for (pass in 0..3) {
+                val maxSide = max(source.width, source.height).coerceAtLeast(1)
+                val scale = targetDim.toFloat() / maxSide.toFloat()
+                val candidate = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        source,
+                        (source.width * scale).roundToInt().coerceAtLeast(1),
+                        (source.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    source
+                }
+                if (current !== source && current !== candidate && !current.isRecycled) {
+                    current.recycle()
+                }
+                current = candidate
+
+                var quality = if (pass == 0) 74 else 60
+                do {
+                    out.reset()
+                    current.compress(format, quality, out)
+                    encodedBytes = out.toByteArray()
+                    quality -= 10
+                } while (encodedBytes.size > maxBytes && quality >= 26)
+
+                if (encodedBytes.size <= maxBytes || targetDim <= MIN_FALLBACK_DIM) {
+                    break
+                }
+                targetDim = (targetDim * 0.8f).roundToInt().coerceAtLeast(MIN_FALLBACK_DIM)
+            }
 
             val encoded = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
             "data:image/webp;base64,$encoded"
         } finally {
-            if (scaled !== source && !scaled.isRecycled) {
-                scaled.recycle()
+            if (current !== source && !current.isRecycled) {
+                current.recycle()
             }
         }
+    }
+
+    /**
+     * Estimates decoded raw image byte size for a Base64 data URI (returns 0 for remote URLs).
+     */
+    fun estimateDataUriBytes(photoRef: String): Int {
+        if (!photoRef.startsWith("data:image", ignoreCase = true)) return 0
+        val commaIdx = photoRef.indexOf(',')
+        if (commaIdx == -1 || commaIdx + 1 >= photoRef.length) return 0
+        val b64Len = photoRef.length - (commaIdx + 1)
+        val padding = when {
+            photoRef.endsWith("==") -> 2
+            photoRef.endsWith("=") -> 1
+            else -> 0
+        }
+        return ((b64Len * 3L) / 4L - padding).coerceAtLeast(0L).toInt()
     }
 
     suspend fun decodeBitmapFromDataUri(photoRef: String): Bitmap? = withContext(Dispatchers.IO) {

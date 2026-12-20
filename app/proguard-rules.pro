@@ -23,6 +23,12 @@
     public static ** valueOf(java.lang.String);
 }
 
+# Keep @Keep-annotated classes & members intact
+-keep @androidx.annotation.Keep class * { *; }
+
+# Keep Room database entities/DAOs safe under R8 minification
+-keep class com.example.data.local.** { *; }
+-keep class * extends androidx.room.RoomDatabase
+
 # Preserve line numbers for clean release stack traces
 -keepattributes SourceFile,LineNumberTable
-

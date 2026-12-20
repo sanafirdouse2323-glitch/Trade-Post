@@ -140,8 +140,13 @@ internal fun PostListingPhotosCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("1. Photos (${photoUrls.size}/5)", style = MaterialTheme.typography.titleMedium)
+                    val totalCompressedKb = photoUrls.sumOf { MediaPickerUtils.estimateDataUriBytes(it) } / 1024
                     Text(
-                        text = "Add up to 5 real photos, reorder them, or set a cover image (GPS EXIF stripped).",
+                        text = if (photoUrls.isNotEmpty() && totalCompressedKb > 0) {
+                            "Auto-compressed WebP · ~${totalCompressedKb} KB total · GPS EXIF stripped."
+                        } else {
+                            "Add up to 5 real photos — auto-compressed to WebP with GPS EXIF stripped."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
