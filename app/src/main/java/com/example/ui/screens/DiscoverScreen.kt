@@ -38,15 +38,18 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -72,6 +75,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,6 +111,8 @@ import com.example.model.LocationPrivacyHelper
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ComplianceJurisdiction
+import com.example.model.DiscoverLayoutMode
+import com.example.model.DistanceUnit
 import com.example.model.EuPolicySection
 import com.example.model.ExchangeMode
 import com.example.model.HomeCategoryShortcut
@@ -122,8 +128,10 @@ import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFilterBar
 import com.example.ui.components.ListingCard
 import com.example.ui.components.ListingCardSkeleton
+import com.example.ui.components.ListingGridCard
 import com.example.ui.components.PromotedSpotlightCard
 import com.example.ui.components.RegionFilterBar
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.PostedWithin
@@ -201,13 +209,21 @@ fun DiscoverScreen(
     businessesByOwnerId: Map<String, BusinessPage> = emptyMap(),
     followedSellerListings: List<Listing> = emptyList(),
     unreadNotificationsCount: Int = 0,
-    onOpenNotifications: () -> Unit = {}
+    onOpenNotifications: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    layoutMode: DiscoverLayoutMode = DiscoverLayoutMode.LIST,
+    onChangeLayoutMode: (DiscoverLayoutMode) -> Unit = {},
+    distanceUnit: DistanceUnit = DistanceUnit.AUTO,
+    dataSaverEnabled: Boolean = false,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
     var activeFeedTab by rememberSaveable { mutableStateOf(HomeFeedTab.ALL) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = rememberAppHaptics()
 
     val currentlyLiveCampaigns = remember(advertisingCampaigns) {
         advertisingCampaigns.filter { it.isCurrentlyLive() }
@@ -327,7 +343,8 @@ fun DiscoverScreen(
         fromLon = filterState.userLongitude,
         toLat = item.latitude,
         toLon = item.longitude,
-        countryCode = item.countryCode.ifBlank { filterState.selectedCountryCode }
+        countryCode = item.countryCode.ifBlank { filterState.selectedCountryCode },
+        unitOverride = distanceUnit
     )
 
     Column(
@@ -403,6 +420,18 @@ fun DiscoverScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("discover_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Settings,
+                            contentDescription = "App settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Surface(
                         color = if (hasGps) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -676,14 +705,22 @@ fun DiscoverScreen(
             }
         }
 
-        // Unified LazyColumn feed keeps index 0 = DiscoverFilterBars across Loading/Error/Empty/Success
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("discover_listings_list")
+        // Unified LazyColumn feed wrapped in PullToRefreshBox keeps index 0 = DiscoverFilterBars
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                haptics.tick()
+                onRefresh()
+            },
+            modifier = Modifier.fillMaxSize()
         ) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("discover_listings_list")
+            ) {
             item(key = "discover_filter_bars", contentType = "filter_bars") {
                 DiscoverFilterBars(
                     filterState = filterState,
@@ -879,7 +916,10 @@ fun DiscoverScreen(
                                     HomeFeedTab.entries.forEachIndexed { index, tab ->
                                         SegmentedButton(
                                             selected = activeFeedTab == tab,
-                                            onClick = { activeFeedTab = tab },
+                                            onClick = {
+                                                if (activeFeedTab != tab) haptics.tick()
+                                                activeFeedTab = tab
+                                            },
                                             shape = SegmentedButtonDefaults.itemShape(
                                                 index = index,
                                                 count = HomeFeedTab.entries.size
@@ -956,9 +996,42 @@ fun DiscoverScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     if (activeFilterCount > 0 || filterState.selectedCategory != null || filterState.hasCategoryHierarchyFilter || filterState.query.isNotEmpty() || filterState.hasLocationFilter) {
-                                        TextButton(onClick = onClearFilters) {
+                                        TextButton(
+                                            onClick = {
+                                                haptics.tick()
+                                                onClearFilters()
+                                            }
+                                        ) {
                                             Text("Reset filters")
                                         }
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            haptics.tick()
+                                            val next = if (layoutMode == DiscoverLayoutMode.LIST) {
+                                                DiscoverLayoutMode.GRID
+                                            } else {
+                                                DiscoverLayoutMode.LIST
+                                            }
+                                            onChangeLayoutMode(next)
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("discover_layout_toggle_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (layoutMode == DiscoverLayoutMode.LIST) {
+                                                Icons.Filled.GridView
+                                            } else {
+                                                Icons.Filled.ViewAgenda
+                                            },
+                                            contentDescription = if (layoutMode == DiscoverLayoutMode.LIST) {
+                                                "Switch to grid view"
+                                            } else {
+                                                "Switch to list view"
+                                            },
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -1006,6 +1079,58 @@ fun DiscoverScreen(
                                     }
                                 }
                             }
+                        } else if (layoutMode == DiscoverLayoutMode.GRID) {
+                            val rows = displayedListings.chunked(2)
+                            itemsIndexed(
+                                items = rows,
+                                key = { _, pair -> "grid_row_${pair.joinToString("_") { it.id }}" },
+                                contentType = { _, _ -> "listing_grid_row" }
+                            ) { rowIndex, pair ->
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        pair.forEach { listing ->
+                                            val itemDistance = remember(
+                                                filterState.userLatitude,
+                                                filterState.userLongitude,
+                                                filterState.selectedCountryCode,
+                                                distanceUnit,
+                                                listing.id,
+                                                listing.latitude,
+                                                listing.longitude
+                                            ) { distanceLabelFor(listing) }
+                                            ListingGridCard(
+                                                listing = listing,
+                                                isSaved = listing.id in savedIds,
+                                                isOwnListing = listing.sellerId == currentUserId,
+                                                sellerProfile = sellersById[listing.sellerId],
+                                                distanceLabel = itemDistance,
+                                                dataSaverEnabled = dataSaverEnabled,
+                                                onClick = { onListingClick(listing) },
+                                                onToggleSave = { onToggleSave(listing) },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("listing_card_" + listing.id)
+                                            )
+                                        }
+                                        if (pair.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    if (categoryFeedCampaign != null &&
+                                        (rowIndex == 1 || (rowIndex == rows.lastIndex && rows.size < 2))
+                                    ) {
+                                        AdvertisingCampaignBanner(
+                                            campaign = categoryFeedCampaign,
+                                            compact = true,
+                                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                                            onClick = { openAdvertisingDestination(categoryFeedCampaign) }
+                                        )
+                                    }
+                                }
+                            }
                         } else {
                             itemsIndexed(
                                 items = displayedListings,
@@ -1017,6 +1142,7 @@ fun DiscoverScreen(
                                         filterState.userLatitude,
                                         filterState.userLongitude,
                                         filterState.selectedCountryCode,
+                                        distanceUnit,
                                         listing.id,
                                         listing.latitude,
                                         listing.longitude
@@ -1028,6 +1154,7 @@ fun DiscoverScreen(
                                         sellerProfile = sellersById[listing.sellerId],
                                         distanceLabel = itemDistance,
                                         businessPage = businessesByOwnerId[listing.sellerId],
+                                        dataSaverEnabled = dataSaverEnabled,
                                         onClick = { onListingClick(listing) },
                                         onToggleSave = { onToggleSave(listing) },
                                         modifier = Modifier.testTag("listing_card_" + listing.id)
@@ -1120,6 +1247,7 @@ fun DiscoverScreen(
                 }
             }
         }
+        }
     }
 
     if (showFilterSheet) {
@@ -1139,8 +1267,8 @@ fun DiscoverScreen(
         var enableDistanceRadius by remember(showFilterSheet) {
             mutableStateOf(filterState.maxDistanceKm != null)
         }
-        val usesKm = MarketplaceRegions.usesKilometers(filterState.selectedCountryCode)
-        val distanceUnit = if (usesKm) "km" else "mi"
+        val usesKm = distanceUnit.usesKilometers(filterState.selectedCountryCode)
+        val distanceUnitLabel = if (usesKm) "km" else "mi"
         val currencySymbol = MarketplaceRegions.currencySymbolFor(null, filterState.selectedCountryCode)
         var maxDistanceUnitInput by remember(showFilterSheet, usesKm) {
             mutableFloatStateOf(
@@ -1205,7 +1333,7 @@ fun DiscoverScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (enableDistanceRadius) {
-                                    "Within ${maxDistanceUnitInput.roundToInt()} $distanceUnit (GPS)"
+                                    "Within ${maxDistanceUnitInput.roundToInt()} $distanceUnitLabel (GPS)"
                                 } else {
                                     "GPS Distance Filter"
                                 },
@@ -1350,6 +1478,7 @@ fun DiscoverScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            haptics.tick()
                             onClearFilters()
                             showFilterSheet = false
                         },
@@ -1359,6 +1488,7 @@ fun DiscoverScreen(
                     }
                     Button(
                         onClick = {
+                            haptics.tick()
                             val distKm = if (hasGps && enableDistanceRadius) {
                                 if (usesKm) maxDistanceUnitInput.toDouble()
                                 else maxDistanceUnitInput.toDouble() * 1.60934

@@ -1,15 +1,20 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.model.CardDensity
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
@@ -23,6 +28,8 @@ enum class ThemeMode(val label: String) {
 }
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
+val LocalHapticsEnabled = staticCompositionLocalOf { true }
+val LocalCardDensity = staticCompositionLocalOf { CardDensity.COZY }
 
 private val LightColorScheme = lightColorScheme(
     primary = TerracottaPrimary,
@@ -97,11 +104,25 @@ val TradePostShapes = Shapes(
 fun TradePostTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     reducedMotion: Boolean = false,
+    dynamicColor: Boolean = false,
+    hapticsEnabled: Boolean = true,
+    cardDensity: CardDensity = CardDensity.COZY,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val context = LocalContext.current
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
 
-    CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
+    CompositionLocalProvider(
+        LocalReducedMotion provides reducedMotion,
+        LocalHapticsEnabled provides hapticsEnabled,
+        LocalCardDensity provides cardDensity
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = TradePostTypography,

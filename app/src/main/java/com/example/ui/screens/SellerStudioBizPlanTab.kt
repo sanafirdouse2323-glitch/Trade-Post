@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Sync
@@ -76,7 +77,6 @@ import com.example.model.PromotionTier
 import com.example.model.SafetyReport
 import com.example.model.SellerProfile
 import com.example.model.VerificationRequest
-import com.example.ui.components.AppearanceSettingsCard
 import com.example.ui.components.SeoPreviewCard
 import com.example.ui.components.VerificationBadge
 import com.example.ui.state.UiState
@@ -133,7 +133,9 @@ internal fun SellerStudioBizPlanTab(
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit = {},
     onReplayTour: () -> Unit = {},
-    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {}
+    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {},
+    settingsSummary: String = "",
+    onOpenSettings: () -> Unit = {}
 ) {
     val studioContext = LocalContext.current
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
@@ -821,13 +823,49 @@ internal fun SellerStudioBizPlanTab(
             }
         }
 
-        AppearanceSettingsCard(
-            themeMode = themeMode,
-            reducedMotion = reducedMotion,
-            onSelectThemeMode = onSelectThemeMode,
-            onToggleReducedMotion = onToggleReducedMotion,
-            onReplayTour = onReplayTour
-        )
+        // Compact App Settings hub card (full controls live in SettingsScreen)
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                .testTag("studio_open_settings_card")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(18.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "App Settings & Preferences",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = settingsSummary.ifBlank {
+                            "${themeMode.label} · Notifications · Units · Data Saver"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Open settings",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
         // Privacy, AI & Account Controls Card
         Surface(

@@ -48,6 +48,7 @@ import com.example.ui.screens.EuComplianceScreen
 import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.PostListingScreen
 import com.example.ui.screens.SellerStudioScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
@@ -70,7 +71,9 @@ internal fun SellerStudioRoute(
     scope: CoroutineScope,
     onSignInWithGoogleClick: () -> Unit,
     onNavigateSingleTop: (String) -> Unit,
-    onPopToDiscover: () -> Unit
+    onPopToDiscover: () -> Unit,
+    initialTab: Int = 0,
+    onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
     val myBusinessPage by viewModel.myBusinessPage.collectAsStateWithLifecycle()
@@ -91,6 +94,10 @@ internal fun SellerStudioRoute(
     val adminAdvertisingCampaignsState by viewModel.adminAdvertisingCampaignsState.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val reducedMotion by viewModel.reducedMotion.collectAsStateWithLifecycle()
+    val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
+    val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val discoverLayoutMode by viewModel.discoverLayoutMode.collectAsStateWithLifecycle()
+    val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
 
     SellerStudioScreen(
         sellerProfile = mySellerProfile,
@@ -313,6 +320,33 @@ internal fun SellerStudioRoute(
         onReplayTour = viewModel::replayOnboarding,
         onOpenAdminConsole = { tab ->
             onNavigateSingleTop(TradePostDestinations.adminConsole(tab))
+        },
+        onOpenSettings = {
+            onNavigateSingleTop(TradePostDestinations.SETTINGS)
+        },
+        initialTab = initialTab,
+        settingsSummary = listOfNotNull(
+            themeMode.label,
+            if (dynamicColorEnabled) "Material You" else null,
+            if (hapticsEnabled) "Haptics" else "Silent",
+            discoverLayoutMode.label
+        ).joinToString(" · "),
+        onUnsaveListing = { saved ->
+            val targetListing = (activeListingsState as? UiState.Success)?.data
+                ?.firstOrNull { it.id == saved.listingId }
+                ?: com.example.model.Listing(
+                    id = saved.listingId,
+                    title = saved.title,
+                    price = saved.price,
+                    currencyCode = saved.currencyCode,
+                    countryCode = saved.countryCode,
+                    locationName = saved.shortLocation,
+                    sellerName = saved.sellerName
+                )
+            viewModel.toggleSaveListing(targetListing)
+            onShowUndoSnackbar("Removed \"${saved.title.take(24)}\" from Saved", "Undo") {
+                viewModel.toggleSaveListing(targetListing)
+            }
         }
     )
 }
@@ -1635,4 +1669,100 @@ internal fun AdminConsoleRoute(
     )
 }
 
+@Composable
+internal fun SettingsRoute(
+    viewModel: MarketplaceViewModel,
+    isCloudSignedIn: Boolean,
+    credentialManager: CredentialManager,
+    context: Context,
+    scope: CoroutineScope,
+    onSignInWithGoogleClick: () -> Unit,
+    onBack: () -> Unit,
+    onNavigateSingleTop: (String) -> Unit,
+    onPopToDiscover: () -> Unit
+) {
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
+    val reducedMotion by viewModel.reducedMotion.collectAsStateWithLifecycle()
+    val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val cardDensity by viewModel.cardDensity.collectAsStateWithLifecycle()
+    val discoverLayoutMode by viewModel.discoverLayoutMode.collectAsStateWithLifecycle()
+    val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
+    val defaultSortOption by viewModel.defaultSortOption.collectAsStateWithLifecycle()
+    val defaultRadiusKm by viewModel.defaultRadiusKm.collectAsStateWithLifecycle()
+    val dataSaverEnabled by viewModel.dataSaverEnabled.collectAsStateWithLifecycle()
+    val notificationPrefs by viewModel.notificationPrefs.collectAsStateWithLifecycle()
+    val blockedUsersState by viewModel.blockedUsersState.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+    val blockedCount = (blockedUsersState as? UiState.Success)?.data?.size ?: 0
+
+    SettingsScreen(
+        themeMode = themeMode,
+        dynamicColorEnabled = dynamicColorEnabled,
+        reducedMotion = reducedMotion,
+        hapticsEnabled = hapticsEnabled,
+        cardDensity = cardDensity,
+        discoverLayoutMode = discoverLayoutMode,
+        distanceUnit = distanceUnit,
+        defaultSortOption = defaultSortOption,
+        defaultRadiusKm = defaultRadiusKm,
+        dataSaverEnabled = dataSaverEnabled,
+        notificationPrefs = notificationPrefs,
+        blockedUsersCount = blockedCount,
+        isCloudSignedIn = isCloudSignedIn,
+        isBusy = isBusy,
+        onBack = onBack,
+        onSelectThemeMode = viewModel::setThemeMode,
+        onToggleDynamicColor = viewModel::setDynamicColorEnabled,
+        onToggleReducedMotion = viewModel::setReducedMotion,
+        onToggleHaptics = viewModel::setHapticsEnabled,
+        onSelectCardDensity = viewModel::setCardDensity,
+        onSelectDiscoverLayoutMode = viewModel::setDiscoverLayoutMode,
+        onSelectDistanceUnit = viewModel::setDistanceUnit,
+        onSelectDefaultSortOption = viewModel::setDefaultSortOption,
+        onChangeDefaultRadiusKm = viewModel::setDefaultRadiusKm,
+        onToggleDataSaver = viewModel::setDataSaverEnabled,
+        onUpdateNotificationPrefs = viewModel::updateNotificationPrefs,
+        onReplayTour = viewModel::replayOnboarding,
+        onOpenEuCompliance = { section ->
+            onNavigateSingleTop(TradePostDestinations.euCompliance(section))
+        },
+        onOpenPrivacyNotice = {},
+        onSignInWithGoogleClick = onSignInWithGoogleClick,
+        onSignOutClick = { signOut(credentialManager, scope) },
+        onDeleteAccountConfirmed = {
+            if (isCloudSignedIn) {
+                scope.launch {
+                    val user = Firebase.auth.currentUser
+                    val ageMs = System.currentTimeMillis() - (user?.metadata?.lastSignInTimestamp ?: 0L)
+                    if (ageMs > 240_000L) {
+                        val reauth = reauthenticateWithGoogle(context, credentialManager)
+                        if (reauth.isFailure) {
+                            viewModel.showStatusMessage(
+                                reauth.exceptionOrNull()?.localizedMessage
+                                    ?: "Please verify your Google sign-in before deleting your account."
+                            )
+                            return@launch
+                        }
+                    }
+                    viewModel.deleteAccountAndData(
+                        isCloudAccount = true,
+                        onSuccess = {
+                            scope.launch {
+                                clearCredentialStateSafely(credentialManager)
+                                onPopToDiscover()
+                            }
+                        }
+                    )
+                }
+            } else {
+                viewModel.deleteAccountAndData(
+                    isCloudAccount = false,
+                    onSuccess = onPopToDiscover
+                )
+            }
+        },
+        onShowMessage = viewModel::showStatusMessage
+    )
+}

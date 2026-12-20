@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +72,7 @@ import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.VerificationBadge
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.UiState
 import com.example.ui.theme.ThemeMode
 
@@ -159,9 +161,14 @@ fun SellerStudioScreen(
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     onToggleReducedMotion: (Boolean) -> Unit = {},
     onReplayTour: () -> Unit = {},
-    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {}
+    onOpenAdminConsole: (AdminConsoleTab) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    initialTab: Int = 0,
+    settingsSummary: String = "",
+    onUnsaveListing: (SavedListing) -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val haptics = rememberAppHaptics()
+    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBusinessEditorDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
@@ -171,6 +178,12 @@ fun SellerStudioScreen(
     var pendingBoostListing by remember { mutableStateOf<Listing?>(null) }
     var pendingDeleteListing by remember { mutableStateOf<Listing?>(null) }
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
+
+    LaunchedEffect(initialTab) {
+        if (initialTab in 0..3) {
+            selectedTab = initialTab
+        }
+    }
 
     LaunchedEffect(openBusinessEditorInitially) {
         if (openBusinessEditorInitially) {
@@ -284,6 +297,12 @@ fun SellerStudioScreen(
                         ) {
                             Icon(Icons.Filled.Edit, contentDescription = "Edit seller profile")
                         }
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("studio_settings_button")
+                        ) {
+                            Icon(Icons.Filled.Settings, contentDescription = "App settings")
+                        }
                         if (isCloudSignedIn) {
                             IconButton(
                                 onClick = onSignOutClick,
@@ -344,7 +363,10 @@ fun SellerStudioScreen(
             tabs.forEachIndexed { index, title ->
                 Tab(
                     selected = selectedTab == index,
-                    onClick = { selectedTab = index },
+                    onClick = {
+                        if (selectedTab != index) haptics.tick()
+                        selectedTab = index
+                    },
                     text = { Text(title, style = MaterialTheme.typography.labelLarge) }
                 )
             }
@@ -375,7 +397,8 @@ fun SellerStudioScreen(
                 savedListingsState = savedListingsState,
                 onSavedListingClick = onSavedListingClick,
                 recentlyViewedListings = recentlyViewedListings,
-                onRecentListingClick = onListingClick
+                onRecentListingClick = onListingClick,
+                onUnsaveListing = onUnsaveListing
             )
 
             2 -> SellerStudioReviewsTab(
@@ -439,7 +462,9 @@ fun SellerStudioScreen(
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleReducedMotion = onToggleReducedMotion,
                 onReplayTour = onReplayTour,
-                onOpenAdminConsole = onOpenAdminConsole
+                onOpenAdminConsole = onOpenAdminConsole,
+                settingsSummary = settingsSummary,
+                onOpenSettings = onOpenSettings
             )
         }
     }

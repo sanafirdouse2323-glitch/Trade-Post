@@ -28,8 +28,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -74,6 +76,7 @@ import com.example.model.EuPolicySection
 import com.example.ui.components.InAppNotificationCenterSheet
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.OnboardingTourDialog
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.navigation.AdminConsoleRoute
 import com.example.ui.navigation.AiStudioRoute
 import com.example.ui.navigation.BusinessDirectoryRoute
@@ -84,6 +87,7 @@ import com.example.ui.navigation.ListingDetailRoute
 import com.example.ui.navigation.MessagesRoute
 import com.example.ui.navigation.PostListingRoute
 import com.example.ui.navigation.SellerStudioRoute
+import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.StorefrontRoute
 import com.example.ui.navigation.TradePostDestinations
 import com.example.ui.screens.AdminConsoleTab
@@ -93,6 +97,8 @@ import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
 import com.example.util.NetworkMonitor
 import com.google.firebase.firestore.FirebaseFirestore
+import java.util.Calendar
+import kotlinx.coroutines.launch
 
 private data class TopDestination(
     val route: String,
@@ -107,10 +113,13 @@ fun TradePostApp(
     currentUserDisplayName: String,
     isCloudSignedIn: Boolean,
     pendingDeepLinkListingKey: String? = null,
-    onConsumeDeepLink: () -> Unit = {}
+    onConsumeDeepLink: () -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = rememberAppHaptics()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     LaunchedEffect(context) {
@@ -163,6 +172,7 @@ fun TradePostApp(
     val hasSeenOnboarding by viewModel.hasSeenOnboarding.collectAsStateWithLifecycle()
     val inAppNotifications by viewModel.inAppNotifications.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
+    val notificationPrefs by viewModel.notificationPrefs.collectAsStateWithLifecycle()
 
     val networkMonitor = remember(context) { NetworkMonitor(context) }
     val isOnline by networkMonitor.isOnline.collectAsStateWithLifecycle()
@@ -173,6 +183,7 @@ fun TradePostApp(
 
     var showNotificationCenter by remember { mutableStateOf(false) }
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
+    var pendingStudioInitialTab by remember { mutableIntStateOf(0) }
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
 
@@ -195,19 +206,37 @@ fun TradePostApp(
         }
     }
     var previousUnreadCount by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(-1) }
-    LaunchedEffect(totalUnreadMessagesCount, conversationsState, currentRoute) {
+    LaunchedEffect(totalUnreadMessagesCount, conversationsState, currentRoute, notificationPrefs) {
         if (conversationsState !is UiState.Success) return@LaunchedEffect
         if (previousUnreadCount < 0) {
             previousUnreadCount = totalUnreadMessagesCount
             return@LaunchedEffect
         }
-        if (totalUnreadMessagesCount > previousUnreadCount &&
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val allowMessageAlert = notificationPrefs.messagesEnabled &&
+            !notificationPrefs.isWithinQuietHours(currentHour)
+        if (allowMessageAlert &&
+            totalUnreadMessagesCount > previousUnreadCount &&
             currentRoute != TradePostDestinations.MESSAGES &&
             currentRoute != TradePostDestinations.CHAT
         ) {
             snackbarHostState.showSnackbar("You have $totalUnreadMessagesCount unread message(s)")
         }
         previousUnreadCount = totalUnreadMessagesCount
+    }
+
+    fun showUndoSnackbar(message: String, actionLabel: String, onUndo: () -> Unit) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = message,
+                actionLabel = actionLabel,
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                onUndo()
+            }
+        }
     }
 
     fun triggerGoogleSignIn() {
@@ -256,6 +285,21 @@ fun TradePostApp(
         onConsumeDeepLink()
     }
 
+    // Handle Android home-screen App Shortcuts (Post Ad, Messages, Saved)
+    LaunchedEffect(pendingShortcutAction) {
+        val action = pendingShortcutAction?.trim()?.lowercase().orEmpty()
+        if (action.isEmpty()) return@LaunchedEffect
+        when (action) {
+            "post" -> navigateSingleTop(TradePostDestinations.postListing())
+            "messages" -> navigateToTopTab(TradePostDestinations.MESSAGES)
+            "saved" -> {
+                pendingStudioInitialTab = 1
+                navigateToTopTab(TradePostDestinations.STUDIO)
+            }
+        }
+        onConsumeShortcutAction()
+    }
+
     val destinations = remember {
         listOf(
             TopDestination(TradePostDestinations.DISCOVER, "Discover", Icons.Filled.Search, Icons.Outlined.Search),
@@ -295,7 +339,12 @@ fun TradePostApp(
                             val selected = currentRoute == dest.route
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { if (!selected) navigateToTopTab(dest.route) },
+                                onClick = {
+                                    if (!selected) {
+                                        haptics.tick()
+                                        navigateToTopTab(dest.route)
+                                    }
+                                },
                                 icon = {
                                     DestinationIcon(
                                         dest = dest,
@@ -322,7 +371,12 @@ fun TradePostApp(
                             val selected = currentRoute == dest.route
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { if (!selected) navigateToTopTab(dest.route) },
+                                onClick = {
+                                    if (!selected) {
+                                        haptics.tick()
+                                        navigateToTopTab(dest.route)
+                                    }
+                                },
                                 icon = {
                                     DestinationIcon(
                                         dest = dest,
@@ -360,6 +414,7 @@ fun TradePostApp(
                                     showNotificationCenter = true
                                     viewModel.markNotificationsSeen()
                                 },
+                                onShowUndoSnackbar = ::showUndoSnackbar,
                                 onNavigateSingleTop = ::navigateSingleTop
                             )
                         }
@@ -402,7 +457,9 @@ fun TradePostApp(
                             scope = scope,
                             onSignInWithGoogleClick = ::triggerGoogleSignIn,
                             onNavigateSingleTop = ::navigateSingleTop,
-                            onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) }
+                            onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) },
+                            initialTab = pendingStudioInitialTab,
+                            onShowUndoSnackbar = ::showUndoSnackbar
                         )
                     }
 
@@ -551,6 +608,20 @@ fun TradePostApp(
                             onNavigateSingleTop = ::navigateSingleTop
                         )
                     }
+
+                    composable(TradePostDestinations.SETTINGS) {
+                        SettingsRoute(
+                            viewModel = viewModel,
+                            isCloudSignedIn = isCloudSignedIn,
+                            credentialManager = credentialManager,
+                            context = context,
+                            scope = scope,
+                            onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                            onBack = { navController.popBackStack() },
+                            onNavigateSingleTop = ::navigateSingleTop,
+                            onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) }
+                        )
+                    }
                 }
             }
         }
@@ -562,6 +633,12 @@ fun TradePostApp(
     }
 
     if (showNotificationCenter) {
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val quietLabel = if (notificationPrefs.isWithinQuietHours(currentHour)) {
+            notificationPrefs.quietHoursLabel
+        } else {
+            null
+        }
         InAppNotificationCenterSheet(
             items = inAppNotifications,
             onDismiss = { showNotificationCenter = false },
@@ -575,6 +652,11 @@ fun TradePostApp(
                     item.openStudioTab != null ->
                         navigateToTopTab(TradePostDestinations.STUDIO)
                 }
+            },
+            quietHoursActiveLabel = quietLabel,
+            onOpenSettings = {
+                showNotificationCenter = false
+                navigateSingleTop(TradePostDestinations.SETTINGS)
             }
         )
     }

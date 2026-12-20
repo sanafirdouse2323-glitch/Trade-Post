@@ -26,6 +26,7 @@ internal object TradePostDestinations {
     const val AI_STUDIO = "ai_studio?tab={tab}&query={query}"
     const val EU_COMPLIANCE = "eu_compliance?section={section}"
     const val ADMIN_CONSOLE = "admin_console?tab={tab}"
+    const val SETTINGS = "settings"
 
     fun listingDetail(id: String) = "listing/${Uri.encode(id)}"
 
@@ -59,6 +60,7 @@ internal fun DiscoverRoute(
     currentUserId: String,
     unreadNotificationsCount: Int = 0,
     onOpenNotifications: () -> Unit = {},
+    onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> },
     onNavigateSingleTop: (String) -> Unit
 ) {
     val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
@@ -85,6 +87,10 @@ internal fun DiscoverRoute(
     val businessesByOwnerId = remember(activeBusinessesState) {
         (activeBusinessesState as? UiState.Success)?.data.orEmpty().associateBy { it.ownerId }
     }
+    val discoverLayoutMode by viewModel.discoverLayoutMode.collectAsStateWithLifecycle()
+    val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
+    val dataSaverEnabled by viewModel.dataSaverEnabled.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
@@ -99,7 +105,13 @@ internal fun DiscoverRoute(
         onSelectCategory = viewModel::selectCategory,
         onToggleAttribute = viewModel::toggleAttributeFilter,
         onApplyFilterOptions = viewModel::updateFilterOptions,
-        onClearFilters = viewModel::clearAllFilters,
+        onClearFilters = {
+            val previous = viewModel.filterState.value
+            viewModel.clearAllFilters()
+            onShowUndoSnackbar("Filters cleared", "Undo") {
+                viewModel.restoreFilterState(previous)
+            }
+        },
         onListingClick = { listing ->
             onNavigateSingleTop(TradePostDestinations.listingDetail(listing.id))
         },
@@ -128,7 +140,12 @@ internal fun DiscoverRoute(
         hasMoreListings = hasMoreListings,
         onLoadMore = viewModel::loadMoreListings,
         onSaveSearch = viewModel::saveCurrentSearch,
-        onRemoveSavedSearch = viewModel::removeSavedSearch,
+        onRemoveSavedSearch = { term ->
+            viewModel.removeSavedSearch(term)
+            onShowUndoSnackbar("Removed \"$term\"", "Undo") {
+                viewModel.saveCurrentSearch(term)
+            }
+        },
         onHomeShortcutClick = viewModel::applyHomeShortcut,
         onApplyExtraFilterOptions = { minPrice, condition, postedWithin ->
             val current = viewModel.filterState.value
@@ -161,7 +178,14 @@ internal fun DiscoverRoute(
         businessesByOwnerId = businessesByOwnerId,
         followedSellerListings = followedSellerListings,
         unreadNotificationsCount = unreadNotificationsCount,
-        onOpenNotifications = onOpenNotifications
+        onOpenNotifications = onOpenNotifications,
+        onOpenSettings = { onNavigateSingleTop(TradePostDestinations.SETTINGS) },
+        layoutMode = discoverLayoutMode,
+        onChangeLayoutMode = viewModel::setDiscoverLayoutMode,
+        distanceUnit = distanceUnit,
+        dataSaverEnabled = dataSaverEnabled,
+        isRefreshing = isRefreshing,
+        onRefresh = viewModel::refreshMarketplaceData
     )
 }
 
@@ -177,6 +201,8 @@ internal fun BusinessDirectoryRoute(
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val detectedCountryCode by viewModel.detectedCountryCode.collectAsStateWithLifecycle()
+    val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     val allActive = remember(activeListingsState) {
         (activeListingsState as? UiState.Success)?.data.orEmpty()
@@ -199,7 +225,10 @@ internal fun BusinessDirectoryRoute(
         onSelectLocality = viewModel::selectLocality,
         onClearLocation = viewModel::clearLocationFilter,
         detectedCountryCode = detectedCountryCode,
-        onResetToDetectedCountry = viewModel::resetToDetectedCountry
+        onResetToDetectedCountry = viewModel::resetToDetectedCountry,
+        distanceUnit = distanceUnit,
+        isRefreshing = isRefreshing,
+        onRefresh = viewModel::refreshMarketplaceData
     )
 }
 
@@ -218,6 +247,7 @@ internal fun MessagesRoute(
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
     val myListingsState by viewModel.myListingsState.collectAsStateWithLifecycle()
     val allSellersMap by viewModel.allSellersMap.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
 
     val allActive = (activeListingsState as? UiState.Success)?.data.orEmpty()
     val myList = (myListingsState as? UiState.Success)?.data.orEmpty()
@@ -243,6 +273,8 @@ internal fun MessagesRoute(
                 onNavigateSingleTop(TradePostDestinations.chat(convId))
             }
         },
-        onBrowseDiscoverClick = onNavigateDiscover
+        onBrowseDiscoverClick = onNavigateDiscover,
+        isRefreshing = isRefreshing,
+        onRefresh = viewModel::refreshMarketplaceData
     )
 }

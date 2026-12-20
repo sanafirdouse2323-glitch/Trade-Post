@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -38,15 +39,19 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +70,7 @@ import com.example.model.ListingStatus
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
 import com.example.ui.components.ListingCard
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.UiState
 
 private enum class MyAdsStatusFilter(val label: String) {
@@ -618,13 +624,16 @@ private fun SellerAdManagementItem(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SellerStudioSavedTab(
     savedListingsState: UiState<List<SavedListing>>,
     onSavedListingClick: (String) -> Unit,
     recentlyViewedListings: List<Listing> = emptyList(),
-    onRecentListingClick: (Listing) -> Unit = {}
+    onRecentListingClick: (Listing) -> Unit = {},
+    onUnsaveListing: (SavedListing) -> Unit = {}
 ) {
+    val haptics = rememberAppHaptics()
     val savedItems = (savedListingsState as? UiState.Success)?.data.orEmpty()
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -632,7 +641,16 @@ internal fun SellerStudioSavedTab(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Text("Saved Favourites (${savedItems.size})", style = MaterialTheme.typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Saved Favourites (${savedItems.size})", style = MaterialTheme.typography.titleMedium)
+                if (savedItems.isNotEmpty()) {
+                    Text(
+                        text = "Swipe left on any saved item to remove",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
         if (savedItems.isEmpty()) {
             item {
@@ -653,33 +671,82 @@ internal fun SellerStudioSavedTab(
             }
         } else {
             items(savedItems, key = { it.id }) { saved ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    onClick = { onSavedListingClick(saved.listingId) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        if (value == SwipeToDismissBoxValue.EndToStart) {
+                            haptics.confirm()
+                            onUnsaveListing(saved)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                )
+                SwipeToDismissBox(
+                    state = dismissState,
+                    enableDismissFromStartToEnd = false,
+                    enableDismissFromEndToStart = true,
+                    backgroundContent = {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.CenterEnd,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 20.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Remove",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.BookmarkRemove,
+                                        contentDescription = "Remove from saved",
+                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("saved_swipe_item_${saved.listingId}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        onClick = { onSavedListingClick(saved.listingId) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(saved.title, style = MaterialTheme.typography.titleMedium)
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(saved.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${saved.sellerName} · ${saved.shortLocation}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
-                                text = "${saved.sellerName} · ${saved.shortLocation}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = saved.formattedPrice,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                        Text(
-                            text = saved.formattedPrice,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
                 }
             }

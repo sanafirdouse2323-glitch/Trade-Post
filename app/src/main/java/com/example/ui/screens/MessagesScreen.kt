@@ -49,6 +49,7 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -74,6 +75,7 @@ import com.example.model.SellerProfile
 import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.categoryIcon
 import com.example.ui.components.categoryTint
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.UiState
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
@@ -120,8 +122,11 @@ fun MessagesInboxScreen(
     cloudAuthError: String? = null,
     onSignInWithGoogleClick: () -> Unit = {},
     onStartListingChat: (listing: Listing, message: String, offerAmount: Double?) -> Unit = { _, _, _ -> },
-    onBrowseDiscoverClick: () -> Unit = {}
+    onBrowseDiscoverClick: () -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
+    val haptics = rememberAppHaptics()
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(InboxFilter.ALL) }
     var showNewChatSheet by remember { mutableStateOf(false) }
@@ -258,20 +263,28 @@ fun MessagesInboxScreen(
             }
         }
 
-        when (conversationsState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            is UiState.Error -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(conversationsState.message, color = MaterialTheme.colorScheme.error)
-            }
-            is UiState.Success -> {
-                if (loadedConversations.isEmpty()) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                haptics.tick()
+                onRefresh()
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            when (conversationsState) {
+                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                is UiState.Error -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(conversationsState.message, color = MaterialTheme.colorScheme.error)
+                }
+                is UiState.Success -> {
+                    if (loadedConversations.isEmpty()) {
                     MessagesEmptyState(
                         hasChatableListings = chatableListings.isNotEmpty(),
                         onActionClick = {
@@ -322,6 +335,7 @@ fun MessagesInboxScreen(
                 }
             }
         }
+    }
     }
 
     if (showNewChatSheet) {

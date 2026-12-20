@@ -1,9 +1,12 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,19 +72,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.ai.MediaPickerUtils
 import com.example.model.AccountType
 import com.example.model.BusinessPage
+import com.example.model.CardDensity
 import com.example.model.CarryabilityTier
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.CrossBorderAssessment
@@ -99,6 +106,8 @@ import com.example.model.PremiumPaymentMode
 import com.example.model.PromotionTier
 import com.example.model.SellerProfile
 import com.example.model.formatLastSeen
+import com.example.ui.theme.LocalCardDensity
+import com.example.ui.theme.LocalReducedMotion
 import com.google.firebase.Timestamp
 import java.util.Locale
 
@@ -770,8 +779,25 @@ fun ListingCard(
     modifier: Modifier = Modifier,
     sellerProfile: SellerProfile? = null,
     distanceLabel: String? = null,
-    businessPage: BusinessPage? = null
+    businessPage: BusinessPage? = null,
+    dataSaverEnabled: Boolean = false
 ) {
+    val context = LocalContext.current
+    val haptics = rememberAppHaptics()
+    val cardDensity = LocalCardDensity.current
+    val reducedMotion = LocalReducedMotion.current
+    val isCompact = cardDensity == CardDensity.COMPACT
+    val photoHeight = if (isCompact) 142.dp else 188.dp
+    val contentPadVertical = if (isCompact) 9.dp else 12.dp
+    val bookmarkScale by animateFloatAsState(
+        targetValue = if (isSaved) 1.18f else 1.0f,
+        animationSpec = if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium)
+        },
+        label = "listing_bookmark_pop"
+    )
     val borderColor = when (listing.promotionTierEnum) {
         PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
         PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
@@ -781,6 +807,21 @@ fun ListingCard(
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
     val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
     val hasPhoto = listing.photoUrls.isNotEmpty()
+    val photoModel = remember(listing.photoUrls, dataSaverEnabled, context) {
+        if (!hasPhoto) null
+        else {
+            val raw = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first())
+            if (dataSaverEnabled) {
+                ImageRequest.Builder(context)
+                    .data(raw)
+                    .size(360)
+                    .allowRgb565(true)
+                    .build()
+            } else {
+                raw
+            }
+        }
+    }
 
     val lineTwoParts = remember(
         listing.id,
@@ -840,16 +881,16 @@ fun ListingCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(188.dp)
+                        .height(photoHeight)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     AsyncImage(
-                        model = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first()),
+                        model = photoModel,
                         contentDescription = "${listing.title} photo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(188.dp)
+                            .height(photoHeight)
                     )
                     if (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE) {
                         Row(
@@ -882,7 +923,10 @@ fun ListingCard(
                     }
                     if (!isOwnListing) {
                         IconButton(
-                            onClick = onToggleSave,
+                            onClick = {
+                                haptics.tick()
+                                onToggleSave()
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(4.dp)
@@ -891,6 +935,7 @@ fun ListingCard(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(34.dp)
+                                    .scale(bookmarkScale)
                                     .clip(CircleShape)
                                     .background(Color(0x991C1917))
                             ) {
@@ -935,8 +980,8 @@ fun ListingCard(
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = contentPadVertical)
             ) {
                 if (!hasPhoto && (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1015,11 +1060,17 @@ fun ListingCard(
                         modifier = Modifier.weight(1f)
                     )
                     if (!hasPhoto && !isOwnListing) {
-                        IconButton(onClick = onToggleSave) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onToggleSave()
+                            }
+                        ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                 contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
-                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.scale(bookmarkScale)
                             )
                         }
                     }
@@ -1330,6 +1381,193 @@ fun ListingCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ListingGridCard(
+    listing: Listing,
+    isSaved: Boolean,
+    isOwnListing: Boolean,
+    onClick: () -> Unit,
+    onToggleSave: () -> Unit,
+    modifier: Modifier = Modifier,
+    sellerProfile: SellerProfile? = null,
+    distanceLabel: String? = null,
+    dataSaverEnabled: Boolean = false
+) {
+    val context = LocalContext.current
+    val haptics = rememberAppHaptics()
+    val isCompact = LocalCardDensity.current == CardDensity.COMPACT
+    val reducedMotion = LocalReducedMotion.current
+    val photoHeight = if (isCompact) 114.dp else 138.dp
+    val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
+    val hasPhoto = listing.photoUrls.isNotEmpty()
+    val photoModel = remember(listing.photoUrls, dataSaverEnabled, context) {
+        if (!hasPhoto) null
+        else {
+            val raw = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first())
+            if (dataSaverEnabled) {
+                ImageRequest.Builder(context)
+                    .data(raw)
+                    .size(300)
+                    .allowRgb565(true)
+                    .build()
+            } else {
+                raw
+            }
+        }
+    }
+    val bookmarkScale by animateFloatAsState(
+        targetValue = if (isSaved) 1.18f else 1.0f,
+        animationSpec = if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium)
+        },
+        label = "grid_bookmark_pop"
+    )
+    val borderColor = when (listing.promotionTierEnum) {
+        PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
+        PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+        PromotionTier.NONE -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(photoHeight)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                if (hasPhoto) {
+                    AsyncImage(
+                        model = photoModel,
+                        contentDescription = "${listing.title} photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth().height(photoHeight)
+                    )
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth().height(photoHeight)
+                    ) {
+                        Icon(
+                            imageVector = categoryIcon(listing.categoryEnum),
+                            contentDescription = null,
+                            tint = categoryTint(listing.categoryEnum),
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                if (listing.hasPriceDrop) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = "-${listing.priceDropPercent}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                if (!isOwnListing) {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onToggleSave()
+                        },
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .scale(bookmarkScale)
+                                .clip(CircleShape)
+                                .background(Color(0x991C1917))
+                        ) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isSaved) "Remove bookmark" else "Save listing",
+                                tint = if (isSaved) MaterialTheme.colorScheme.primaryContainer else Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(7.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = listing.formattedPrice,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isCompact) 7.dp else 9.dp)
+            ) {
+                Text(
+                    text = listing.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = buildString {
+                            append(listing.shortLocation)
+                            if (!distanceLabel.isNullOrBlank()) {
+                                append(" · ")
+                                append(distanceLabel)
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (effectiveVerified) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "Verified seller",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(13.dp)
+                        )
                     }
                 }
             }

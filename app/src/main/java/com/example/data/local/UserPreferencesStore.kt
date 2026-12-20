@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.EuComplianceContent
+import com.example.model.NotificationPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -76,7 +77,16 @@ data class PersistedUserPrefs(
     val hasSeenOnboarding: Boolean = false,
     val themeModeName: String = "SYSTEM",
     val reducedMotion: Boolean = false,
-    val lastSeenNotificationsAtMillis: Long = 0L
+    val lastSeenNotificationsAtMillis: Long = 0L,
+    val dynamicColorEnabled: Boolean = false,
+    val hapticsEnabled: Boolean = true,
+    val discoverLayoutModeName: String = "LIST",
+    val cardDensityName: String = "COZY",
+    val distanceUnitName: String = "AUTO",
+    val defaultSortOptionName: String = "FEATURED_FIRST",
+    val defaultRadiusKm: Long = 0L,
+    val dataSaverEnabled: Boolean = false,
+    val notifications: NotificationPrefs = NotificationPrefs()
 )
 
 class UserPreferencesStore(context: Context) {
@@ -104,6 +114,23 @@ class UserPreferencesStore(context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val LAST_SEEN_NOTIFICATIONS_MILLIS = longPreferencesKey("last_seen_notifications_millis")
+        val DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("dynamic_color_enabled")
+        val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
+        val DISCOVER_LAYOUT_MODE = stringPreferencesKey("discover_layout_mode")
+        val CARD_DENSITY = stringPreferencesKey("card_density")
+        val DISTANCE_UNIT = stringPreferencesKey("distance_unit")
+        val DEFAULT_SORT_OPTION = stringPreferencesKey("default_sort_option")
+        val DEFAULT_RADIUS_KM = longPreferencesKey("default_radius_km")
+        val DATA_SAVER_ENABLED = booleanPreferencesKey("data_saver_enabled")
+        val NOTIF_MESSAGES = booleanPreferencesKey("notif_messages_enabled")
+        val NOTIF_OFFERS = booleanPreferencesKey("notif_offers_enabled")
+        val NOTIF_PRICE_DROPS = booleanPreferencesKey("notif_price_drops_enabled")
+        val NOTIF_FOLLOWED_SELLERS = booleanPreferencesKey("notif_followed_sellers_enabled")
+        val NOTIF_MEETUP_REMINDERS = booleanPreferencesKey("notif_meetup_reminders_enabled")
+        val NOTIF_LISTING_EXPIRY = booleanPreferencesKey("notif_listing_expiry_enabled")
+        val NOTIF_QUIET_ENABLED = booleanPreferencesKey("notif_quiet_hours_enabled")
+        val NOTIF_QUIET_START = longPreferencesKey("notif_quiet_start_hour")
+        val NOTIF_QUIET_END = longPreferencesKey("notif_quiet_end_hour")
     }
 
     val preferencesFlow: Flow<PersistedUserPrefs> = dataStore.data
@@ -146,7 +173,26 @@ class UserPreferencesStore(context: Context) {
                 hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
                 themeModeName = prefs[Keys.THEME_MODE]?.takeIf { it.isNotBlank() } ?: "SYSTEM",
                 reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
-                lastSeenNotificationsAtMillis = prefs[Keys.LAST_SEEN_NOTIFICATIONS_MILLIS] ?: 0L
+                lastSeenNotificationsAtMillis = prefs[Keys.LAST_SEEN_NOTIFICATIONS_MILLIS] ?: 0L,
+                dynamicColorEnabled = prefs[Keys.DYNAMIC_COLOR_ENABLED] ?: false,
+                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+                discoverLayoutModeName = prefs[Keys.DISCOVER_LAYOUT_MODE]?.takeIf { it.isNotBlank() } ?: "LIST",
+                cardDensityName = prefs[Keys.CARD_DENSITY]?.takeIf { it.isNotBlank() } ?: "COZY",
+                distanceUnitName = prefs[Keys.DISTANCE_UNIT]?.takeIf { it.isNotBlank() } ?: "AUTO",
+                defaultSortOptionName = prefs[Keys.DEFAULT_SORT_OPTION]?.takeIf { it.isNotBlank() } ?: "FEATURED_FIRST",
+                defaultRadiusKm = (prefs[Keys.DEFAULT_RADIUS_KM] ?: 0L).coerceIn(0L, 120L),
+                dataSaverEnabled = prefs[Keys.DATA_SAVER_ENABLED] ?: false,
+                notifications = NotificationPrefs(
+                    messagesEnabled = prefs[Keys.NOTIF_MESSAGES] ?: true,
+                    offersEnabled = prefs[Keys.NOTIF_OFFERS] ?: true,
+                    priceDropsEnabled = prefs[Keys.NOTIF_PRICE_DROPS] ?: true,
+                    followedSellersEnabled = prefs[Keys.NOTIF_FOLLOWED_SELLERS] ?: true,
+                    meetupRemindersEnabled = prefs[Keys.NOTIF_MEETUP_REMINDERS] ?: true,
+                    listingExpiryEnabled = prefs[Keys.NOTIF_LISTING_EXPIRY] ?: true,
+                    quietHoursEnabled = prefs[Keys.NOTIF_QUIET_ENABLED] ?: false,
+                    quietStartHour = (prefs[Keys.NOTIF_QUIET_START] ?: 22L).toInt().coerceIn(0, 23),
+                    quietEndHour = (prefs[Keys.NOTIF_QUIET_END] ?: 8L).toInt().coerceIn(0, 23)
+                )
             )
         }
 
@@ -310,6 +356,72 @@ class UserPreferencesStore(context: Context) {
     suspend fun saveLastSeenNotificationsAt(timestampMillis: Long = System.currentTimeMillis()) {
         dataStore.edit { prefs ->
             prefs[Keys.LAST_SEEN_NOTIFICATIONS_MILLIS] = timestampMillis
+        }
+    }
+
+    suspend fun saveDynamicColorEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveHapticsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.HAPTICS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveDiscoverLayoutMode(modeName: String) {
+        val clean = modeName.trim().uppercase().ifBlank { "LIST" }
+        dataStore.edit { prefs ->
+            prefs[Keys.DISCOVER_LAYOUT_MODE] = clean
+        }
+    }
+
+    suspend fun saveCardDensity(densityName: String) {
+        val clean = densityName.trim().uppercase().ifBlank { "COZY" }
+        dataStore.edit { prefs ->
+            prefs[Keys.CARD_DENSITY] = clean
+        }
+    }
+
+    suspend fun saveDistanceUnit(unitName: String) {
+        val clean = unitName.trim().uppercase().ifBlank { "AUTO" }
+        dataStore.edit { prefs ->
+            prefs[Keys.DISTANCE_UNIT] = clean
+        }
+    }
+
+    suspend fun saveDefaultSortOption(sortName: String) {
+        val clean = sortName.trim().uppercase().ifBlank { "FEATURED_FIRST" }
+        dataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_SORT_OPTION] = clean
+        }
+    }
+
+    suspend fun saveDefaultRadiusKm(radiusKm: Long) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DEFAULT_RADIUS_KM] = radiusKm.coerceIn(0L, 120L)
+        }
+    }
+
+    suspend fun saveDataSaverEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DATA_SAVER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveNotificationPrefs(notifications: NotificationPrefs) {
+        dataStore.edit { prefs ->
+            prefs[Keys.NOTIF_MESSAGES] = notifications.messagesEnabled
+            prefs[Keys.NOTIF_OFFERS] = notifications.offersEnabled
+            prefs[Keys.NOTIF_PRICE_DROPS] = notifications.priceDropsEnabled
+            prefs[Keys.NOTIF_FOLLOWED_SELLERS] = notifications.followedSellersEnabled
+            prefs[Keys.NOTIF_MEETUP_REMINDERS] = notifications.meetupRemindersEnabled
+            prefs[Keys.NOTIF_LISTING_EXPIRY] = notifications.listingExpiryEnabled
+            prefs[Keys.NOTIF_QUIET_ENABLED] = notifications.quietHoursEnabled
+            prefs[Keys.NOTIF_QUIET_START] = notifications.quietStartHour.coerceIn(0, 23).toLong()
+            prefs[Keys.NOTIF_QUIET_END] = notifications.quietEndHour.coerceIn(0, 23).toLong()
         }
     }
 

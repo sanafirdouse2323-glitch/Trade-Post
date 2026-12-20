@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_post_ad"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_post_short"
+        android:shortcutLongLabel="@string/shortcut_post_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localtrust://shortcut/post"
+            android:targetPackage="com.aistudio.tradepost.mrxkqp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_messages"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_dialog_email"
+        android:shortcutShortLabel="@string/shortcut_messages_short"
+        android:shortcutLongLabel="@string/shortcut_messages_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localtrust://shortcut/messages"
+            android:targetPackage="com.aistudio.tradepost.mrxkqp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_saved"
+        android:enabled="true"
+        android:icon="@android:drawable/btn_star_big_on"
+        android:shortcutShortLabel="@string/shortcut_saved_short"
+        android:shortcutLongLabel="@string/shortcut_saved_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="localtrust://shortcut/saved"
+            android:targetPackage="com.aistudio.tradepost.mrxkqp"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

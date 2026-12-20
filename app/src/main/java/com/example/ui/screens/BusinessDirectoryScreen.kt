@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import com.example.R
 import com.example.ai.MediaPickerUtils
 import com.example.location.LocationHelper
 import com.example.model.BusinessPage
+import com.example.model.DistanceUnit
 import com.example.model.Listing
 import com.example.model.MarketplaceRegions
 import com.example.model.SellerProfile
@@ -65,10 +68,11 @@ import com.example.ui.components.RatingBadge
 import com.example.ui.components.RegionFilterBar
 import com.example.ui.components.VerificationBadge
 import com.example.ui.components.categoryIcon
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BusinessDirectoryScreen(
     businessesState: UiState<List<BusinessPage>>,
@@ -87,8 +91,12 @@ fun BusinessDirectoryScreen(
     onSelectLocality: (String?) -> Unit = {},
     onClearLocation: () -> Unit = {},
     detectedCountryCode: String? = null,
-    onResetToDetectedCountry: (() -> Unit)? = null
+    onResetToDetectedCountry: (() -> Unit)? = null,
+    distanceUnit: DistanceUnit = DistanceUnit.AUTO,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
+    val haptics = rememberAppHaptics()
     var search by remember { mutableStateOf("") }
 
     val listingCountsBySeller = remember(allActiveListings) {
@@ -223,25 +231,33 @@ fun BusinessDirectoryScreen(
             )
         }
 
-        when (businessesState) {
-            is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            is UiState.Error -> Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(businessesState.message, color = MaterialTheme.colorScheme.error)
-            }
-            is UiState.Success -> {
-                if (filteredBusinesses.isEmpty()) {
-                    BusinessDirectoryEmptyState(
-                        hasOwnBusinessPage = hasOwnBusinessPage,
-                        onSetupBusinessClick = onSetupBusinessClick
-                    )
-                } else {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = {
+                haptics.tick()
+                onRefresh()
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            when (businessesState) {
+                is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                is UiState.Error -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(businessesState.message, color = MaterialTheme.colorScheme.error)
+                }
+                is UiState.Success -> {
+                    if (filteredBusinesses.isEmpty()) {
+                        BusinessDirectoryEmptyState(
+                            hasOwnBusinessPage = hasOwnBusinessPage,
+                            onSetupBusinessClick = onSetupBusinessClick
+                        )
+                    } else {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -264,14 +280,16 @@ fun BusinessDirectoryScreen(
                                 bizLat,
                                 bizLon,
                                 biz.countryCode,
-                                filterState.selectedCountryCode
+                                filterState.selectedCountryCode,
+                                distanceUnit
                             ) {
                                 LocationHelper.computeDistanceLabel(
                                     fromLat = userLatitude,
                                     fromLon = userLongitude,
                                     toLat = bizLat,
                                     toLon = bizLon,
-                                    countryCode = biz.countryCode.ifBlank { filterState.selectedCountryCode }
+                                    countryCode = biz.countryCode.ifBlank { filterState.selectedCountryCode },
+                                    unitOverride = distanceUnit
                                 )
                             }
                             val activeCount = listingCountsBySeller[biz.ownerId] ?: 0
@@ -294,6 +312,7 @@ fun BusinessDirectoryScreen(
                 }
             }
         }
+    }
     }
 }
 

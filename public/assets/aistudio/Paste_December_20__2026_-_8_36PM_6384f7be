@@ -1,0 +1,1298 @@
+Trade-Post
+Gemini
+Gemini Helium
+Ran for 5m 47s
+
+Worked for 5m 47s
+Add core helpers and models
+Done
+Update preferences, theme, and manifest
+Done
+Wire ViewModel and deep-link routing
+Done
+Build tour, alerts, follow, and meetup UI
+Done
+Add unit tests and verify build
+Done
+I added the missing production upgrades that work cleanly on your current setup without duplicating existing features: direct listing deep links and QR handoff, followable sellers with a Discover strip, Safe-Meetup slot scheduling with Calendar handoff and quick check-in messages, 48-hour expiry nudges with one-tap 30-day renew and per-listing insights, a live offline status banner, a skippable first-run tour with System/Light/Dark theme and reduced-motion preferences, and a unified in-app notification center. Background push notifications, migrating photos from compressed inline storage to cloud object storage, and live payment billing with webhooks were intentionally left deferred because they require external server provisioning rather than client-only code. All 116 unit and Robolectric tests pass and the app builds cleanly.
+Main category
+Subcategory
+Sub-subcategory
+I’ve included the deeper options wherever the site displays them, rather than listing only the homepage shortcuts.
+Free UK Classified Ads
+For Sale
+1.1 Appliances for Sale
+Dishwashers for Sale
+Fridge Freezers & Chest Freezers
+Health & Beauty Appliances
+Home Appliances
+Air Conditioners & Fans for Sale
+Air Purifiers & Dehumidifiers
+Heating, Heaters, Fires & Surrounds
+Other Home Appliances for Sale
+Vacuum Cleaners
+Other Appliances for Sale
+Ovens, Hobs & Cookers for Sale
+Small Kitchen Appliances
+Blenders, Processors & Mixers
+Coffee Machines for Sale
+Food & Drink Makers for Sale
+Kettles & Toasters for Sale
+Microwave Ovens
+Other Small Appliances for Sale
+Tumble Dryers for Sale
+Washer Dryers for Sale
+Washing Machines for Sale
+1.2 Art & Collectibles
+1.3 Audio, Stereo & HiFi
+AM/FM & Digital Radios for Sale
+Audio Amps
+Headphones, Earbuds & AirPods
+Microphones for Sale
+Other Audio Equipment
+Home Cinema & Theatre Systems
+Record Players / Turntables for Sale
+Speakers & Speaker Cabling
+Stereo, Audio, HiFi Systems
+1.4 Baby & Kids Stuff
+Baby & Children's Clothes
+Baby Feeding Equipment
+Bouncers, Rockers & Swings
+Car Seats & Baby Carriers
+Kids Clothes, Shoes & Accessories
+Nursery & Children's Furniture
+Outdoor Toys for Sale
+Prams & Strollers for Sale
+Toys for Sale
+Other Baby & Kids Stuff
+1.5 Books, Games, Magazines & Comics
+Audio Books for Sale
+Books for Sale
+Comics for Sale
+Games & Board Games for Sale
+Magazines for Sale
+1.6 Business Opportunities
+Business Opportunities
+Franchise for Sale
+1.7 Cameras, Camcorders & Studio Equipment
+Binoculars & Telescopic Sights
+Camcorders & Video Cameras
+Camera Lenses
+Camera Tripods & Stands
+Digital Cameras
+Drones
+Film Cameras
+Other Cameras & Accessories
+Surveillance Cameras
+Telescopes
+1.8 CDs, DVDs & Vinyl Records for Sale
+1.9 Clothes, Footwear & Accessories
+Men's Accessories
+Men's Clothing
+Men's Shoes & Boots
+Other Stuff
+Sewing Machines, Knitting & Accessories
+Sunglasses for Sale
+Jewellery for Sale
+Watches for Sale
+Wedding Clothes & Accessories
+Women's Accessories
+Women's Clothing
+Bundles
+Coats & Jackets
+Dresses
+Hoodies, Tracksuits & Sweatshirts
+Jeans
+Jumpers & Cardigans
+Jumpsuits & Playsuits
+Leggings & Jeggings
+Maternity Clothes
+Other Women's Clothing
+Shorts
+Skirts
+Sportswear & Activewear
+Swimwear & Bathing Suits
+Tops & Shirts
+T-Shirts
+Trousers
+Women's Shoes
+Workwear & Safety Wear
+1.10 Commercial Equipment
+1.11 Computers, Laptops & Software
+Apple iPads, iPad Pro, iPad Air & iPad Mini
+Apple MacBook Laptops for Sale
+Computer Monitors & Projectors
+Computer Printers
+Computer Software for Sale
+Desktop Computers for Sale
+Keyboards, Mice & Input Devices
+Laptop Accessories
+Laptops & Notepads for Sale
+Motherboards, Processors / CPU & Memory
+Tablets, eBooks & eReaders for Sale
+WiFi Modem, Routers & Networking
+1.12 DIY Tools & Materials
+Building Materials for Sale
+Hand Tools for Sale
+Ladders, Trestles & Scaffolding
+Plumbing & Heating Supplies
+Power Tools for Sale
+Screws, Fasteners & Fixings for Sale
+Tool Storage & Workbenches
+Wood & Timber for Sale
+1.13 Health & Beauty
+Bath & Body Care Products
+Diet & Weight Loss Products
+Facial & Skin Care Products
+Fragrances / Perfumes
+Hair Care & Styling Products
+Health Care & Wellbeing
+Make Up & Cosmetics
+Manicure & Pedicure Products
+Massage Equipment & Products
+Mobility, Disability & Medical
+Shaving & Hair Removal Products
+Vision & Eye Care Products
+1.14 Hobbies & Interests
+1.15 Home & Garden
+Barbeques for Sale
+Bathroom Fixtures for Sale
+Beds & Bedroom Furniture
+Bedding, Bed Linen & Bedding Sets
+Beds for Sale
+Wardrobes, Shelving & Storage
+Carpets, Rugs & Flooring for Sale
+Curtains & Blinds for Sale
+Dining & Living Room Furniture
+Chairs, Stools & Other Seating
+Dining Tables & Chairs
+Other Furniture
+Sofas, Armchairs & Suites
+Doors & Windows for Sale
+Firewood, Fuel & Logs Suppliers
+Garden Building & Decoration
+Fences
+Garden Ornaments & Pots for Sale
+Gates for Sale
+Other Garden Building & Decoration
+Plants & Flowers for Sale
+Slabs & Paving for Sale
+Garden & Patio Stuff for Sale
+Garden Furniture for Sale
+Gazebos & Awnings for Sale
+Hot Tubs for Sale
+Kitchenware & Accessories for Sale
+Lawnmowers & Trimmers for Sale
+Lighting, Lights for Sale
+Solar Panel Supplies & Renewables
+Tiles for Sale
+Other Home & Garden
+1.16 Mobiles
+Mobile Phones for Sale
+Apple iPhones for Sale
+Samsung Mobile Phones for Sale
+Google Mobile Phones for Sale
+Other Mobile Phones for Sale
+Mobile Phone Accessories
+Home & Business Phones
+Smart Watches for Sale
+Radio Communication Equipment
+Ham Radio Equipment for Sale
+1.17 Musical Instruments & DJ Equipment
+Drums & Percussion
+Guitars & Accessories
+Keyboards & Pianos
+Other Musical
+Performance & DJ Equipment
+Decks & Turntables
+Mixers
+Other DJ Equipment & Accessories
+String Musical Instruments
+Studio & Live Music Equipment
+Woodwind Musical Instruments
+1.18 Office Furniture & Equipment
+1.19 Sports, Leisure & Travel
+Bicycles
+Bicycle Accessories
+Electric Bikes - e-Bikes
+Boxing & Martial Arts
+Camping, Caravans, Tents & Hiking
+Camping Equipment for Sale
+Caravan Accessories for Sale
+Hiking Gear for Sale
+Tents for Sale
+Trailer Tents for Sale
+Fishing Equipment
+Football Kit & Equipment
+Golf Clubs & Equipment
+Gym Equipment
+Inline Skates & Skateboards
+Luggage Bags, Suitcases & Travel Luggage
+Metal Detectors
+Other Sport Equipment
+Scooters & Electric Scooters
+Skiing & Snowboarding Equipment
+Snooker & Pool Equipment
+Squash Racquets & Gear
+Swimming & Diving Gear
+Tennis Racquets & Gear
+Watersports Equipment & Gear
+1.20 TVs, DVD - Blu-Ray - Video Players
+TVs for Sale
+TV / DVD Accessories & Stands
+DVD / Blu-Ray Players & Recorders
+Satellite & Cable Equipment
+Other TV, DVD & Video
+1.21 Video Games & Consoles
+Gaming Consoles
+Nintendo Switch
+Nintendo Wii Consoles
+Other Consoles for Sale
+PS4 / PlayStation 4 Consoles
+PS5 / PlayStation 5 Consoles
+Xbox 360 & Xbox Consoles
+Xbox One
+Game Console Parts & Tools
+Gaming Merchandise
+Video Games
+Video Game Console Accessories
+Video Game Accessories
+1.22 Everything Else
+Additional filter category: Tickets also appears in the site's category-filter list.
+ukclassifieds.co.uk+10
+Vehicles
+2.1 Cars for Sale
+The site further divides cars by make:
+Abarth, AC, Aixam, Alfa Romeo, Aston Martin, Audi, Austin, Bedford, Bentley, BMW, Cadillac, Caterham, Chevrolet, Chrysler, Citroen, Corvette, Dacia, Daewoo, DAF Trucks, Daihatsu, Daimler, Dodge, DS, Ferrari, Fiat, Ford, Great Wall, Honda, Hyundai, Infiniti, Isuzu, Iveco, Jaguar, Jeep, Jensen, Kia, Lamborghini, Lancia, Land Rover, Lexus, Lotus, Maserati, Mazda, McLaren, Mercedes-Benz, MG, Mini, Mitsubishi, Morgan, Nissan, Peugeot, Porsche, Renault, Rolls-Royce, Rover, Saab, Seat, Skoda, Smart, SsangYong, Subaru, Tesla, Toyota, TVR, Vauxhall, Volkswagen, Volvo, Westfield, Other Car.
+2.2 Car Parts
+2.3 Motorcycles
+Motorcycle makes include:
+Adiva, Adly, Aeon, Apache, Aprilia, Artisan, AJP, AJS, Ariel, ATK, Benelli, Beta, BMW, BSA, Buell, Cagiva, Can-am, CCM, CFMOTO, Ducati, Fantic, Gas Gas, Gilera, Harley-Davidson, Honda, Indian, Husqvarna, Lambretta, Motorini, Royal Enfield, Scomadi, Sherco, Sinnis, Stomp, Suzuki, SYM, Triumph, Vespa, Yamaha, Zero, Zontes, Other Motorbikes.
+2.4 Other Vehicle Categories
+Motorbike Parts & Accessories
+Trucks - Commercial Vehicles
+Campervans & Motorhomes for Sale
+Touring Caravans for Sale
+Trailers for Sale
+Other Vehicles
+Agriculture & Machinery
+Cherished Number Plates
+The Vehicles page exposes the car and motorcycle makes as deeper levels under the vehicle subcategories.
+ukclassifieds.co.uk+3
+Property
+Houses & Flats for Sale
+Houses & Flats for Rent
+Rooms for Rent - Shared
+Office & Commercial Space
+Shops for Rent - Sale
+Businesses for Sale
+Caravans & Chalets for Sale
+Housing Swap
+Holiday Rentals
+Estate Agents
+Parking Spots
+Land
+The Property page presents these as subcategories directly beneath Property.
+ukclassifieds.co.uk
+Services
+4.1 Appliance Repair Services
+4.2 Automotive - Motoring Services
+Car Breakers & Dismantlers
+Car Servicing & Repair Services
+Car Valeting & Detailing
+Garage & Mechanic Services
+Car Rental Services
+MOT Testing
+Other Motoring Services
+Tyre Fitting Services
+Vehicle Recovery Services
+Vehicle Body Repair
+Windscreen Repair
+4.3 Business & Office Services
+Accountants & Accountancy Services
+Design, Printing & Promotion
+General Office Services
+Insurance Services & Brokers
+Management
+Marketing & PR Services
+Mortgage Brokers
+Other Business & Office Services
+Professional & Legal Services
+Secretarial Services
+Security Services
+Solicitors & Legal Services
+Writing, Editing & Literature
+4.4 Cleaning Services
+4.5 Computers & Telecoms Services
+Computer Repair Services
+Phone & Tablet Repair Services
+Software Development & Support
+Telecoms, ISP & ICT Services
+4.6 Film, Photo, Video & Media Creation
+4.7 Florists
+4.8 Food & Drink
+Bars & Pubs
+Catering Services
+Other Food & Drink
+Food Stores
+Restaurants
+Restaurant & Food Services
+Takeaway & Fast Food
+4.9 Health - Beauty - Fitness
+Acupuncture & Homeopathy Services
+Alternative Therapy Services
+Beauty Treatments & Services
+Chiropodists & Podiatrists
+Chiropractor Services
+Clinics & Health Farms
+Counselling & Coaching Services
+Dental Care Services
+Hairdressing & Barbers Services
+Hypnotherapy Services
+Massage Services
+Deep Tissue Massage
+Other Massage Therapies
+Sports Massage Therapists
+Swedish Massage Therapists
+Thai Massages
+Medical Services
+Mental Health
+Nutrition Services
+Other Health, Beauty & Fitness
+Personal Trainers
+Physiotherapy & Rehabilitation Services
+Tattooists & Piercing Services
+Vision, Opticians & Eye Care
+4.10 Lessons, Training & Tutoring
+Arts & Crafts Lessons - Classes
+Academic Tuition - Tutors - Tutoring
+Business Tuition & Classes
+Computer - IT - ICT Tuition & Lessons
+Dance Lessons & Classes
+Driving Lessons - Driving Instructors
+Language Lessons - Tutors - Services
+Music Lessons - Tutors - Tutoring
+Sport, Health & Fitness
+Other Tuition - Classes - Training
+4.11 Marine Services
+4.12 Social Care & Mobility Services
+Childcare
+Disability Care Services
+Nursing & Home Care
+Social Care Providers
+4.13 Tradesmen & Construction Services
+Architects
+Bathroom Fitters - Installers
+Bedroom Fitters
+Builders - Building Services
+Carpenters & Joinery
+Chimney Sweeps
+Damp Proofing Services
+Demolition Services
+Electricians
+Engineering Services
+Fencing Contractors
+Flooring Services - Contractors
+Furniture Assembly Services
+Gardeners & Landscaping Services
+Garages - Sheds - Outbuildings
+General Tradesman Services
+Glaziers - Glass Repair & Replacement
+Groundworkers / Groundworks
+Handyman Services
+Heavy Equipment Services
+Home Insulation Services
+Home Security & Locksmith Services
+Installation, Maintenance & Repair
+Interior Design Services
+Kitchen Fitters
+Loft Conversion Specialists
+Painting & Decorating Services
+Paving & Driveway Services
+Pest & Vermin Control
+Plastering Services
+Plumbing, Gas & Heating
+Property Insulation
+Property Maintenance
+Property Reports
+Restoration Services
+Roofing Services
+Scaffolding Services
+Shop & Commercial Fitters
+Sign Makers
+Skip Hire & Waste Disposal
+Solar Panels
+Surveyors
+Tilers / Tiling Services
+Tree Surgeons - Arborists
+TV Aerial & Satellite
+Windows & Doors Fitters
+4.14 Transport, Moving & Storage
+Bus & Coach Hire
+Car Hire
+Coach & Minibus Hire
+Courier & Parcel Deliveries
+Limousine & Chauffeur Hire
+Storage Service
+Taxi - Private Cab Hire
+Transport & Removals Service
+Van & Truck Hire
+Vehicle Hire Services
+4.15 Website Services
+Website Design Services
+Web Development Services
+Website Hosting & Support
+4.16 Wedding & Event Services
+Disco - DJ Hire
+Event Organisers & Planners
+Marquee Hire
+Other Wedding Services
+Photography, Video & Film Services
+Wedding & Reception Venues
+4.17 Other Services
+The Services taxonomy has several of the deepest branches on the site, particularly Tradesmen, Health & Beauty, Motoring, and Training.
+ukclassifieds.co.uk+6
+Jobs
+Accounting - Finance
+Advertising - Public Relations
+Arts - Entertainment - Publishing
+Clerical - Administrative
+Customer Service
+Education - Training
+Engineering - Architecture
+Gardener Jobs
+Healthcare
+Human Resource
+Internet
+Legal
+Manual Labour
+Manufacturing - Operations
+Marketing
+Media & Creative
+Non-profit - Volunteer
+Estate Agents
+Restaurant - Food Service
+Retail
+Sales
+Technology
+Transport
+Other Jobs
+These are the job categories shown in the site's Jobs navigation.
+ukclassifieds.co.uk
+Pets
+6.1 Puppies & Dogs for Sale
+The site subdivides dogs by breed:
+Mixed Breed, American Bully, Beagle, Bichon Frise, Border Collie, Border Terrier, Boston Terrier, Boxer, Bullmastiff, Cane Corso, Cavalier King Charles Spaniel, Cavapoo, Chihuahua, Chorkie, Chow Chow, Cockapoo, Cocker Spaniel, Dachshund, Dalmatian, Dobermann, Dogue De Bordeaux, English Bulldog, English Bull Terrier, English Setter, English Springer Spaniel, French Bulldog, German Shepherd, Golden Retriever, Great Dane, Greyhound, Jack Russell, Labrador Retriever, Labradoodle, Lhasa Apso, Lurcher, Maltese, Maltipoo, Mastiff, Miniature Dachshund, Patterdale Terrier, Pomeranian, Pug, Rottweiler, Shar Pei, Shih Tzu, Siberian Huskie, Staffordshire Bull Terrier, Whippet, Yorkshire Terrier, Other Breed.
+6.2 Kittens & Cats for Sale
+Aegen
+American Shorthair
+Bengal
+Bombay
+British Longhair
+British Shorthair
+Burmese
+Cornish Rex
+European Shorthair
+Exotic
+Maine Coon
+Mixed Breed
+Ojos Azules
+Oriental Bicolour
+Other Breed
+Persian
+Ragdoll
+Russian Black
+Russian Blue
+Savannah
+Scottish Fold
+Siamese
+Siberian
+Sphinx
+Turkish Angora
+6.3 Rabbits & Bunnies for Sale
+6.4 Birds for Sale
+Birds of Prey
+Budgies
+Caiques
+Canaries
+Cockatiels
+Doves
+Finches
+Love Birds
+Other Birds
+Parrots
+Pigeons
+Pionus
+Rosellas
+6.5 Other Pet Categories
+Horses & Ponies
+Fish for Sale
+Frogs & Amphibians
+Reptiles for Sale
+Small Furries for Sale
+Exotic Pets
+Livestock & Farm Animals
+Pet Products for Sale
+Pet Services
+Missing, Lost & Found Pets
+The Dogs, Cats and Birds branches have additional breed or type-level subdivisions.
+ukclassifieds.co.uk+4
+Travel
+UK Holiday Accommodation
+Hotels, Hotel Accommodation
+Serviced Apartments Accommodation
+Holiday Homes
+Holidays in Ireland
+Holiday Caravans & Chalets
+Activity Holidays
+Boat Charter
+Campsites - Camping
+Day Trips & Coach Tours
+Europe Holiday Accommodation
+Holidays in USA
+House Swap, Holidays
+Travel Agents
+Travel Companion Wanted
+Travel Services
+Working Holidays
+ukclassifieds.co.uk
+Community
+Announcements
+Car Boot, Garage & Jumble Sales
+Carpool
+Classes
+Computer - Multimedia Classes
+Fitness Classes
+Language Classes
+Music - Theatre - Dance Classes
+Self Defense - Martial Arts
+Tutoring - Private Lessons
+Other Classes
+Community Activities
+Events
+Genealogy, Ancestry Research
+Lost And Found
+Musicians - Artists - Bands
+Sports Teams & Teammates
+Spiritual Services
+Travel Partners
+Volunteers
+ukclassifieds.co.uk
+Boats
+Boats for Sale
+Power Boats - Motor Boats for Sale
+Sail Boats for Sale
+Canal Boats for Sale
+House Boats for Sale
+Dinghies & Inflatables for Sale
+Work / Fishing Boats for Sale
+Jet Skis for Sale
+Boat Trailers for Sale
+Marine Engines for Sale
+Boat Accessories
+Boat Chartering / Boat Charter
+Canoes / Kayaks for Sale,,, add this category to local trust- use ur full thinking power, after adding how to improce user experience ,,act as expert of 30 yrs experience
+Gemini Helium
+Canceled
+
+Canceled
+Main category
+Subcategory
+Sub-subcategory
+I’ve included the deeper options wherever the site displays them, rather than listing only the homepage shortcuts.
+Free UK Classified Ads
+For Sale
+1.1 Appliances for Sale
+Dishwashers for Sale
+Fridge Freezers & Chest Freezers
+Health & Beauty Appliances
+Home Appliances
+Air Conditioners & Fans for Sale
+Air Purifiers & Dehumidifiers
+Heating, Heaters, Fires & Surrounds
+Other Home Appliances for Sale
+Vacuum Cleaners
+Other Appliances for Sale
+Ovens, Hobs & Cookers for Sale
+Small Kitchen Appliances
+Blenders, Processors & Mixers
+Coffee Machines for Sale
+Food & Drink Makers for Sale
+Kettles & Toasters for Sale
+Microwave Ovens
+Other Small Appliances for Sale
+Tumble Dryers for Sale
+Washer Dryers for Sale
+Washing Machines for Sale
+1.2 Art & Collectibles
+1.3 Audio, Stereo & HiFi
+AM/FM & Digital Radios for Sale
+Audio Amps
+Headphones, Earbuds & AirPods
+Microphones for Sale
+Other Audio Equipment
+Home Cinema & Theatre Systems
+Record Players / Turntables for Sale
+Speakers & Speaker Cabling
+Stereo, Audio, HiFi Systems
+1.4 Baby & Kids Stuff
+Baby & Children's Clothes
+Baby Feeding Equipment
+Bouncers, Rockers & Swings
+Car Seats & Baby Carriers
+Kids Clothes, Shoes & Accessories
+Nursery & Children's Furniture
+Outdoor Toys for Sale
+Prams & Strollers for Sale
+Toys for Sale
+Other Baby & Kids Stuff
+1.5 Books, Games, Magazines & Comics
+Audio Books for Sale
+Books for Sale
+Comics for Sale
+Games & Board Games for Sale
+Magazines for Sale
+1.6 Business Opportunities
+Business Opportunities
+Franchise for Sale
+1.7 Cameras, Camcorders & Studio Equipment
+Binoculars & Telescopic Sights
+Camcorders & Video Cameras
+Camera Lenses
+Camera Tripods & Stands
+Digital Cameras
+Drones
+Film Cameras
+Other Cameras & Accessories
+Surveillance Cameras
+Telescopes
+1.8 CDs, DVDs & Vinyl Records for Sale
+1.9 Clothes, Footwear & Accessories
+Men's Accessories
+Men's Clothing
+Men's Shoes & Boots
+Other Stuff
+Sewing Machines, Knitting & Accessories
+Sunglasses for Sale
+Jewellery for Sale
+Watches for Sale
+Wedding Clothes & Accessories
+Women's Accessories
+Women's Clothing
+Bundles
+Coats & Jackets
+Dresses
+Hoodies, Tracksuits & Sweatshirts
+Jeans
+Jumpers & Cardigans
+Jumpsuits & Playsuits
+Leggings & Jeggings
+Maternity Clothes
+Other Women's Clothing
+Shorts
+Skirts
+Sportswear & Activewear
+Swimwear & Bathing Suits
+Tops & Shirts
+T-Shirts
+Trousers
+Women's Shoes
+Workwear & Safety Wear
+1.10 Commercial Equipment
+1.11 Computers, Laptops & Software
+Apple iPads, iPad Pro, iPad Air & iPad Mini
+Apple MacBook Laptops for Sale
+Computer Monitors & Projectors
+Computer Printers
+Computer Software for Sale
+Desktop Computers for Sale
+Keyboards, Mice & Input Devices
+Laptop Accessories
+Laptops & Notepads for Sale
+Motherboards, Processors / CPU & Memory
+Tablets, eBooks & eReaders for Sale
+WiFi Modem, Routers & Networking
+1.12 DIY Tools & Materials
+Building Materials for Sale
+Hand Tools for Sale
+Ladders, Trestles & Scaffolding
+Plumbing & Heating Supplies
+Power Tools for Sale
+Screws, Fasteners & Fixings for Sale
+Tool Storage & Workbenches
+Wood & Timber for Sale
+1.13 Health & Beauty
+Bath & Body Care Products
+Diet & Weight Loss Products
+Facial & Skin Care Products
+Fragrances / Perfumes
+Hair Care & Styling Products
+Health Care & Wellbeing
+Make Up & Cosmetics
+Manicure & Pedicure Products
+Massage Equipment & Products
+Mobility, Disability & Medical
+Shaving & Hair Removal Products
+Vision & Eye Care Products
+1.14 Hobbies & Interests
+1.15 Home & Garden
+Barbeques for Sale
+Bathroom Fixtures for Sale
+Beds & Bedroom Furniture
+Bedding, Bed Linen & Bedding Sets
+Beds for Sale
+Wardrobes, Shelving & Storage
+Carpets, Rugs & Flooring for Sale
+Curtains & Blinds for Sale
+Dining & Living Room Furniture
+Chairs, Stools & Other Seating
+Dining Tables & Chairs
+Other Furniture
+Sofas, Armchairs & Suites
+Doors & Windows for Sale
+Firewood, Fuel & Logs Suppliers
+Garden Building & Decoration
+Fences
+Garden Ornaments & Pots for Sale
+Gates for Sale
+Other Garden Building & Decoration
+Plants & Flowers for Sale
+Slabs & Paving for Sale
+Garden & Patio Stuff for Sale
+Garden Furniture for Sale
+Gazebos & Awnings for Sale
+Hot Tubs for Sale
+Kitchenware & Accessories for Sale
+Lawnmowers & Trimmers for Sale
+Lighting, Lights for Sale
+Solar Panel Supplies & Renewables
+Tiles for Sale
+Other Home & Garden
+1.16 Mobiles
+Mobile Phones for Sale
+Apple iPhones for Sale
+Samsung Mobile Phones for Sale
+Google Mobile Phones for Sale
+Other Mobile Phones for Sale
+Mobile Phone Accessories
+Home & Business Phones
+Smart Watches for Sale
+Radio Communication Equipment
+Ham Radio Equipment for Sale
+1.17 Musical Instruments & DJ Equipment
+Drums & Percussion
+Guitars & Accessories
+Keyboards & Pianos
+Other Musical
+Performance & DJ Equipment
+Decks & Turntables
+Mixers
+Other DJ Equipment & Accessories
+String Musical Instruments
+Studio & Live Music Equipment
+Woodwind Musical Instruments
+1.18 Office Furniture & Equipment
+1.19 Sports, Leisure & Travel
+Bicycles
+Bicycle Accessories
+Electric Bikes - e-Bikes
+Boxing & Martial Arts
+Camping, Caravans, Tents & Hiking
+Camping Equipment for Sale
+Caravan Accessories for Sale
+Hiking Gear for Sale
+Tents for Sale
+Trailer Tents for Sale
+Fishing Equipment
+Football Kit & Equipment
+Golf Clubs & Equipment
+Gym Equipment
+Inline Skates & Skateboards
+Luggage Bags, Suitcases & Travel Luggage
+Metal Detectors
+Other Sport Equipment
+Scooters & Electric Scooters
+Skiing & Snowboarding Equipment
+Snooker & Pool Equipment
+Squash Racquets & Gear
+Swimming & Diving Gear
+Tennis Racquets & Gear
+Watersports Equipment & Gear
+1.20 TVs, DVD - Blu-Ray - Video Players
+TVs for Sale
+TV / DVD Accessories & Stands
+DVD / Blu-Ray Players & Recorders
+Satellite & Cable Equipment
+Other TV, DVD & Video
+1.21 Video Games & Consoles
+Gaming Consoles
+Nintendo Switch
+Nintendo Wii Consoles
+Other Consoles for Sale
+PS4 / PlayStation 4 Consoles
+PS5 / PlayStation 5 Consoles
+Xbox 360 & Xbox Consoles
+Xbox One
+Game Console Parts & Tools
+Gaming Merchandise
+Video Games
+Video Game Console Accessories
+Video Game Accessories
+1.22 Everything Else
+Additional filter category: Tickets also appears in the site's category-filter list.
+ukclassifieds.co.uk+10
+Vehicles
+2.1 Cars for Sale
+The site further divides cars by make:
+Abarth, AC, Aixam, Alfa Romeo, Aston Martin, Audi, Austin, Bedford, Bentley, BMW, Cadillac, Caterham, Chevrolet, Chrysler, Citroen, Corvette, Dacia, Daewoo, DAF Trucks, Daihatsu, Daimler, Dodge, DS, Ferrari, Fiat, Ford, Great Wall, Honda, Hyundai, Infiniti, Isuzu, Iveco, Jaguar, Jeep, Jensen, Kia, Lamborghini, Lancia, Land Rover, Lexus, Lotus, Maserati, Mazda, McLaren, Mercedes-Benz, MG, Mini, Mitsubishi, Morgan, Nissan, Peugeot, Porsche, Renault, Rolls-Royce, Rover, Saab, Seat, Skoda, Smart, SsangYong, Subaru, Tesla, Toyota, TVR, Vauxhall, Volkswagen, Volvo, Westfield, Other Car.
+2.2 Car Parts
+2.3 Motorcycles
+Motorcycle makes include:
+Adiva, Adly, Aeon, Apache, Aprilia, Artisan, AJP, AJS, Ariel, ATK, Benelli, Beta, BMW, BSA, Buell, Cagiva, Can-am, CCM, CFMOTO, Ducati, Fantic, Gas Gas, Gilera, Harley-Davidson, Honda, Indian, Husqvarna, Lambretta, Motorini, Royal Enfield, Scomadi, Sherco, Sinnis, Stomp, Suzuki, SYM, Triumph, Vespa, Yamaha, Zero, Zontes, Other Motorbikes.
+2.4 Other Vehicle Categories
+Motorbike Parts & Accessories
+Trucks - Commercial Vehicles
+Campervans & Motorhomes for Sale
+Touring Caravans for Sale
+Trailers for Sale
+Other Vehicles
+Agriculture & Machinery
+Cherished Number Plates
+The Vehicles page exposes the car and motorcycle makes as deeper levels under the vehicle subcategories.
+ukclassifieds.co.uk+3
+Property
+Houses & Flats for Sale
+Houses & Flats for Rent
+Rooms for Rent - Shared
+Office & Commercial Space
+Shops for Rent - Sale
+Businesses for Sale
+Caravans & Chalets for Sale
+Housing Swap
+Holiday Rentals
+Estate Agents
+Parking Spots
+Land
+The Property page presents these as subcategories directly beneath Property.
+ukclassifieds.co.uk
+Services
+4.1 Appliance Repair Services
+4.2 Automotive - Motoring Services
+Car Breakers & Dismantlers
+Car Servicing & Repair Services
+Car Valeting & Detailing
+Garage & Mechanic Services
+Car Rental Services
+MOT Testing
+Other Motoring Services
+Tyre Fitting Services
+Vehicle Recovery Services
+Vehicle Body Repair
+Windscreen Repair
+4.3 Business & Office Services
+Accountants & Accountancy Services
+Design, Printing & Promotion
+General Office Services
+Insurance Services & Brokers
+Management
+Marketing & PR Services
+Mortgage Brokers
+Other Business & Office Services
+Professional & Legal Services
+Secretarial Services
+Security Services
+Solicitors & Legal Services
+Writing, Editing & Literature
+4.4 Cleaning Services
+4.5 Computers & Telecoms Services
+Computer Repair Services
+Phone & Tablet Repair Services
+Software Development & Support
+Telecoms, ISP & ICT Services
+4.6 Film, Photo, Video & Media Creation
+4.7 Florists
+4.8 Food & Drink
+Bars & Pubs
+Catering Services
+Other Food & Drink
+Food Stores
+Restaurants
+Restaurant & Food Services
+Takeaway & Fast Food
+4.9 Health - Beauty - Fitness
+Acupuncture & Homeopathy Services
+Alternative Therapy Services
+Beauty Treatments & Services
+Chiropodists & Podiatrists
+Chiropractor Services
+Clinics & Health Farms
+Counselling & Coaching Services
+Dental Care Services
+Hairdressing & Barbers Services
+Hypnotherapy Services
+Massage Services
+Deep Tissue Massage
+Other Massage Therapies
+Sports Massage Therapists
+Swedish Massage Therapists
+Thai Massages
+Medical Services
+Mental Health
+Nutrition Services
+Other Health, Beauty & Fitness
+Personal Trainers
+Physiotherapy & Rehabilitation Services
+Tattooists & Piercing Services
+Vision, Opticians & Eye Care
+4.10 Lessons, Training & Tutoring
+Arts & Crafts Lessons - Classes
+Academic Tuition - Tutors - Tutoring
+Business Tuition & Classes
+Computer - IT - ICT Tuition & Lessons
+Dance Lessons & Classes
+Driving Lessons - Driving Instructors
+Language Lessons - Tutors - Services
+Music Lessons - Tutors - Tutoring
+Sport, Health & Fitness
+Other Tuition - Classes - Training
+4.11 Marine Services
+4.12 Social Care & Mobility Services
+Childcare
+Disability Care Services
+Nursing & Home Care
+Social Care Providers
+4.13 Tradesmen & Construction Services
+Architects
+Bathroom Fitters - Installers
+Bedroom Fitters
+Builders - Building Services
+Carpenters & Joinery
+Chimney Sweeps
+Damp Proofing Services
+Demolition Services
+Electricians
+Engineering Services
+Fencing Contractors
+Flooring Services - Contractors
+Furniture Assembly Services
+Gardeners & Landscaping Services
+Garages - Sheds - Outbuildings
+General Tradesman Services
+Glaziers - Glass Repair & Replacement
+Groundworkers / Groundworks
+Handyman Services
+Heavy Equipment Services
+Home Insulation Services
+Home Security & Locksmith Services
+Installation, Maintenance & Repair
+Interior Design Services
+Kitchen Fitters
+Loft Conversion Specialists
+Painting & Decorating Services
+Paving & Driveway Services
+Pest & Vermin Control
+Plastering Services
+Plumbing, Gas & Heating
+Property Insulation
+Property Maintenance
+Property Reports
+Restoration Services
+Roofing Services
+Scaffolding Services
+Shop & Commercial Fitters
+Sign Makers
+Skip Hire & Waste Disposal
+Solar Panels
+Surveyors
+Tilers / Tiling Services
+Tree Surgeons - Arborists
+TV Aerial & Satellite
+Windows & Doors Fitters
+4.14 Transport, Moving & Storage
+Bus & Coach Hire
+Car Hire
+Coach & Minibus Hire
+Courier & Parcel Deliveries
+Limousine & Chauffeur Hire
+Storage Service
+Taxi - Private Cab Hire
+Transport & Removals Service
+Van & Truck Hire
+Vehicle Hire Services
+4.15 Website Services
+Website Design Services
+Web Development Services
+Website Hosting & Support
+4.16 Wedding & Event Services
+Disco - DJ Hire
+Event Organisers & Planners
+Marquee Hire
+Other Wedding Services
+Photography, Video & Film Services
+Wedding & Reception Venues
+4.17 Other Services
+The Services taxonomy has several of the deepest branches on the site, particularly Tradesmen, Health & Beauty, Motoring, and Training.
+ukclassifieds.co.uk+6
+Jobs
+Accounting - Finance
+Advertising - Public Relations
+Arts - Entertainment - Publishing
+Clerical - Administrative
+Customer Service
+Education - Training
+Engineering - Architecture
+Gardener Jobs
+Healthcare
+Human Resource
+Internet
+Legal
+Manual Labour
+Manufacturing - Operations
+Marketing
+Media & Creative
+Non-profit - Volunteer
+Estate Agents
+Restaurant - Food Service
+Retail
+Sales
+Technology
+Transport
+Other Jobs
+These are the job categories shown in the site's Jobs navigation.
+ukclassifieds.co.uk
+Pets
+6.1 Puppies & Dogs for Sale
+The site subdivides dogs by breed:
+Mixed Breed, American Bully, Beagle, Bichon Frise, Border Collie, Border Terrier, Boston Terrier, Boxer, Bullmastiff, Cane Corso, Cavalier King Charles Spaniel, Cavapoo, Chihuahua, Chorkie, Chow Chow, Cockapoo, Cocker Spaniel, Dachshund, Dalmatian, Dobermann, Dogue De Bordeaux, English Bulldog, English Bull Terrier, English Setter, English Springer Spaniel, French Bulldog, German Shepherd, Golden Retriever, Great Dane, Greyhound, Jack Russell, Labrador Retriever, Labradoodle, Lhasa Apso, Lurcher, Maltese, Maltipoo, Mastiff, Miniature Dachshund, Patterdale Terrier, Pomeranian, Pug, Rottweiler, Shar Pei, Shih Tzu, Siberian Huskie, Staffordshire Bull Terrier, Whippet, Yorkshire Terrier, Other Breed.
+6.2 Kittens & Cats for Sale
+Aegen
+American Shorthair
+Bengal
+Bombay
+British Longhair
+British Shorthair
+Burmese
+Cornish Rex
+European Shorthair
+Exotic
+Maine Coon
+Mixed Breed
+Ojos Azules
+Oriental Bicolour
+Other Breed
+Persian
+Ragdoll
+Russian Black
+Russian Blue
+Savannah
+Scottish Fold
+Siamese
+Siberian
+Sphinx
+Turkish Angora
+6.3 Rabbits & Bunnies for Sale
+6.4 Birds for Sale
+Birds of Prey
+Budgies
+Caiques
+Canaries
+Cockatiels
+Doves
+Finches
+Love Birds
+Other Birds
+Parrots
+Pigeons
+Pionus
+Rosellas
+6.5 Other Pet Categories
+Horses & Ponies
+Fish for Sale
+Frogs & Amphibians
+Reptiles for Sale
+Small Furries for Sale
+Exotic Pets
+Livestock & Farm Animals
+Pet Products for Sale
+Pet Services
+Missing, Lost & Found Pets
+The Dogs, Cats and Birds branches have additional breed or type-level subdivisions.
+ukclassifieds.co.uk+4
+Travel
+UK Holiday Accommodation
+Hotels, Hotel Accommodation
+Serviced Apartments Accommodation
+Holiday Homes
+Holidays in Ireland
+Holiday Caravans & Chalets
+Activity Holidays
+Boat Charter
+Campsites - Camping
+Day Trips & Coach Tours
+Europe Holiday Accommodation
+Holidays in USA
+House Swap, Holidays
+Travel Agents
+Travel Companion Wanted
+Travel Services
+Working Holidays
+ukclassifieds.co.uk
+Community
+Announcements
+Car Boot, Garage & Jumble Sales
+Carpool
+Classes
+Computer - Multimedia Classes
+Fitness Classes
+Language Classes
+Music - Theatre - Dance Classes
+Self Defense - Martial Arts
+Tutoring - Private Lessons
+Other Classes
+Community Activities
+Events
+Genealogy, Ancestry Research
+Lost And Found
+Musicians - Artists - Bands
+Sports Teams & Teammates
+Spiritual Services
+Travel Partners
+Volunteers
+ukclassifieds.co.uk
+Boats
+Boats for Sale
+Power Boats - Motor Boats for Sale
+Sail Boats for Sale
+Canal Boats for Sale
+House Boats for Sale
+Dinghies & Inflatables for Sale
+Work / Fishing Boats for Sale
+Jet Skis for Sale
+Boat Trailers for Sale
+Marine Engines for Sale
+Boat Accessories
+Boat Chartering / Boat Charter
+Canoes / Kayaks for Sale,,, add this category to local trust- use ur full thinking power, after adding how to improce user experience ,,act as expert of 30 yrs experiencebqhe and even though uk mention in the category,,it not country specific ..but
+for all the country
+Gemini Helium
+Ran for 6m 4s
+
+Worked for 6m 4s
+Add global country-neutral taxonomy data
+Done
+Expand categories and ranked search aliases
+Done
+Add smart specs for new categories
+Done
+Upgrade category picker search and UX
+Done
+Update tests and verify build
+Done
+I added the full category tree—including deeper subcategories, car and motorcycle makes, dog/cat/bird breeds, full services and jobs branches, travel, plus dedicated Community and Boats top-level categories and Discover shortcuts—normalized with country-neutral names so it works for every region (keeping local labels like MOT Testing, Estate Agents, Car Boot Sales, and UK Holiday Accommodation only as regional display variants and search aliases, while adding tailored listing specs for boats, community posts, lost/found pets, and holiday stays). To make browsing hundreds of categories effortless on mobile, I also upgraded the category picker with ranked synonym search, one-tap match filtering, a Quick Browse chip strip, and a searchable filter dialog for long lists like makes, breeds, and trades. All 120 unit and Robolectric tests pass and the app builds cleanly.
+recheck entire app carefully as expert of android etc aswell classified etc .check it that is ready for google and also use so that image compressed,,so take esllspace etc,,u know it mu understand ,,think carefully
+Gemini Helium
+Ran for 3m 29s
+
+Worked for 3m 30s
+Harden WebP compression and budget cap
+Done
+Avoid double decode and show saved size
+Done
+Harden manifest and ProGuard for Play
+Done
+Add compliance tests and verify build
+Done
+I hardened image compression and Google Play readiness: photos are now strictly capped as compact WebP (up to 360px / 26 KB for covers and 680px / 50 KB for gallery photos with automatic dimension fallback if a photo is still too large), GPS/EXIF metadata is stripped with a live total KB readout on Post Listing, Snap & Split avoids decoding the same photo twice, cleartext HTTP traffic is explicitly blocked, and release minification keeps Room and model classes safe.
+Your core Play Store technical checks are already in good shape: zero prohibited storage or background permissions, zero-permission Photo Picker everywhere, clean 10-character app name matching metadata, API 36 target with edge-to-edge layout, 48 dp touch targets, and in-app Report, Block, Account Deletion, and prohibited-items notices. Before publishing publicly to Google Play, you still need to fill in the 38 [TODO] legal entity, email, and regional registration placeholders in compliance settings, publish your Privacy Policy and web account-deletion link (plus assetlinks.json for verified App Links), provide your production release keystore and reCAPTCHA App Check key, and separate the debug App Check dependency into debug-only builds. All 123 unit and Robolectric tests pass and the app builds cleanly.
+where is the admin setting ?.. is it available ?
+Gemini Helium
+Ran for 28s
+
+Worked for 27s
+Yes, admin/moderator controls are already built in, and they live inside Seller Studio → Plans & Biz (the 4th tab), hidden automatically for guests and regular accounts. Once unlocked, you'll see two sections there:
+Moderator Queue — review safety reports, approve/reject verification requests, and resolve disputed orders.
+Admin · Advertising campaigns — review, quote, approve, or reject paid ad campaigns.
+Why you don't see it yet / how to enable it: It is locked on the backend by your Firestore rules, so you must sign in with Google first, then manually add a document in your Firebase Firestore Console under the admins collection whose document ID is your exact Firebase Auth UID (clients cannot grant themselves admin access). Note that there is no separate app-settings dashboard for editing categories or global pricing—only the moderation, verification, dispute, and ad-approval queues.
+can u make more interactive Aswell more modern setting,what are thuerf ..write it here ur suggestion,think carefully and wrote here
+\
+Gemini Helium
+Ran for 21s
+
+Worked for 21s
+Here’s what you currently have for admin controls inside Seller Studio → Plans & Biz, and how I’d modernize it into a real interactive Admin Console:
+What exists right now (and why it feels basic)
+Two plain inline cards stacked at the bottom of Plans & Biz (Moderator Queue and Admin · Advertising campaigns).
+Hard caps: only the first 4 reports, 4 verification requests, and 6 disputed orders show—anything beyond that is hidden.
+No navigation or context: you can’t tap a reported listing to inspect it, can’t search/filter, can’t see resolved history, and can’t customize notes when approving/rejecting verifications or reports (only disputes have a note dialog).
+No confirmation on destructive actions: tapping Expire Ad, Reject, or Pause campaign fires immediately with hardcoded notes.
+My suggestions to make it modern & interactive
+1. Dedicated Admin Console Screen (with Entry Badge)
+Replace the buried cards with a prominent “Open Admin Console” banner inside Plans & Biz (showing a live red/amber count badge of pending items).
+Use clean KPI summary tiles at the top: Pending Reports · Verifications · Disputes · Ad Requests · Live Ads.
+Organize into 4 focused tabs: Reports, Verifications, Disputes, and Ads — removing the .take(4) / .take(6) limits so nothing gets buried.
+2. Interactive Search, Filter Chips & Full Item Actions
+Add a search bar and status/type filter chips (e.g., All / Listings / Chats / Users, Pending / Resolved / Dismissed, Scam / Counterfeit / Prohibited).
+Tap to inspect: let moderators open the reported listing directly or expand full dispute details (buyer/seller names, amount, reason, timestamp) before deciding.
+Smart reason dialogs + quick-pick templates: replace hardcoded notes with a sleek bottom sheet offering one-tap templates (e.g., "Blurred/missing ID photo", "Confirmed scam pattern", "Cleared after review") plus an optional custom note—and a confirmation step before expiring ads or rejecting requests.
+3. Upgraded Advertising Campaign Manager
+Split ads into Needs Quote · Awaiting Payment · Live · Completed/Rejected sub-filters.
+Add a live banner preview (image thumbnail + headline + clickable destination URL check) so you can verify an ad looks clean and safe before approving.
+Add quick duration/price preset chips and one-tap payment instruction templates instead of typing the same quote message repeatedly.
+4. Modern Visual & Ergonomic Polish
+Sticky filter bars, clear color-coded severity badges (e.g., Scam / High Risk in error red, Verification in primary teal/blue, Dispute in amber), empty-state illustrations ("Queue is zero — nice work"), and undo/snackbar feedback after every action.
+Show processed/audit history inside each tab so you can check who resolved what and when (using your existing updatedAt and decisionNote / adminNotes fields).
+5. Optional Backend Upgrades (if you want global app settings too)
+Right now Firestore rules only allow admins to moderate reports, verifications, disputes, listings, and ad campaigns. If you want true platform-wide Admin Settings, we’d also add an admin-only app_config/settings document (with matching Firestore rules) for:
+Global pricing & fee controls (boost prices, business plan prices, ad rates per day).
+Maintenance banner / system announcement shown across Discover.
+Auto-moderation & expiry defaults (default listing duration days, max free listings).
+Account suspension / verified badge overrides with a proper audit log.
+If you want me to build this, tell me whether you’d like just the interactive Admin Console UI (#1–#4) right now (zero backend schema changes), or #1–#5 including the Firestore app_config global settings.
+impement abive change carefully
+Gemini Helium
+Ran for 6m 4s
+
+Worked for 6m 4s
+Inspect admin hooks and tests
+Done
+Build Admin Console screen and helpers
+Done
+Wire navigation and Seller Studio entry
+Done
+Add tests and verify build
+Done
+I replaced the cramped inline moderation cards in Seller Studio with a dedicated, interactive Admin Console featuring live KPI tiles, four tabbed queues (Reports, Verifications, Disputes, and Ads), search and status/type filters with no item caps, direct listing inspection, live https:// ad previews with quick-quote and payment-instruction presets, confirmation dialogs with one-tap reason templates, processed history notes/timestamps, and snackbar feedback—all strictly gated behind admin access.
+Remote global settings in Firestore (pricing defaults, maintenance banner, and auto-expiry) remain deferred since they require updating and deploying Firestore security rules first. The app compiled cleanly and all 127 unit tests pass.
+can u make more app interactive Aswell more modern setting for sser experience ,what are thuerf ..write it here ur suggestion,think carefully and wrote here
+Gemini Helium
+Ran for 43s
+
+Worked for 43s
+Here are the highest-impact upgrades to make LocalTrust feel much more interactive and give it a genuinely modern Settings experience—only covering what is not already built (so it won’t duplicate your existing Theme toggle, Reduced Motion, pinch-to-zoom, onboarding tour, voice translator, or notification center).
+1. Tactile & Interactive UX (Biggest “Modern Feel” Win)
+Pull-to-refresh everywhere it matters: Add smooth drag-down refresh on Discover, Messages, and Business Directory (none of them currently support pull-to-refresh).
+Subtle haptic feedback: The app currently has zero haptics. Adding light tactile ticks when saving/unsaving a listing, applying filters, sending an offer, verifying a Safe-Meetup PIN, or tapping main tabs makes it feel dramatically more responsive.
+Discover Grid vs. List toggle: Let buyers switch between the current detailed card view and a fast 2-column photo grid for quicker visual browsing, remembered across sessions.
+Swipe actions with Undo: Swipe left on Saved items to unsave or on Messages to archive/mute, always paired with an instant Undo snackbar.
+Animated micro-interactions: Spring pop on the heart/save button, smooth layout transitions when switching filters/view modes, and respecting your existing Reduced Motion setting automatically.
+2. Dedicated Modern Settings Screen (Clean Navigation)
+Right now, Appearance, Privacy, Compliance, and Account controls are mixed inside Seller Studio → Plans & Biz.
+Add a gear icon in Studio (and optionally Discover header) that opens a clean, grouped Settings screen with clear sections:
+Appearance & Accessibility
+Notifications & Quiet Hours
+Browsing & Data Saver
+Privacy, Safety & Legal (links cleanly to your existing Compliance & Data Export)
+Storage & Account
+3. New Modern User Preferences
+Notification controls & Quiet Hours: Per-topic toggles (Messages, Offers, Price Drops, Saved Search Alerts, Meetup Reminders, Listing Expiry) plus a Quiet Hours window (e.g., 22:00–08:00).
+Dynamic Color (Material You) option: Keep your warm LocalTrust terracotta palette as default, with an optional toggle on Android 12+ to match the user’s phone wallpaper colors.
+Default Browsing Preferences: Save default sort order (Newest / Closest / Lowest Price), default search radius, and distance unit (km / mi).
+Data Saver & Image Quality toggle: Optional toggle to prioritize lighter thumbnails / skip background prefetching when on cellular data (great alongside your WebP compression).
+Comfort / Readability controls: Optional Compact vs. Cozy card spacing and a Haptics on/off toggle right next to Reduced Motion.
+4. Practical Power-User Polish
+Storage & Cache control: Show approximate image cache size with a one-tap Clear Image Cache button inside Settings.
+Quick App Shortcuts (Android home screen): Long-press the LocalTrust icon for instant jumps to Post Item, Messages, or Saved.
+Smart Undo bars: Offer quick Undo on destructive-feeling UI actions like clearing all filters, removing a saved search, or unsaving an item.
+Recommended build order if you want to proceed:
+Batch A (Settings hub + Preferences): Dedicated Settings screen + Material You toggle + Haptics toggle + Default sort/radius/units + Grid/List preference + Notification & Quiet Hours prefs + Data Saver + Clear Image Cache.
+Batch B (Interactive polish): Pull-to-refresh + live Haptics + Discover 2-column Grid/List view + swipe-to-unsave/Undo + animated save button.

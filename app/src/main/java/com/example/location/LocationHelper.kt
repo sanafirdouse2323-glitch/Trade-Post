@@ -59,11 +59,12 @@ object LocationHelper {
         fromLon: Double?,
         toLat: Double?,
         toLon: Double?,
-        countryCode: String? = null
+        countryCode: String? = null,
+        unitOverride: com.example.model.DistanceUnit = com.example.model.DistanceUnit.AUTO
     ): String? {
         if (fromLat == null || fromLon == null || toLat == null || toLon == null) return null
         val km = com.example.model.haversineDistanceKm(fromLat, fromLon, toLat, toLon)
-        val usesKm = com.example.model.MarketplaceRegions.usesKilometers(countryCode)
+        val usesKm = unitOverride.usesKilometers(countryCode)
         return com.example.model.formatDistance(km, usesKm)
     }
 

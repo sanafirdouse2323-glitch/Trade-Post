@@ -20,6 +20,7 @@ import com.example.model.BlockedUser
 import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
 import com.example.model.BusinessRegistrationDetails
+import com.example.model.CardDensity
 import com.example.model.CarryabilityTier
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
@@ -27,6 +28,8 @@ import com.example.model.CheckoutReceipt
 import com.example.model.ComparablePriceCalculator
 import com.example.model.ComparablePriceGuidance
 import com.example.model.Conversation
+import com.example.model.DiscoverLayoutMode
+import com.example.model.DistanceUnit
 import com.example.model.EscrowOrder
 import com.example.model.EscrowStatus
 import com.example.model.ExchangeMode
@@ -41,6 +44,7 @@ import com.example.model.ListingStatus
 import com.example.model.MarketplaceCategories
 import com.example.model.MarketplaceRegions
 import com.example.model.MonetizationPlan
+import com.example.model.NotificationPrefs
 import com.example.model.PremiumPaymentMode
 import com.example.model.PriceType
 import com.example.model.ProfileReview
@@ -579,6 +583,51 @@ class MarketplaceViewModel(
         (preferencesStore?.preferencesFlow?.map { it.lastSeenNotificationsAtMillis } ?: flowOf(0L))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
 
+    val dynamicColorEnabled: StateFlow<Boolean> =
+        (preferencesStore?.preferencesFlow?.map { it.dynamicColorEnabled } ?: flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val hapticsEnabled: StateFlow<Boolean> =
+        (preferencesStore?.preferencesFlow?.map { it.hapticsEnabled } ?: flowOf(true))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+
+    val discoverLayoutMode: StateFlow<DiscoverLayoutMode> =
+        (preferencesStore?.preferencesFlow?.map { DiscoverLayoutMode.fromStored(it.discoverLayoutModeName) }
+            ?: flowOf(DiscoverLayoutMode.LIST))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DiscoverLayoutMode.LIST)
+
+    val cardDensity: StateFlow<CardDensity> =
+        (preferencesStore?.preferencesFlow?.map { CardDensity.fromStored(it.cardDensityName) }
+            ?: flowOf(CardDensity.COZY))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CardDensity.COZY)
+
+    val distanceUnit: StateFlow<DistanceUnit> =
+        (preferencesStore?.preferencesFlow?.map { DistanceUnit.fromStored(it.distanceUnitName) }
+            ?: flowOf(DistanceUnit.AUTO))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DistanceUnit.AUTO)
+
+    val defaultSortOption: StateFlow<SortOption> =
+        (preferencesStore?.preferencesFlow?.map { prefs ->
+            SortOption.entries.firstOrNull { it.name.equals(prefs.defaultSortOptionName, ignoreCase = true) }
+                ?: SortOption.FEATURED_FIRST
+        } ?: flowOf(SortOption.FEATURED_FIRST))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SortOption.FEATURED_FIRST)
+
+    val defaultRadiusKm: StateFlow<Long> =
+        (preferencesStore?.preferencesFlow?.map { it.defaultRadiusKm } ?: flowOf(0L))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
+
+    val dataSaverEnabled: StateFlow<Boolean> =
+        (preferencesStore?.preferencesFlow?.map { it.dataSaverEnabled } ?: flowOf(false))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+
+    val notificationPrefs: StateFlow<NotificationPrefs> =
+        (preferencesStore?.preferencesFlow?.map { it.notifications } ?: flowOf(NotificationPrefs()))
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), NotificationPrefs())
+
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
     val savedListingIds: StateFlow<Set<String>> = savedListingsState.map { state ->
         if (state is UiState.Success) state.data.map { it.listingId }.toSet() else emptySet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
@@ -618,8 +667,10 @@ class MarketplaceViewModel(
                     followed
                 )
             },
-            verificationRequestsState
-        ) { first, second, verifs ->
+            combine(verificationRequestsState, notificationPrefs) { verifs, notifPrefs ->
+                (verifs as? UiState.Success)?.data.orEmpty() to notifPrefs
+            }
+        ) { first, second, third ->
             InAppNotificationBuilder.build(
                 currentUserId = currentUserId,
                 conversations = first.first,
@@ -628,7 +679,8 @@ class MarketplaceViewModel(
                 activeListings = second.first,
                 savedListingIds = second.second,
                 followedSellerIds = second.third,
-                verificationRequests = (verifs as? UiState.Success)?.data.orEmpty()
+                verificationRequests = third.first,
+                prefs = third.second
             )
         }.flowOn(computeDispatcher)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
@@ -1014,15 +1066,22 @@ class MarketplaceViewModel(
         if (!regionInitializedFromPrefs && !userChangedCountryThisSession && !_filterState.value.hasLocationFilter) {
             regionInitializedFromPrefs = true
             val r = prefs.region
+            val defaultSort = SortOption.entries.firstOrNull {
+                it.name.equals(prefs.defaultSortOptionName, ignoreCase = true)
+            } ?: SortOption.FEATURED_FIRST
+            val defaultDist = prefs.defaultRadiusKm.takeIf { it > 0L }?.toDouble()
             if (!r.countryCode.isNullOrBlank() || !r.state.isNullOrBlank() ||
-                !r.city.isNullOrBlank() || !r.locality.isNullOrBlank()
+                !r.city.isNullOrBlank() || !r.locality.isNullOrBlank() ||
+                defaultSort != SortOption.FEATURED_FIRST || defaultDist != null
             ) {
                 _filterState.update {
                     it.copy(
                         selectedCountryCode = r.countryCode,
                         selectedState = r.state,
                         selectedCity = r.city,
-                        selectedLocality = r.locality
+                        selectedLocality = r.locality,
+                        sortOption = if (it.sortOption == SortOption.FEATURED_FIRST) defaultSort else it.sortOption,
+                        maxDistanceKm = it.maxDistanceKm ?: if (it.userLatitude != null) defaultDist else null
                     )
                 }
             }
@@ -1345,6 +1404,79 @@ class MarketplaceViewModel(
         val store = preferencesStore ?: return
         viewModelScope.launch {
             store.saveLastSeenNotificationsAt(System.currentTimeMillis())
+        }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveDynamicColorEnabled(enabled) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveHapticsEnabled(enabled) }
+    }
+
+    fun setDiscoverLayoutMode(mode: DiscoverLayoutMode) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveDiscoverLayoutMode(mode.name) }
+    }
+
+    fun setCardDensity(density: CardDensity) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveCardDensity(density.name) }
+    }
+
+    fun setDistanceUnit(unit: DistanceUnit) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveDistanceUnit(unit.name) }
+    }
+
+    fun setDefaultSortOption(sort: SortOption) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveDefaultSortOption(sort.name)
+            _filterState.update { it.copy(sortOption = sort) }
+        }
+    }
+
+    fun setDefaultRadiusKm(radiusKm: Long) {
+        val safe = radiusKm.coerceIn(0L, 120L)
+        val store = preferencesStore ?: return
+        viewModelScope.launch {
+            store.saveDefaultRadiusKm(safe)
+            _filterState.update { current ->
+                if (current.userLatitude != null && current.userLongitude != null) {
+                    current.copy(maxDistanceKm = safe.takeIf { it > 0L }?.toDouble())
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun setDataSaverEnabled(enabled: Boolean) {
+        val store = preferencesStore ?: return
+        viewModelScope.launch { store.saveDataSaverEnabled(enabled) }
+    }
+
+    fun updateNotificationPrefs(transform: (NotificationPrefs) -> NotificationPrefs) {
+        val store = preferencesStore ?: return
+        val next = transform(notificationPrefs.value)
+        viewModelScope.launch { store.saveNotificationPrefs(next) }
+    }
+
+    fun refreshMarketplaceData() {
+        if (_isRefreshing.value) return
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                runCatching { repository.touchLastSeen() }
+                refreshGuestSyncSummary()
+                kotlinx.coroutines.delay(450L)
+            } finally {
+                _isRefreshing.value = false
+            }
         }
     }
 
@@ -1780,6 +1912,14 @@ class MarketplaceViewModel(
         _filterState.value = DiscoverFilterState()
         _debouncedQuery.value = ""
         persistRegionSelection(_filterState.value)
+    }
+
+    fun restoreFilterState(snapshot: DiscoverFilterState) {
+        regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
+        _filterState.value = snapshot
+        _debouncedQuery.value = snapshot.query
+        persistRegionSelection(snapshot)
     }
 
     fun setActiveConversation(conversationId: String?) {

@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">LocalTrust</string>
+    <string name="shortcut_post_short">Post Ad</string>
+    <string name="shortcut_post_long">Post a new listing</string>
+    <string name="shortcut_messages_short">Messages</string>
+    <string name="shortcut_messages_long">Open inbox chats</string>
+    <string name="shortcut_saved_short">Saved</string>
+    <string name="shortcut_saved_long">View saved listings</string>
 </resources>

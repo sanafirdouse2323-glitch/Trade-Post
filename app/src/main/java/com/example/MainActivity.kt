@@ -20,6 +20,7 @@ import com.example.ai.configureAppCheck
 import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.PersistedUserPrefs
 import com.example.data.local.UserPreferencesStore
+import com.example.model.CardDensity
 import com.example.ui.TradePostApp
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.TradePostTheme
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkListingKey = MutableStateFlow<String?>(null)
+    private val pendingShortcutAction = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,10 +52,20 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
             val deepLinkKey by pendingDeepLinkListingKey.collectAsStateWithLifecycle()
-            TradePostTheme(darkTheme = useDark, reducedMotion = prefs.reducedMotion) {
+            val shortcutAction by pendingShortcutAction.collectAsStateWithLifecycle()
+            val cardDensity = CardDensity.fromStored(prefs.cardDensityName)
+            TradePostTheme(
+                darkTheme = useDark,
+                reducedMotion = prefs.reducedMotion,
+                dynamicColor = prefs.dynamicColorEnabled,
+                hapticsEnabled = prefs.hapticsEnabled,
+                cardDensity = cardDensity
+            ) {
                 AppContent(
                     pendingDeepLinkListingKey = deepLinkKey,
-                    onConsumeDeepLink = { pendingDeepLinkListingKey.value = null }
+                    onConsumeDeepLink = { pendingDeepLinkListingKey.value = null },
+                    pendingShortcutAction = shortcutAction,
+                    onConsumeShortcutAction = { pendingShortcutAction.value = null }
                 )
             }
         }
@@ -67,6 +79,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleDeepLinkIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data
+        if (uri?.scheme.equals("localtrust", ignoreCase = true) &&
+            uri?.host.equals("shortcut", ignoreCase = true)
+        ) {
+            val action = uri?.pathSegments?.firstOrNull()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (action != null) {
+                pendingShortcutAction.value = action
+            }
+            return
+        }
         val key = ListingDeepLinkParser.parseListingKey(intent.dataString)
         if (!key.isNullOrBlank()) {
             pendingDeepLinkListingKey.value = key
@@ -77,7 +99,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent(
     pendingDeepLinkListingKey: String? = null,
-    onConsumeDeepLink: () -> Unit = {}
+    onConsumeDeepLink: () -> Unit = {},
+    pendingShortcutAction: String? = null,
+    onConsumeShortcutAction: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
@@ -113,7 +137,9 @@ fun AppContent(
             currentUserDisplayName = displayName,
             isCloudSignedIn = isCloudSignedIn,
             pendingDeepLinkListingKey = pendingDeepLinkListingKey,
-            onConsumeDeepLink = onConsumeDeepLink
+            onConsumeDeepLink = onConsumeDeepLink,
+            pendingShortcutAction = pendingShortcutAction,
+            onConsumeShortcutAction = onConsumeShortcutAction
         )
     }
 }

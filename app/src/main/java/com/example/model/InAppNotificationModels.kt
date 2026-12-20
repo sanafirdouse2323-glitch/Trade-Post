@@ -36,7 +36,8 @@ object InAppNotificationBuilder {
         savedListingIds: Set<String>,
         followedSellerIds: Set<String>,
         verificationRequests: List<VerificationRequest>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        prefs: NotificationPrefs = NotificationPrefs()
     ): List<InAppNotificationItem> {
         val items = mutableListOf<InAppNotificationItem>()
 
@@ -156,7 +157,9 @@ object InAppNotificationBuilder {
             )
         }
 
-        return items.sortedByDescending { it.timestampMillis }
+        return items
+            .filter { prefs.allowsKind(it.kind) }
+            .sortedByDescending { it.timestampMillis }
     }
 
     fun unreadCount(items: List<InAppNotificationItem>, lastSeenMillis: Long): Int {

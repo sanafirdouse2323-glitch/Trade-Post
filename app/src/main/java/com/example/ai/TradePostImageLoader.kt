@@ -13,8 +13,12 @@ import coil.fetch.SourceResult
 import coil.key.Keyer
 import coil.memory.MemoryCache
 import coil.request.Options
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okio.Buffer
+import java.io.File
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -46,6 +50,57 @@ object TradePostImageLoader {
             .crossfade(true)
             .build()
         Coil.setImageLoader(loader)
+    }
+
+    private const val DISK_CACHE_DIR_NAME = "coil_media_cache"
+
+    suspend fun estimateCacheSizeBytes(context: Context): Long = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val diskBytes = directorySizeBytes(File(appContext.cacheDir, DISK_CACHE_DIR_NAME))
+        val memoryBytes = runCatching { Coil.imageLoader(appContext).memoryCache?.size?.toLong() ?: 0L }
+            .getOrDefault(0L)
+        diskBytes + memoryBytes
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    suspend fun clearCaches(context: Context): Long = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val before = estimateCacheSizeBytes(appContext)
+        runCatching {
+            val loader = Coil.imageLoader(appContext)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        runCatching {
+            val dir = File(appContext.cacheDir, DISK_CACHE_DIR_NAME)
+            if (dir.exists()) {
+                dir.listFiles()?.forEach { child ->
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+        }
+        val after = directorySizeBytes(File(appContext.cacheDir, DISK_CACHE_DIR_NAME))
+        (before - after).coerceAtLeast(0L)
+    }
+
+    fun formatByteSize(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        return when {
+            safe < 1024L -> "$safe B"
+            safe < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", safe / 1024.0)
+            else -> String.format(Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
+        }
+    }
+
+    private fun directorySizeBytes(dir: File): Long {
+        if (!dir.exists()) return 0L
+        var total = 0L
+        dir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                total += runCatching { file.length() }.getOrDefault(0L)
+            }
+        }
+        return total
     }
 }
 
