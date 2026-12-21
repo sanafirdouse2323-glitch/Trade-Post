@@ -497,6 +497,10 @@ fun TradePostApp(
                                 },
                                 onShowUndoSnackbar = ::showUndoSnackbar,
                                 onFabExpandedChange = { isDiscoverFabExpanded = it },
+                                onOpenAdvertise = {
+                                    pendingStudioInitialTab = 3
+                                    navigateToTopTab(TradePostDestinations.STUDIO)
+                                },
                                 onNavigateSingleTop = ::navigateSingleTop
                             )
                         }
@@ -712,7 +716,10 @@ fun TradePostApp(
     }
 
     if (hasSeenOnboarding == false) {
-        OnboardingTourDialog(onDismiss = { viewModel.completeOnboarding() })
+        OnboardingTourDialog(
+            onDismiss = { viewModel.completeOnboarding() },
+            reducedMotion = reducedMotion
+        )
     }
 
     if (showNotificationCenter) {

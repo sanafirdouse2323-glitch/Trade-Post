@@ -220,10 +220,14 @@ fun DiscoverScreen(
     dataSaverEnabled: Boolean = false,
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {},
-    onFabExpandedChange: (Boolean) -> Unit = {}
+    onFabExpandedChange: (Boolean) -> Unit = {},
+    isAdmin: Boolean = false,
+    onOpenAdminAds: () -> Unit = {},
+    onOpenAdvertise: () -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
+    var emptyAdSlotDismissed by rememberSaveable { mutableStateOf(false) }
     var activeFeedTab by rememberSaveable { mutableStateOf(HomeFeedTab.ALL) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -781,31 +785,63 @@ fun DiscoverScreen(
             if (selectedCategoryId != null) {
                 categoryBannerCampaign?.let { campaign ->
                     item(key = "category_ad_banner_" + campaign.id) {
-                        AdvertisingCampaignBanner(
-                            campaign = campaign,
-                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
-                            onClick = { openAdvertisingDestination(campaign) }
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (isAdmin) {
+                                SponsoredAdHeaderBar(
+                                    isAdmin = true,
+                                    caption = "Active ad",
+                                    onOpenAdminAds = onOpenAdminAds,
+                                    onOpenAdvertise = onOpenAdvertise
+                                )
+                            }
+                            AdvertisingCampaignBanner(
+                                campaign = campaign,
+                                onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                                onClick = { openAdvertisingDestination(campaign) }
+                            )
+                        }
                     }
                 }
             } else {
-                homepageHeroCampaign?.let { campaign ->
-                    item(key = "homepage_hero_ad_" + campaign.id) {
-                        AdvertisingCampaignBanner(
-                            campaign = campaign,
-                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
-                            onClick = { openAdvertisingDestination(campaign) }
+                val hasLiveHomepageAd = homepageHeroCampaign != null || homepageSponsoredCampaign != null
+                if (hasLiveHomepageAd) {
+                    item(key = "homepage_ad_header") {
+                        SponsoredAdHeaderBar(
+                            isAdmin = isAdmin,
+                            caption = "Active ad",
+                            onOpenAdminAds = onOpenAdminAds,
+                            onOpenAdvertise = onOpenAdvertise
                         )
                     }
-                }
-                homepageSponsoredCampaign?.let { campaign ->
-                    item(key = "homepage_sponsored_ad_" + campaign.id) {
-                        AdvertisingCampaignBanner(
-                            campaign = campaign,
-                            compact = true,
-                            onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
-                            onClick = { openAdvertisingDestination(campaign) }
-                        )
+                    homepageHeroCampaign?.let { campaign ->
+                        item(key = "homepage_hero_ad_" + campaign.id) {
+                            AdvertisingCampaignBanner(
+                                campaign = campaign,
+                                onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                                onClick = { openAdvertisingDestination(campaign) }
+                            )
+                        }
+                    }
+                    homepageSponsoredCampaign?.let { campaign ->
+                        item(key = "homepage_sponsored_ad_" + campaign.id) {
+                            AdvertisingCampaignBanner(
+                                campaign = campaign,
+                                compact = true,
+                                onWhyThisAdClick = { onOpenEuCompliance(EuPolicySection.DSA_CENTER) },
+                                onClick = { openAdvertisingDestination(campaign) }
+                            )
+                        }
+                    }
+                } else if (activeFilterCount == 0 && filterState.query.isBlank()) {
+                    item(key = "homepage_empty_ad_slot") {
+                        androidx.compose.animation.AnimatedVisibility(visible = !emptyAdSlotDismissed) {
+                            EmptySponsoredAdSlot(
+                                isAdmin = isAdmin,
+                                onOpenAdminAds = onOpenAdminAds,
+                                onOpenAdvertise = onOpenAdvertise,
+                                onDismiss = { emptyAdSlotDismissed = true }
+                            )
+                        }
                     }
                 }
             }

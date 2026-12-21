@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,8 +31,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -101,34 +112,58 @@ fun OfflineStatusBanner(
 private data class OnboardingPage(
     val icon: ImageVector,
     val title: String,
-    val body: String
+    val body: String,
+    val highlights: List<String> = emptyList()
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingTourDialog(
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    reducedMotion: Boolean = false
 ) {
     val pages = remember {
         listOf(
             OnboardingPage(
+                icon = Icons.Filled.Explore,
+                title = "Welcome & Browse Nearby",
+                body = "Explore local listings by category, search, saved searches, distance radius, and collapsible Quick filters — switch smoothly between list and grid views.",
+                highlights = listOf("Discover", "Saved Searches", "Quick Filters")
+            ),
+            OnboardingPage(
+                icon = Icons.Filled.AddCircleOutline,
+                title = "Post in Seconds",
+                body = "Start with Quick Listing for a fast one-screen post, or jump into Full Wizard for specs, safe-zone, carryability, drafts, Boost, and batch Snap & Split.",
+                highlights = listOf("Quick Listing", "Full Wizard", "Snap & Split")
+            ),
+            OnboardingPage(
+                icon = Icons.Filled.AutoAwesome,
+                title = "Quiet Smart Helpers",
+                body = "Helpful built-in assistance sits right inside your tools when you need it — photo auto-fill, condition checks, fair-price hints, and message translation — never popping out or getting in your way.",
+                highlights = listOf("Photo Auto-Fill", "Price Hints", "Translation")
+            ),
+            OnboardingPage(
+                icon = Icons.AutoMirrored.Filled.Chat,
+                title = "Chat, Offers & Safe-Meetup",
+                body = "Message sellers, send offers or bundles, control message and offer alerts separately, and confirm in-person handovers with a 4-digit PIN at public Safe-Meetup Zones.",
+                highlights = listOf("Offers & Bundles", "Separate Alerts", "4-Digit PIN")
+            ),
+            OnboardingPage(
+                icon = Icons.Filled.Storefront,
+                title = "Seller Studio & Storefronts",
+                body = "Manage My Listings with status filters, Away Mode, and one-tap 30-day Relist. Track Saved Listings, Reviews, Boost Credits, and your local Business Page.",
+                highlights = listOf("My Listings", "Relist (30d)", "Business Page")
+            ),
+            OnboardingPage(
                 icon = Icons.Filled.Shield,
-                title = "Safe-Meetup Pay on Pickup",
-                body = "Inspect items in person at public Safe-Meetup Zones and confirm handover with a 4-digit PIN. Never send blind transfers."
-            ),
-            OnboardingPage(
-                icon = Icons.Filled.LocationOn,
-                title = "Neighborhood Privacy Built In",
-                body = "Your exact address stays private on listings — buyers see only an approximate area until you agree to meet."
-            ),
-            OnboardingPage(
-                icon = Icons.Filled.Security,
-                title = "Smart Scam Shield",
-                body = "Suspicious links, wire-transfer requests, and pre-viewing deposit scams are flagged automatically in chat and listings."
+                title = "Privacy, Safety & Controls",
+                body = "Exact addresses stay private, automatic scam alerts protect chats, and Settings lets you adjust region, currency, theme, legal/data export, and Replay Tour anytime.",
+                highlights = listOf("Scam Shield", "Privacy", "Regional Controls")
             )
         )
     }
     var pageIndex by remember { mutableIntStateOf(0) }
-    val page = pages[pageIndex]
+    val isFirst = pageIndex == 0
     val isLast = pageIndex == pages.lastIndex
 
     AlertDialog(
@@ -137,29 +172,72 @@ fun OnboardingTourDialog(
         title = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = page.icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(28.dp)
+                    Text(
+                        text = "${pageIndex + 1} of ${pages.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("onboarding_step_label")
                     )
+                    if (!isLast) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("onboarding_skip_button")
+                        ) {
+                            Text("Skip")
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(48.dp))
+                    }
                 }
-                Text(
-                    text = page.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
+                AnimatedContent(
+                    targetState = pageIndex,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            val dir = if (targetState > initialState) 1 else -1
+                            (slideInHorizontally(tween(220)) { it / 4 * dir } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(220)) { -it / 4 * dir } + fadeOut(tween(160)))
+                        }
+                    },
+                    label = "onboarding_header"
+                ) { idx ->
+                    val current = pages[idx]
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                        ) {
+                            Icon(
+                                imageVector = current.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Text(
+                            text = current.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
         },
         text = {
@@ -168,22 +246,68 @@ fun OnboardingTourDialog(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = page.body,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+                AnimatedContent(
+                    targetState = pageIndex,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            fadeIn(tween(200)) togetherWith fadeOut(tween(160))
+                        }
+                    },
+                    label = "onboarding_body"
+                ) { idx ->
+                    val current = pages[idx]
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = current.body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        if (current.highlights.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                current.highlights.forEach { label ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     pages.indices.forEach { idx ->
                         val active = idx == pageIndex
+                        val pillWidth by animateDpAsState(
+                            targetValue = if (active) 22.dp else 6.dp,
+                            animationSpec = tween(if (reducedMotion) 0 else 200),
+                            label = "onboarding_dot_$idx"
+                        )
                         Box(
                             modifier = Modifier
                                 .height(6.dp)
-                                .width(if (active) 20.dp else 6.dp)
+                                .width(pillWidth)
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (active) MaterialTheme.colorScheme.primary
@@ -195,11 +319,13 @@ fun OnboardingTourDialog(
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("onboarding_skip_button")
-            ) {
-                Text("Skip")
+            if (!isFirst) {
+                TextButton(
+                    onClick = { pageIndex -= 1 },
+                    modifier = Modifier.testTag("onboarding_back_button")
+                ) {
+                    Text("Back")
+                }
             }
         },
         confirmButton = {

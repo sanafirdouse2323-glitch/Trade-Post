@@ -62,6 +62,7 @@ internal fun DiscoverRoute(
     onOpenNotifications: () -> Unit = {},
     onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> },
     onFabExpandedChange: (Boolean) -> Unit = {},
+    onOpenAdvertise: () -> Unit = {},
     onNavigateSingleTop: (String) -> Unit
 ) {
     val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
@@ -92,6 +93,7 @@ internal fun DiscoverRoute(
     val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
     val dataSaverEnabled by viewModel.dataSaverEnabled.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
 
     DiscoverScreen(
         listingsState = filteredListingsState,
@@ -187,7 +189,12 @@ internal fun DiscoverRoute(
         dataSaverEnabled = dataSaverEnabled,
         isRefreshing = isRefreshing,
         onRefresh = viewModel::refreshMarketplaceData,
-        onFabExpandedChange = onFabExpandedChange
+        onFabExpandedChange = onFabExpandedChange,
+        isAdmin = isAdmin,
+        onOpenAdminAds = {
+            onNavigateSingleTop(TradePostDestinations.adminConsole(AdminConsoleTab.ADS))
+        },
+        onOpenAdvertise = onOpenAdvertise
     )
 }
 

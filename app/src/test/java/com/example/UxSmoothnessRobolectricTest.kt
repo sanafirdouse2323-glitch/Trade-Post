@@ -18,6 +18,7 @@ import com.example.model.ListingStatus
 import com.example.model.NotificationKind
 import com.example.model.NotificationPrefs
 import com.example.model.PriceType
+import com.example.ui.components.OnboardingTourDialog
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.PostListingScreen
@@ -324,5 +325,113 @@ class UxSmoothnessRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_favourite_button").assertIsDisplayed()
         composeRule.onAllNodesWithTag("inline_favourite_button").assertCountEquals(0)
+    }
+
+    @Test
+    fun `onboarding tour covers all 6 pages with back and skip`() {
+        var dismissedCount = 0
+        composeRule.setContent {
+            TradePostTheme {
+                OnboardingTourDialog(
+                    onDismiss = { dismissedCount++ },
+                    reducedMotion = true
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_tour_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("1 of 6")
+        composeRule.onNodeWithTag("onboarding_skip_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("onboarding_back_button").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("onboarding_next_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("2 of 6")
+        composeRule.onNodeWithTag("onboarding_back_button").assertIsDisplayed()
+
+        // Step to Quiet Smart Helpers page (page 3) and verify subtle copy
+        composeRule.onNodeWithTag("onboarding_next_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("3 of 6")
+        composeRule.onNodeWithText("Quiet Smart Helpers").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("onboarding_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("2 of 6")
+
+        composeRule.onNodeWithTag("onboarding_skip_button").performClick()
+        assertEquals(1, dismissedCount)
+    }
+
+    @Test
+    fun `discover empty ad slot gates app admin button and dismisses cleanly`() {
+        var adminOpened = 0
+        var advertiseOpened = 0
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "admin_user",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    isAdmin = true,
+                    onOpenAdminAds = { adminOpened++ },
+                    onOpenAdvertise = { advertiseOpened++ }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("empty_sponsored_ad_slot").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_ad_admin_button").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(1, adminOpened)
+
+        composeRule.onNodeWithTag("empty_ad_book_button").performScrollTo().performClick()
+        assertEquals(1, advertiseOpened)
+
+        composeRule.onNodeWithTag("empty_ad_dismiss_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("empty_sponsored_ad_slot").assertCountEquals(0)
+    }
+
+    @Test
+    fun `discover empty ad slot hides app admin control for regular users`() {
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "regular_user",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    isAdmin = false
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("empty_sponsored_ad_slot").performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithTag("discover_ad_admin_button").assertCountEquals(0)
+        composeRule.onNodeWithTag("discover_ad_advertise_top_button").performScrollTo().assertIsDisplayed()
     }
 }
