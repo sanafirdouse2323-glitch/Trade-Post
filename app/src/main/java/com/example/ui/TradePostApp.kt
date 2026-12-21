@@ -122,6 +122,8 @@ fun TradePostApp(
     isCloudSignedIn: Boolean,
     pendingDeepLinkListingKey: String? = null,
     onConsumeDeepLink: () -> Unit = {},
+    pendingDeepLinkBusinessSlug: String? = null,
+    onConsumeBusinessDeepLink: () -> Unit = {},
     pendingShortcutAction: String? = null,
     onConsumeShortcutAction: () -> Unit = {}
 ) {
@@ -177,6 +179,7 @@ fun TradePostApp(
     val totalUnreadMessagesCount by viewModel.totalUnreadMessagesCount.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
+    val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
     val hasSeenOnboarding by viewModel.hasSeenOnboarding.collectAsStateWithLifecycle()
     val inAppNotifications by viewModel.inAppNotifications.collectAsStateWithLifecycle()
     val unreadNotificationsCount by viewModel.unreadNotificationsCount.collectAsStateWithLifecycle()
@@ -303,6 +306,24 @@ fun TradePostApp(
         val targetId = matched?.id ?: rawKey
         navigateSingleTop(TradePostDestinations.listingDetail(targetId))
         onConsumeDeepLink()
+    }
+
+    // Handle incoming QR / App Link directly to the business storefront screen
+    LaunchedEffect(pendingDeepLinkBusinessSlug, activeBusinessesState) {
+        val rawSlug = pendingDeepLinkBusinessSlug?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val loaded = (activeBusinessesState as? UiState.Success)?.data
+        if (loaded == null && activeBusinessesState is UiState.Loading) {
+            return@LaunchedEffect
+        }
+        val matched = loaded?.firstOrNull {
+            it.id == rawSlug || it.seoSlug.equals(rawSlug, ignoreCase = true)
+        }
+        if (matched != null) {
+            navigateSingleTop(TradePostDestinations.storefront(matched.ownerId, matched.id))
+        } else {
+            snackbarHostState.showSnackbar("Storefront not found or currently inactive.")
+        }
+        onConsumeBusinessDeepLink()
     }
 
     // Handle Android home-screen App Shortcuts (Post Ad, Messages, Saved)

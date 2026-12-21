@@ -560,6 +560,8 @@ internal fun AdminCampaignCard(
     onVerifyPayment: (String) -> Unit,
     onPublish: (String) -> Unit,
     onRequestPause: (AdvertisingCampaign) -> Unit,
+    onResume: (String) -> Unit = {},
+    onComplete: (String) -> Unit = {},
     onRequestReject: (AdvertisingCampaign) -> Unit
 ) {
     var quoteText by remember(campaign.id, campaign.quotedPrice) {
@@ -573,7 +575,7 @@ internal fun AdminCampaignCard(
     var adminNote by remember(campaign.id, campaign.adminNotes) { mutableStateOf(campaign.adminNotes) }
     val campaignCurrency = campaign.countryCode.takeIf { it.isNotBlank() }
         ?.let { MarketplaceRegions.currencyCodeForCountry(it) } ?: activeCurrency
-    val safeImage = isSafeHttpsUrl(campaign.imageUrl)
+    val safeImage = isSafeAdImageRef(campaign.imageUrl)
     val safeDest = isSafeHttpsUrl(campaign.destinationUrl)
 
     Surface(
@@ -728,6 +730,10 @@ internal fun AdminCampaignCard(
                         Text("Publish Live")
                     }
                 }
+                val nowMillis = System.currentTimeMillis()
+                val endAtMillis = campaign.endAt?.toDate()?.time
+                val hasRemainingRunTime = endAtMillis != null && endAtMillis > nowMillis
+                val hasEnded = endAtMillis != null && endAtMillis <= nowMillis
                 if (campaign.status == AdCampaignStatus.LIVE.name) {
                     OutlinedButton(onClick = { onRequestPause(campaign) }, enabled = !isBusy) {
                         Icon(Icons.Filled.PauseCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -735,7 +741,32 @@ internal fun AdminCampaignCard(
                         Text("Pause")
                     }
                 }
+                if (campaign.status == AdCampaignStatus.PAUSED.name &&
+                    campaign.paymentStatus == AdPaymentStatus.VERIFIED.name &&
+                    campaign.quotedPrice > 0.0 &&
+                    hasRemainingRunTime
+                ) {
+                    Button(
+                        onClick = { onResume(campaign.id) },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("admin_ad_resume_${campaign.id}")
+                    ) {
+                        Text("Resume Live")
+                    }
+                }
+                if ((campaign.status == AdCampaignStatus.LIVE.name || campaign.status == AdCampaignStatus.PAUSED.name) &&
+                    hasEnded
+                ) {
+                    OutlinedButton(
+                        onClick = { onComplete(campaign.id) },
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("admin_ad_complete_${campaign.id}")
+                    ) {
+                        Text("Mark Completed")
+                    }
+                }
                 if (campaign.status != AdCampaignStatus.LIVE.name &&
+                    campaign.status != AdCampaignStatus.PAUSED.name &&
                     campaign.status != AdCampaignStatus.COMPLETED.name &&
                     campaign.status != AdCampaignStatus.REJECTED.name &&
                     campaign.paymentStatus != AdPaymentStatus.VERIFIED.name
@@ -756,7 +787,7 @@ internal fun AdminActionConfirmDialog(
     onConfirmReport: (SafetyReport, ListingStatus?, String, String) -> Unit,
     onConfirmVerification: (VerificationRequest, Boolean, String) -> Unit,
     onConfirmDispute: (EscrowOrder, EscrowStatus, String) -> Unit,
-    onConfirmPauseAd: (AdvertisingCampaign) -> Unit,
+    onConfirmPauseAd: (AdvertisingCampaign, String) -> Unit,
     onConfirmRejectAd: (AdvertisingCampaign, String) -> Unit
 ) {
     val templates = when (state) {
@@ -836,7 +867,7 @@ internal fun AdminActionConfirmDialog(
                         is AdminActionDialogState.DisputeResolution ->
                             onConfirmDispute(state.order, state.nextStatus, clean)
                         is AdminActionDialogState.AdPause ->
-                            onConfirmPauseAd(state.campaign)
+                            onConfirmPauseAd(state.campaign, clean)
                         is AdminActionDialogState.AdReject ->
                             onConfirmRejectAd(state.campaign, clean)
                     }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingDeepLinkListingKey = MutableStateFlow<String?>(null)
+    private val pendingDeepLinkBusinessSlug = MutableStateFlow<String?>(null)
     private val pendingShortcutAction = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
             val deepLinkKey by pendingDeepLinkListingKey.collectAsStateWithLifecycle()
+            val deepLinkBusinessSlug by pendingDeepLinkBusinessSlug.collectAsStateWithLifecycle()
             val shortcutAction by pendingShortcutAction.collectAsStateWithLifecycle()
             val cardDensity = CardDensity.fromStored(prefs.cardDensityName)
             TradePostTheme(
@@ -64,6 +66,8 @@ class MainActivity : ComponentActivity() {
                 AppContent(
                     pendingDeepLinkListingKey = deepLinkKey,
                     onConsumeDeepLink = { pendingDeepLinkListingKey.value = null },
+                    pendingDeepLinkBusinessSlug = deepLinkBusinessSlug,
+                    onConsumeBusinessDeepLink = { pendingDeepLinkBusinessSlug.value = null },
                     pendingShortcutAction = shortcutAction,
                     onConsumeShortcutAction = { pendingShortcutAction.value = null }
                 )
@@ -92,6 +96,11 @@ class MainActivity : ComponentActivity() {
         val key = ListingDeepLinkParser.parseListingKey(intent.dataString)
         if (!key.isNullOrBlank()) {
             pendingDeepLinkListingKey.value = key
+            return
+        }
+        val businessSlug = ListingDeepLinkParser.parseBusinessSlug(intent.dataString)
+        if (!businessSlug.isNullOrBlank()) {
+            pendingDeepLinkBusinessSlug.value = businessSlug
         }
     }
 }
@@ -100,6 +109,8 @@ class MainActivity : ComponentActivity() {
 fun AppContent(
     pendingDeepLinkListingKey: String? = null,
     onConsumeDeepLink: () -> Unit = {},
+    pendingDeepLinkBusinessSlug: String? = null,
+    onConsumeBusinessDeepLink: () -> Unit = {},
     pendingShortcutAction: String? = null,
     onConsumeShortcutAction: () -> Unit = {}
 ) {
@@ -138,6 +149,8 @@ fun AppContent(
             isCloudSignedIn = isCloudSignedIn,
             pendingDeepLinkListingKey = pendingDeepLinkListingKey,
             onConsumeDeepLink = onConsumeDeepLink,
+            pendingDeepLinkBusinessSlug = pendingDeepLinkBusinessSlug,
+            onConsumeBusinessDeepLink = onConsumeBusinessDeepLink,
             pendingShortcutAction = pendingShortcutAction,
             onConsumeShortcutAction = onConsumeShortcutAction
         )

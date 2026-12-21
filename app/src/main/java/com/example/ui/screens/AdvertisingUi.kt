@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,12 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,16 +39,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.ai.MediaPickerUtils
+import kotlinx.coroutines.launch
 import com.example.model.AdCampaignDraft
 import com.example.model.AdCampaignStatus
 import com.example.model.AdPaymentStatus
@@ -299,11 +309,37 @@ internal fun SellerStudioAdvertisingSection(
     var headline by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var imageUrl by rememberSaveable { mutableStateOf("") }
+    var isEncodingBanner by remember { mutableStateOf(false) }
+    var bannerPickerError by remember { mutableStateOf<String?>(null) }
     var destinationUrl by rememberSaveable { mutableStateOf("") }
     var selectedPlacements by remember { mutableStateOf(setOf(AdPlacement.HOMEPAGE_HERO.name)) }
     var selectedCategories by remember { mutableStateOf(emptySet<String>()) }
     var durationDays by rememberSaveable { mutableIntStateOf(7) }
     val categories = remember { MarketplaceCategories.categories }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bannerPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isEncodingBanner = true
+        bannerPickerError = null
+        scope.launch {
+            MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri, isCoverThumbnail = false)
+                .onSuccess { encoded ->
+                    if (isSafeAdImageRef(encoded)) {
+                        imageUrl = encoded
+                    } else {
+                        bannerPickerError = "Selected banner exceeds the safe upload size limit. Please choose a smaller image."
+                    }
+                }
+                .onFailure { err ->
+                    bannerPickerError = err.message ?: "Could not load selected banner image."
+                }
+            isEncodingBanner = false
+        }
+    }
+    val hasValidBannerImage = isSafeAdImageRef(imageUrl)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Advertise on LocalTrust", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -320,10 +356,74 @@ internal fun SellerStudioAdvertisingSection(
                 label = { Text("Advertisement headline") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(value = description, onValueChange = { description = it.take(300) },
                 label = { Text("Short description") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-            OutlinedTextField(value = imageUrl, onValueChange = { imageUrl = it.trim().take(2048) },
-                label = { Text("Banner image URL (HTTPS)") },
-                supportingText = { Text("Use a public HTTPS image URL. Direct in-app image upload is not part of this first version.") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            bannerPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        enabled = !isEncodingBanner && !isBusy,
+                        modifier = Modifier.testTag("ad_upload_banner_button")
+                    ) {
+                        if (isEncodingBanner) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isEncodingBanner) "Optimizing..." else "Upload Banner Photo")
+                    }
+                    if (imageUrl.isNotBlank()) {
+                        TextButton(
+                            onClick = { imageUrl = ""; bannerPickerError = null },
+                            modifier = Modifier.testTag("ad_clear_banner_button")
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                }
+                if (bannerPickerError != null) {
+                    Text(
+                        text = bannerPickerError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (hasValidBannerImage) {
+                    AsyncImage(
+                        model = imageUrl.trim(),
+                        contentDescription = "Uploaded banner preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(130.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .testTag("ad_banner_preview")
+                    )
+                }
+                val isUploadedDataUri = imageUrl.startsWith("data:image/", ignoreCase = true)
+                OutlinedTextField(
+                    value = if (isUploadedDataUri) "Uploaded photo attached" else imageUrl,
+                    onValueChange = { if (!isUploadedDataUri) imageUrl = it.trim().take(2048) },
+                    readOnly = isUploadedDataUri,
+                    label = { Text("Or paste banner image URL (HTTPS)") },
+                    supportingText = {
+                        Text(
+                            if (isUploadedDataUri) "Compressed WebP banner ready. Tap Clear to switch image."
+                            else "Upload directly from your phone or paste a public HTTPS banner URL."
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+            }
             OutlinedTextField(value = destinationUrl, onValueChange = { destinationUrl = it.trim().take(2048) },
                 label = { Text("Advert destination URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
 
@@ -355,7 +455,7 @@ internal fun SellerStudioAdvertisingSection(
                         label = { Text(if (days == 1) "1 day" else days.toString() + " days") })
                 }
             }
-            Text("An administrator reviews and quotes each request. Digital ad invoices are planned to be collected via Lemon Squeezy (Merchant of Record handling local VAT / sales tax / GST invoicing) once connected; submitting this request does not charge or publish the advert.",
+            Text("An administrator reviews and quotes each request. Digital ad invoices are planned to be collected via Lemon Squeezy (Merchant of Record handling local VAT / sales tax / GST invoicing) once connected; submitting this request does not charge or publish the advertisement.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(
                 onClick = {
@@ -368,9 +468,10 @@ internal fun SellerStudioAdvertisingSection(
                     ))
                     headline = ""; description = ""; imageUrl = ""; destinationUrl = ""
                 },
-                enabled = !isBusy && businessName.trim().length >= 2 && headline.trim().length >= 4 &&
-                    description.trim().length >= 5 && imageUrl.trim().startsWith("https://", true) &&
-                    destinationUrl.trim().startsWith("https://", true) && selectedPlacements.isNotEmpty() &&
+                enabled = !isBusy && !isEncodingBanner && businessName.trim().length >= 2 && headline.trim().length >= 4 &&
+                    description.trim().length >= 5 && hasValidBannerImage &&
+                    destinationUrl.trim().startsWith("https://") && destinationUrl.trim().length in 9..2048 &&
+                    isSafeHttpsUrl(destinationUrl) && selectedPlacements.isNotEmpty() &&
                     (!selectedPlacements.any { it == AdPlacement.CATEGORY_BANNER.name || it == AdPlacement.CATEGORY_FEED.name } ||
                         selectedCategories.isNotEmpty()),
                 modifier = Modifier.fillMaxWidth()

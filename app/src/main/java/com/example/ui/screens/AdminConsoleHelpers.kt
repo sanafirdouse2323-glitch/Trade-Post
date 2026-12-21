@@ -181,6 +181,18 @@ fun isSafeHttpsUrl(rawUrl: String): Boolean {
     }.getOrDefault(false)
 }
 
+fun isSafeAdImageRef(rawRef: String): Boolean {
+    val trimmed = rawRef.trim()
+    if (trimmed.isEmpty() || trimmed.contains(' ')) return false
+    if (trimmed.startsWith("https://") && isSafeHttpsUrl(trimmed) && trimmed.length in 9..2048) {
+        return true
+    }
+    val validPrefix = trimmed.startsWith("data:image/webp;base64,") ||
+        trimmed.startsWith("data:image/jpeg;base64,") ||
+        trimmed.startsWith("data:image/png;base64,")
+    return validPrefix && trimmed.length in 30..140_000
+}
+
 fun formatAdminTimestamp(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return ""
     return SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(date)

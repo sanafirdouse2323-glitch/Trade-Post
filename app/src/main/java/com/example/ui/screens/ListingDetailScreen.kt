@@ -401,7 +401,7 @@ fun ListingDetailScreen(
                             }
                         } else {
                             Text(
-                                "Reserved — this advertisement is not accepting new offers or inquiries.",
+                                "Reserved — this listing is not accepting new offers or inquiries.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)

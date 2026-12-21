@@ -484,7 +484,7 @@ private fun SellerAdManagementItem(
                             enabled = !isBusy,
                             modifier = Modifier.testTag("studio_renew_button_${item.id}")
                         ) {
-                            Text("Renew +30d", style = MaterialTheme.typography.labelSmall)
+                            Text("Relist (30d)", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

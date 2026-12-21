@@ -1110,7 +1110,7 @@ fun DiscoverScreen(
                                 ) {
                                     Text(
                                         text = when (activeFeedTab) {
-                                            HomeFeedTab.RECENT -> "No recent listings. Check All for older advertisements."
+                                            HomeFeedTab.RECENT -> "No recent listings. Check All for older listings."
                                             HomeFeedTab.POPULAR -> "No listings are available to rank yet."
                                             HomeFeedTab.NEARBY -> "No nearby listings are available yet."
                                             HomeFeedTab.ALL -> "No listings match this feed."

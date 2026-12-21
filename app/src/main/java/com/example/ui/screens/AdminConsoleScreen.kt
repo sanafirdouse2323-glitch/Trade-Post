@@ -90,7 +90,9 @@ fun AdminConsoleScreen(
     onQuoteAdvertisingCampaign: (String, Double, String, String) -> Unit,
     onVerifyAdvertisingCampaignPayment: (String) -> Unit,
     onPublishAdvertisingCampaign: (String) -> Unit,
-    onPauseAdvertisingCampaign: (String) -> Unit,
+    onPauseAdvertisingCampaign: (String, String) -> Unit,
+    onResumeAdvertisingCampaign: (String) -> Unit = {},
+    onCompleteAdvertisingCampaign: (String) -> Unit = {},
     onRejectAdvertisingCampaign: (String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -457,7 +459,7 @@ fun AdminConsoleScreen(
                             AdminConsoleTab.ADS -> {
                                 item {
                                     Text(
-                                        text = "Confirm payments only after verifying actual funds in your approved payment channel. Previews load https:// links only.",
+                                        text = "Confirm payments only after verifying actual funds in your approved payment channel. Previews support uploaded banner photos and https:// links.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -489,17 +491,16 @@ fun AdminConsoleScreen(
                                             },
                                             onQuote = { id, amt, cur, note ->
                                                 onQuoteAdvertisingCampaign(id, amt, cur, note)
-                                                showFeedback("Quote submitted ($amt $cur).")
                                             },
                                             onVerifyPayment = { id ->
                                                 onVerifyAdvertisingCampaignPayment(id)
-                                                showFeedback("Payment marked verified.")
                                             },
                                             onPublish = { id ->
                                                 onPublishAdvertisingCampaign(id)
-                                                showFeedback("Campaign published live.")
                                             },
                                             onRequestPause = { dialogState = AdminActionDialogState.AdPause(it) },
+                                            onResume = { id -> onResumeAdvertisingCampaign(id) },
+                                            onComplete = { id -> onCompleteAdvertisingCampaign(id) },
                                             onRequestReject = { dialogState = AdminActionDialogState.AdReject(it) }
                                         )
                                     }
@@ -520,31 +521,25 @@ fun AdminConsoleScreen(
                 dialogState = null
                 if (listingStatus != null && report.targetId.isNotBlank()) {
                     onModerateReportedListing(report.targetId, listingStatus, report.id, note)
-                    showFeedback("Listing set to ${listingStatus.label}.")
                 } else {
                     onReviewSafetyReport(report.id, nextStatus, note)
-                    showFeedback("Report marked $nextStatus.")
                 }
             },
             onConfirmVerification = { req, approve, note ->
                 dialogState = null
                 onReviewVerificationRequest(req, approve, note)
-                showFeedback(if (approve) "Verification approved." else "Verification rejected.")
             },
             onConfirmDispute = { order, nextStatus, note ->
                 dialogState = null
                 onResolveDisputedOrder(order, nextStatus, note)
-                showFeedback("Dispute resolved as ${nextStatus.label}.")
             },
-            onConfirmPauseAd = { campaign ->
+            onConfirmPauseAd = { campaign, note ->
                 dialogState = null
-                onPauseAdvertisingCampaign(campaign.id)
-                showFeedback("Campaign paused.")
+                onPauseAdvertisingCampaign(campaign.id, note)
             },
             onConfirmRejectAd = { campaign, note ->
                 dialogState = null
                 onRejectAdvertisingCampaign(campaign.id, note)
-                showFeedback("Campaign rejected.")
             }
         )
     }

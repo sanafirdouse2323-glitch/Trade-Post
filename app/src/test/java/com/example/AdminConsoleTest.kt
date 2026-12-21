@@ -19,6 +19,7 @@ import com.example.ui.screens.filterAdminDisputes
 import com.example.ui.screens.filterAdminReports
 import com.example.ui.screens.filterAdminVerifications
 import com.example.ui.screens.formatAdminWaitingAge
+import com.example.ui.screens.isSafeAdImageRef
 import com.example.ui.screens.isSafeHttpsUrl
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
@@ -149,5 +150,30 @@ class AdminConsoleTest {
         assertEquals("Waiting 15m", formatAdminWaitingAge(Timestamp((nowMs - 15 * 60_000L) / 1000L, 0), nowMs))
         assertEquals("Waiting 5h", formatAdminWaitingAge(Timestamp((nowMs - 5 * 3_600_000L) / 1000L, 0), nowMs))
         assertEquals("Waiting 3d", formatAdminWaitingAge(Timestamp((nowMs - 3 * 86_400_000L) / 1000L, 0), nowMs))
+    }
+
+    @Test
+    fun isSafeAdImageRefMatchesHttpsAndDataUriRules() {
+        val validWebp = "data:image/webp;base64," + "A".repeat(20)
+        val validJpeg = "data:image/jpeg;base64," + "B".repeat(20)
+        val validPng = "data:image/png;base64," + "C".repeat(20)
+        val maxDataUri = "data:image/webp;base64," + "A".repeat(140_000 - "data:image/webp;base64,".length)
+        val tooLongDataUri = "data:image/webp;base64," + "A".repeat(140_001 - "data:image/webp;base64,".length)
+
+        assertTrue(isSafeAdImageRef("https://cdn.example.com/ad.webp"))
+        assertTrue(isSafeAdImageRef(validWebp))
+        assertTrue(isSafeAdImageRef(validJpeg))
+        assertTrue(isSafeAdImageRef(validPng))
+        assertTrue(isSafeAdImageRef(maxDataUri))
+
+        assertFalse(isSafeAdImageRef(""))
+        assertFalse(isSafeAdImageRef("http://cdn.example.com/ad.webp"))
+        assertFalse(isSafeAdImageRef("HTTPS://cdn.example.com/ad.webp"))
+        assertFalse(isSafeAdImageRef("https://cdn.example.com/ad banner.webp"))
+        assertFalse(isSafeAdImageRef("https://"))
+        assertFalse(isSafeAdImageRef("data:image/svg+xml;base64," + "A".repeat(20)))
+        assertFalse(isSafeAdImageRef("data:image/webp;base64,short"))
+        assertFalse(isSafeAdImageRef("data:image/webp;base64," + "A".repeat(20) + " B"))
+        assertFalse(isSafeAdImageRef(tooLongDataUri))
     }
 }

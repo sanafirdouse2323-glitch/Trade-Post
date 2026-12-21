@@ -99,7 +99,13 @@ interface MarketplaceDataSource {
     suspend fun publishAdvertisingCampaign(campaignId: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Administrator privileges required."))
 
-    suspend fun pauseAdvertisingCampaign(campaignId: String): Result<Unit> =
+    suspend fun pauseAdvertisingCampaign(campaignId: String, adminNotes: String = ""): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun resumeAdvertisingCampaign(campaignId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Administrator privileges required."))
+
+    suspend fun completeAdvertisingCampaign(campaignId: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Administrator privileges required."))
 
     suspend fun rejectAdvertisingCampaign(campaignId: String, adminNotes: String): Result<Unit> =

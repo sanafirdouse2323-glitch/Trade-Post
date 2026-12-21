@@ -38,6 +38,22 @@ class ProductionUpgradesTest {
     }
 
     @Test
+    fun deepLinkParser_businessSlugAcceptsValidUrlsAndRejectsUnsafeOnes() {
+        assertEquals("green-bakery", ListingDeepLinkParser.parseBusinessSlug("https://localtrust.app/b/green-bakery"))
+        assertEquals("studio_99", ListingDeepLinkParser.parseBusinessSlug("https://www.localtrust.app/b/studio_99?src=qr"))
+        assertEquals("bike-shop", ListingDeepLinkParser.parseBusinessSlug("localtrust://b/bike-shop"))
+
+        // Cross-prefix and unsafe rejections
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("https://localtrust.app/l/green-bakery"))
+        assertNull(ListingDeepLinkParser.parseListingKey("https://localtrust.app/b/green-bakery"))
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("https://evil.example.com/b/green-bakery"))
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("http://localtrust.app/b/green-bakery"))
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("https://localtrust.app/b/../../admin"))
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("https://localtrust.app/b/"))
+        assertNull(ListingDeepLinkParser.parseBusinessSlug("https://localtrust.app/b/${"b".repeat(129)}"))
+    }
+
+    @Test
     fun meetupScheduleHelper_generatesFutureSlotsAndCheckInTemplates() {
         val now = 1_760_000_000_000L
         val slots = MeetupScheduleHelper.suggestedSlots(now)

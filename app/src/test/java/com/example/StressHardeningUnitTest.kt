@@ -171,11 +171,11 @@ class StressHardeningUnitTest {
             currencyCode = "USD"
         )
         assertTrue(guidance.isReliable)
-        assertNotNull(guidance.lowPrice)
-        assertNotNull(guidance.medianPrice)
-        assertNotNull(guidance.highPrice)
-        assertTrue(guidance.lowPrice!! <= guidance.medianPrice!!)
-        assertTrue(guidance.medianPrice!! <= guidance.highPrice!!)
+        val low = requireNotNull(guidance.lowPrice)
+        val median = requireNotNull(guidance.medianPrice)
+        val high = requireNotNull(guidance.highPrice)
+        assertTrue(low <= median)
+        assertTrue(median <= high)
     }
 
     @Test

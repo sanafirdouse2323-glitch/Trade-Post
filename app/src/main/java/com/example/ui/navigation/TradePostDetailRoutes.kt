@@ -270,7 +270,7 @@ internal fun SellerStudioRoute(
         onQuoteAdvertisingCampaign = viewModel::quoteAdvertisingCampaign,
         onVerifyAdvertisingCampaignPayment = viewModel::verifyAdvertisingCampaignPayment,
         onPublishAdvertisingCampaign = viewModel::publishAdvertisingCampaign,
-        onPauseAdvertisingCampaign = viewModel::pauseAdvertisingCampaign,
+        onPauseAdvertisingCampaign = { id -> viewModel.pauseAdvertisingCampaign(id) },
         onRejectAdvertisingCampaign = viewModel::rejectAdvertisingCampaign,
         onModerateReportedListing = viewModel::moderateReportedListing,
         onReplyToReview = { reviewId, replyText ->
@@ -1668,6 +1668,8 @@ internal fun AdminConsoleRoute(
         onVerifyAdvertisingCampaignPayment = viewModel::verifyAdvertisingCampaignPayment,
         onPublishAdvertisingCampaign = viewModel::publishAdvertisingCampaign,
         onPauseAdvertisingCampaign = viewModel::pauseAdvertisingCampaign,
+        onResumeAdvertisingCampaign = viewModel::resumeAdvertisingCampaign,
+        onCompleteAdvertisingCampaign = viewModel::completeAdvertisingCampaign,
         onRejectAdvertisingCampaign = viewModel::rejectAdvertisingCampaign
     )
 }

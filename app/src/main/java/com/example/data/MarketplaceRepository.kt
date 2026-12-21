@@ -534,7 +534,10 @@ class MarketplaceRepository(
             val cleanBusiness = draft.businessName.trim().take(80)
             val cleanHeadline = draft.headline.trim().take(80)
             val cleanDescription = draft.description.trim().take(300)
-            val cleanImage = draft.imageUrl.trim().take(2048)
+            val cleanImage = draft.imageUrl.trim()
+            val isDataImage = cleanImage.startsWith("data:image/webp;base64,") ||
+                cleanImage.startsWith("data:image/jpeg;base64,") ||
+                cleanImage.startsWith("data:image/png;base64,")
             val cleanDestination = draft.destinationUrl.trim().take(2048)
             val validPlacements = draft.placements.distinct().filter { value ->
                 com.example.model.AdPlacement.entries.any { it.name == value }
@@ -544,10 +547,13 @@ class MarketplaceRepository(
             require(cleanBusiness.length >= 2) { "Business name is required." }
             require(cleanHeadline.length >= 4) { "Headline must contain at least 4 characters." }
             require(cleanDescription.length >= 5) { "Description must contain at least 5 characters." }
-            require(cleanImage.startsWith("https://", ignoreCase = true) && !cleanImage.contains(" ")) {
-                "Banner image must be a valid HTTPS URL."
+            require(
+                (cleanImage.startsWith("https://") && !cleanImage.contains(" ") && cleanImage.length in 9..2048) ||
+                    (isDataImage && !cleanImage.contains(" ") && cleanImage.length in 30..140_000)
+            ) {
+                "Upload a banner photo under 100 KB or enter a valid HTTPS image URL."
             }
-            require(cleanDestination.startsWith("https://", ignoreCase = true) && !cleanDestination.contains(" ")) {
+            require(cleanDestination.startsWith("https://") && !cleanDestination.contains(" ") && cleanDestination.length in 9..2048) {
                 "Destination must be a valid HTTPS URL."
             }
             require(validPlacements.isNotEmpty()) { "Select at least one advertising placement." }
@@ -670,14 +676,13 @@ class MarketplaceRepository(
             (snapshot.getDouble("quotedPrice") ?: 0.0) > 0.0
         ) { "Verify payment before publishing this campaign." }
         val days = (snapshot.getLong("requestedDurationDays") ?: 7L).toInt().coerceIn(1, 30)
-        val start = Timestamp.now()
-        val end = Timestamp(Date(start.toDate().time + days.toLong() * 24L * 60L * 60L * 1000L))
+        val end = Timestamp(Date(System.currentTimeMillis() + days.toLong() * 24L * 60L * 60L * 1000L))
         doc.update(
             mapOf(
                 "status" to AdCampaignStatus.LIVE.name,
                 // Remove the private payment instructions/admin note before the document becomes publicly readable.
                 "adminNotes" to "",
-                "startAt" to start,
+                "startAt" to FieldValue.serverTimestamp(),
                 "endAt" to end,
                 "reviewedBy" to uid,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -690,7 +695,7 @@ class MarketplaceRepository(
         Result.failure(e)
     }
 
-    override suspend fun pauseAdvertisingCampaign(campaignId: String): Result<Unit> = try {
+    override suspend fun pauseAdvertisingCampaign(campaignId: String, adminNotes: String): Result<Unit> = try {
         val uid = requireAdvertisingAdmin()
         val doc = db.collection("adCampaigns").document(campaignId)
         val snapshot = doc.get().await()
@@ -700,6 +705,59 @@ class MarketplaceRepository(
         doc.update(
             mapOf(
                 "status" to AdCampaignStatus.PAUSED.name,
+                "adminNotes" to adminNotes.trim().take(400),
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun resumeAdvertisingCampaign(campaignId: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        val endAt = snapshot.getTimestamp("endAt")
+        require(
+            snapshot.exists() &&
+                snapshot.getString("status") == AdCampaignStatus.PAUSED.name &&
+                snapshot.getString("paymentStatus") == AdPaymentStatus.VERIFIED.name &&
+                (snapshot.getDouble("quotedPrice") ?: 0.0) > 0.0 &&
+                endAt != null && endAt.toDate().time > System.currentTimeMillis()
+        ) { "Only verified paused campaigns with remaining run time can be resumed." }
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.LIVE.name,
+                // Clear internal pause notes before returning campaign to public visibility.
+                "adminNotes" to "",
+                "reviewedBy" to uid,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun completeAdvertisingCampaign(campaignId: String): Result<Unit> = try {
+        val uid = requireAdvertisingAdmin()
+        val doc = db.collection("adCampaigns").document(campaignId)
+        val snapshot = doc.get().await()
+        val endAt = snapshot.getTimestamp("endAt")
+        require(
+            snapshot.exists() &&
+                snapshot.getString("status") in listOf(AdCampaignStatus.LIVE.name, AdCampaignStatus.PAUSED.name) &&
+                endAt != null && endAt.toDate().time <= System.currentTimeMillis()
+        ) { "Only ended live or paused campaigns can be marked completed." }
+        doc.update(
+            mapOf(
+                "status" to AdCampaignStatus.COMPLETED.name,
                 "reviewedBy" to uid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )

@@ -566,9 +566,9 @@ service cloud.firestore {
                          get(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits + 1 &&
                        getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.lastGuaranteeRefundListingId == listingId;
 
-      // Seller may manually mark an ACTIVE listing reserved, or release that
-      // manual reservation. No listing content, price, photo, or promotion
-      // fields can be changed while a listing is RESERVED.
+      // Seller may change listing availability status only (reserve/release, pause/resume,
+      // or manually expire). No content, price, photo, or promotion fields can be changed,
+      // and expired/sold listings cannot be reactivated without a full renewal update.
       allow update: if isSignedIn() &&
                        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
                        isValidId(listingId) &&
@@ -576,7 +576,13 @@ service cloud.firestore {
                        ((resource.data.status == 'ACTIVE' &&
                          request.resource.data.status == 'RESERVED' &&
                          isListingUnexpired(resource.data)) ||
-                        (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE')) &&
+                        (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE') ||
+                        (resource.data.status == 'ACTIVE' && request.resource.data.status == 'PAUSED') ||
+                        (resource.data.status == 'PAUSED' &&
+                         request.resource.data.status == 'ACTIVE' &&
+                         isListingUnexpired(resource.data)) ||
+                        (resource.data.status in ['ACTIVE', 'PAUSED'] &&
+                         request.resource.data.status == 'EXPIRED')) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time;
 
@@ -882,7 +888,10 @@ service cloud.firestore {
         incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 80 &&
         incoming().headline is string && incoming().headline.size() >= 4 && incoming().headline.size() <= 80 &&
         incoming().description is string && incoming().description.size() >= 5 && incoming().description.size() <= 300 &&
-        incoming().imageUrl is string && incoming().imageUrl.size() >= 9 && incoming().imageUrl.size() <= 2048 && incoming().imageUrl.matches('^https://[^ ]+') &&
+        incoming().imageUrl is string && (
+          (incoming().imageUrl.size() >= 9 && incoming().imageUrl.size() <= 2048 && incoming().imageUrl.matches('^https://[^ ]+')) ||
+          (incoming().imageUrl.size() >= 30 && incoming().imageUrl.size() <= 140000 && incoming().imageUrl.matches('^data:image/(webp|jpeg|png);base64,[^ ]+'))
+        ) &&
         incoming().destinationUrl is string && incoming().destinationUrl.size() >= 9 && incoming().destinationUrl.size() <= 2048 && incoming().destinationUrl.matches('^https://[^ ]+') &&
         incoming().placements is list && incoming().placements.size() >= 1 && incoming().placements.size() <= 4 &&
         incoming().placements.hasOnly(['HOMEPAGE_HERO', 'HOMEPAGE_SPONSORED', 'CATEGORY_BANNER', 'CATEGORY_FEED']) &&
@@ -918,7 +927,7 @@ service cloud.firestore {
         (incoming().paymentStatus != 'VERIFIED' || existing().paymentStatus == 'VERIFIED' ||
           (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION' && existing().quotedPrice > 0)) &&
         (incoming().status != 'LIVE' ||
-          (incoming().paymentStatus == 'VERIFIED' && incoming().quotedPrice > 0 && incoming().startAt is timestamp && incoming().startAt <= request.time && incoming().endAt is timestamp && incoming().endAt > request.time)) &&
+          (existing().status in ['PAYMENT_PENDING', 'PAUSED'] && incoming().paymentStatus == 'VERIFIED' && incoming().quotedPrice > 0 && incoming().startAt is timestamp && incoming().startAt <= request.time && incoming().endAt is timestamp && incoming().endAt > request.time)) &&
         (incoming().status != 'PAUSED' || existing().status == 'LIVE') &&
         (incoming().status != 'REJECTED' || existing().status == 'SUBMITTED' ||
           (existing().status == 'PAYMENT_PENDING' && existing().paymentStatus == 'AWAITING_MANUAL_CONFIRMATION')) &&

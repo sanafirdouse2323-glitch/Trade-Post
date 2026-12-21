@@ -2525,9 +2525,19 @@ class MarketplaceViewModel(
             repository.publishAdvertisingCampaign(campaignId)
         }
 
-    fun pauseAdvertisingCampaign(campaignId: String) =
+    fun pauseAdvertisingCampaign(campaignId: String, adminNotes: String = "") =
         runAdvertisingAdminAction("Advertising campaign paused.") {
-            repository.pauseAdvertisingCampaign(campaignId)
+            repository.pauseAdvertisingCampaign(campaignId, adminNotes)
+        }
+
+    fun resumeAdvertisingCampaign(campaignId: String) =
+        runAdvertisingAdminAction("Advertising campaign resumed live.") {
+            repository.resumeAdvertisingCampaign(campaignId)
+        }
+
+    fun completeAdvertisingCampaign(campaignId: String) =
+        runAdvertisingAdminAction("Advertising campaign marked completed.") {
+            repository.completeAdvertisingCampaign(campaignId)
         }
 
     fun rejectAdvertisingCampaign(campaignId: String, adminNotes: String) =
