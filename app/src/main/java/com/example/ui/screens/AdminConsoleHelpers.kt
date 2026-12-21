@@ -186,6 +186,23 @@ fun formatAdminTimestamp(timestamp: Timestamp?): String {
     return SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(date)
 }
 
+fun formatAdminWaitingAge(
+    timestamp: Timestamp?,
+    nowMillis: Long = System.currentTimeMillis()
+): String {
+    val createdMillis = timestamp?.toDate()?.time ?: return ""
+    val diffMillis = (nowMillis - createdMillis).coerceAtLeast(0L)
+    val minutes = diffMillis / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        days >= 1L -> "Waiting ${days}d"
+        hours >= 1L -> "Waiting ${hours}h"
+        minutes >= 1L -> "Waiting ${minutes}m"
+        else -> "Just submitted"
+    }
+}
+
 fun computeAdminKpiSummary(
     reports: List<SafetyReport>,
     verifications: List<VerificationRequest>,

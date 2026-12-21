@@ -188,11 +188,23 @@ internal fun AdminReportCard(
                     highlightPositive = report.status.equals("RESOLVED", ignoreCase = true)
                 )
             }
-            Text(
-                text = "${report.targetType} · ${report.reason.replace('_', ' ')}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${report.targetType} · ${report.reason.replace('_', ' ')}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isPending) {
+                    val waitLabel = formatAdminWaitingAge(report.createdAt)
+                    if (waitLabel.isNotBlank()) {
+                        AdminStatusPill(label = waitLabel)
+                    }
+                }
+            }
             Text(
                 text = report.details.ifBlank { "No extra details submitted by reporter." },
                 style = MaterialTheme.typography.bodySmall,
@@ -238,7 +250,7 @@ internal fun AdminReportCard(
                             )
                         },
                         enabled = !isBusy
-                    ) { Text("Pause Ad") }
+                    ) { Text("Pause Listing") }
                     OutlinedButton(
                         onClick = {
                             onRequestAction(
@@ -254,7 +266,7 @@ internal fun AdminReportCard(
                             )
                         },
                         enabled = !isBusy
-                    ) { Text("Expire Ad", color = MaterialTheme.colorScheme.error) }
+                    ) { Text("Expire Listing", color = MaterialTheme.colorScheme.error) }
                     OutlinedButton(
                         onClick = {
                             onRequestAction(
@@ -356,11 +368,23 @@ internal fun AdminVerificationCard(
                     highlightPositive = request.status.contains("APPROV", ignoreCase = true)
                 )
             }
-            Text(
-                text = "Country: ${request.countryCode.ifBlank { "Global" }} · User: ${request.userId.take(18)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Country: ${request.countryCode.ifBlank { "Global" }} · User: ${request.userId.take(18)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isPending) {
+                    val waitLabel = formatAdminWaitingAge(request.createdAt)
+                    if (waitLabel.isNotBlank()) {
+                        AdminStatusPill(label = waitLabel)
+                    }
+                }
+            }
             Text(
                 text = request.submittedNote.ifBlank { "No applicant note provided." },
                 style = MaterialTheme.typography.bodySmall,
@@ -450,11 +474,22 @@ internal fun AdminDisputeCard(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            AdminStatusPill(
-                label = order.statusEnum.label,
-                highlightError = isDisputed,
-                highlightPositive = order.statusEnum == EscrowStatus.RELEASED
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AdminStatusPill(
+                    label = order.statusEnum.label,
+                    highlightError = isDisputed,
+                    highlightPositive = order.statusEnum == EscrowStatus.RELEASED
+                )
+                if (isDisputed) {
+                    val waitLabel = formatAdminWaitingAge(order.updatedAt ?: order.createdAt)
+                    if (waitLabel.isNotBlank()) {
+                        AdminStatusPill(label = waitLabel)
+                    }
+                }
+            }
             Text(
                 text = "Buyer: ${order.buyerName.ifBlank { order.buyerId.take(10) }} · Seller: ${order.sellerName.ifBlank { order.sellerId.take(10) }}",
                 style = MaterialTheme.typography.labelMedium,
@@ -588,11 +623,23 @@ internal fun AdminCampaignCard(
                     highlightPositive = campaign.status == AdCampaignStatus.LIVE.name
                 )
             }
-            Text(
-                text = "${campaign.businessName} · ${campaign.advertiserName} · ${campaign.requestedDurationDays}d",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${campaign.businessName} · ${campaign.advertiserName} · ${campaign.requestedDurationDays}d",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isActionableAdRequest(campaign)) {
+                    val waitLabel = formatAdminWaitingAge(campaign.createdAt)
+                    if (waitLabel.isNotBlank()) {
+                        AdminStatusPill(label = waitLabel)
+                    }
+                }
+            }
             Text(
                 text = "${campaign.placementLabels} · Payment: ${campaign.paymentStatusEnum.label}",
                 style = MaterialTheme.typography.bodySmall,

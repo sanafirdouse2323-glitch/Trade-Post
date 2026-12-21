@@ -561,7 +561,7 @@ fun SettingsScreen(
                     SettingsLinkRow(
                         icon = Icons.Filled.Gavel,
                         title = "Policies, Cookies & Legal Hub",
-                        subtitle = "Regional compliance, DSA safety & data export",
+                        subtitle = "Privacy, regional safety & data export",
                         onClick = { onOpenEuCompliance(EuPolicySection.OVERVIEW) },
                         testTag = "settings_legal_hub_row"
                     )

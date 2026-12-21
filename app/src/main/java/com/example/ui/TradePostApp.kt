@@ -342,8 +342,8 @@ fun TradePostApp(
                     ExtendedFloatingActionButton(
                         onClick = { navigateSingleTop(TradePostDestinations.postListing()) },
                         expanded = isDiscoverFabExpanded,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = "Post Ad") },
-                        text = { Text("Post Ad") },
+                        icon = { Icon(Icons.Filled.Add, contentDescription = "Post Listing") },
+                        text = { Text("Post Listing") },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("fab_post_listing")

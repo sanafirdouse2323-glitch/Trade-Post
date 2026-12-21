@@ -483,6 +483,7 @@ internal fun ListingDetailRoute(
         },
         onMarkSold = { viewModel.markListingSold(listing.id) },
         onDeleteListing = { viewModel.deleteListing(listing.id, onSuccess = onBack) },
+        onRenewListing = { viewModel.renewListing(listing) },
         sellerProfile = sellerProf,
         activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
         distanceLabel = distanceLabel,

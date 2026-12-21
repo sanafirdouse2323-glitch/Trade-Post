@@ -202,7 +202,7 @@ fun SellerStudioScreen(
         profile.accountTypeEnum == AccountType.BUSINESS && it.active
     }
     val hasActiveBusiness = activeBiz != null
-    val tabs = remember { listOf("My Ads", "Saved", "Reviews", "Plans & Biz") }
+    val tabs = remember { listOf("My Listings", "Saved", "Reviews", "Plans & Biz") }
 
     val studioRatingSnapshot = remember(profileReviewsState, profile) {
         val studioReviews = (profileReviewsState as? UiState.Success)?.data.orEmpty()
@@ -350,7 +350,7 @@ fun SellerStudioScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StatPill("Active Ads", activeCount.toString(), Modifier.weight(1f))
+                    StatPill("Active", activeCount.toString(), Modifier.weight(1f))
                     StatPill("Saved", savedCount.toString(), Modifier.weight(1f))
                     StatPill("Boost Credits", "${profile.promoCredits} cr", Modifier.weight(1f))
                 }

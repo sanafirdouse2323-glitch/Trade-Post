@@ -19,6 +19,7 @@ import com.example.model.NotificationKind
 import com.example.model.NotificationPrefs
 import com.example.model.PriceType
 import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.ListingDetailScreen
 import com.example.ui.screens.PostListingScreen
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
@@ -245,5 +246,83 @@ class UxSmoothnessRobolectricTest {
 
         assertTrue(NotificationKind.MESSAGE in messagesOnly)
         assertFalse(NotificationKind.OFFER in messagesOnly)
+    }
+
+    @Test
+    fun `expired own listing shows one tap relist button and invokes callback`() {
+        var relistClicks = 0
+        val expiredListing = Listing(
+            id = "expired_1",
+            title = "Standing Desk",
+            description = "Electric dual motor desk",
+            category = ListingCategory.PRODUCTS.name,
+            price = 250.0,
+            status = ListingStatus.EXPIRED.name,
+            locationName = "Midtown",
+            sellerId = "me",
+            createdAt = Timestamp.now()
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ListingDetailScreen(
+                    listing = expiredListing,
+                    isSaved = false,
+                    isOwnListing = true,
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onToggleSave = {},
+                    onViewSeller = { _, _ -> },
+                    onSendInquiry = { _, _ -> },
+                    onEditListing = {},
+                    onPromoteListing = { _, _ -> },
+                    onMarkSold = {},
+                    onDeleteListing = {},
+                    onRenewListing = { relistClicks++ }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_relist_button").assertIsDisplayed().performClick()
+        assertEquals(1, relistClicks)
+    }
+
+    @Test
+    fun `listing detail keeps single top bar save action without duplicate inline button`() {
+        val listing = Listing(
+            id = "active_1",
+            title = "Ceramic Vase",
+            description = "Handmade stoneware vase",
+            category = ListingCategory.PRODUCTS.name,
+            price = 40.0,
+            status = ListingStatus.ACTIVE.name,
+            locationName = "West End",
+            sellerId = "other_seller",
+            createdAt = Timestamp.now()
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                ListingDetailScreen(
+                    listing = listing,
+                    isSaved = false,
+                    isOwnListing = false,
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onToggleSave = {},
+                    onViewSeller = { _, _ -> },
+                    onSendInquiry = { _, _ -> },
+                    onEditListing = {},
+                    onPromoteListing = { _, _ -> },
+                    onMarkSold = {},
+                    onDeleteListing = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_favourite_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("inline_favourite_button").assertCountEquals(0)
     }
 }

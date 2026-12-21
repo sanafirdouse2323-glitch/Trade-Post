@@ -147,7 +147,7 @@ internal fun SellerStudioMyAdsTab(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Post Ad")
+                    Text("Post Listing")
                 }
                 OutlinedButton(
                     onClick = onSeedStarterCatalog,
@@ -181,7 +181,7 @@ internal fun SellerStudioMyAdsTab(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Away Mode", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = if (hasActive) "Temporarily pause all active ads while away" else "Resume paused ads back to Discover",
+                                    text = if (hasActive) "Temporarily pause all active listings while away" else "Resume paused listings back to Discover",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -198,7 +198,7 @@ internal fun SellerStudioMyAdsTab(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (hasActive) "Pause All" else "Resume Ads", style = MaterialTheme.typography.labelSmall)
+                                Text(if (hasActive) "Pause All" else "Resume Listings", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -642,7 +642,7 @@ internal fun SellerStudioSavedTab(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Saved Favourites (${savedItems.size})", style = MaterialTheme.typography.titleMedium)
+                Text("Saved Listings (${savedItems.size})", style = MaterialTheme.typography.titleMedium)
                 if (savedItems.isNotEmpty()) {
                     Text(
                         text = "Swipe left on any saved item to remove",

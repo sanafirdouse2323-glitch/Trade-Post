@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +78,8 @@ internal fun QuickPostExpressCard(
     locInvalid: Boolean,
     showValidationErrors: Boolean,
     onSwitchToFullWizard: () -> Unit,
+    isAiLoading: Boolean = false,
+    onAutoFillFromFirstPhoto: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -102,7 +105,7 @@ internal fun QuickPostExpressCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Express Listing",
+                            text = "Quick Listing",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -187,6 +190,29 @@ internal fun QuickPostExpressCard(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (onAutoFillFromFirstPhoto != null) {
+                        OutlinedButton(
+                            onClick = onAutoFillFromFirstPhoto,
+                            enabled = !isAiLoading && !isEncodingPhotos,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("quick_post_autofill_button")
+                        ) {
+                            if (isAiLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isAiLoading) "Analyzing photo..." else "Fill details from cover photo")
                         }
                     }
                 }

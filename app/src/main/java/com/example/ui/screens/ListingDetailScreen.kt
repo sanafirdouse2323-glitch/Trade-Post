@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payment
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
@@ -185,7 +186,8 @@ fun ListingDetailScreen(
     businessPage: com.example.model.BusinessPage? = null,
     isFollowingSeller: Boolean = false,
     onToggleFollowSeller: (() -> Unit)? = null,
-    onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null
+    onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null,
+    onRenewListing: (() -> Unit)? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -280,7 +282,7 @@ fun ListingDetailScreen(
                         ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                contentDescription = if (isSaved) "Remove from favourites" else "Add to favourites",
+                                contentDescription = if (isSaved) "Remove from saved" else "Save listing",
                                 tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -316,12 +318,6 @@ fun ListingDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         } else if (listingStatus == ListingStatus.EXPIRED) {
-                            Text(
-                                "Expired — edit this listing and set a new expiry to relist it.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
                             OutlinedButton(
                                 onClick = onEditListing,
                                 enabled = !isBusy,
@@ -330,6 +326,26 @@ fun ListingDetailScreen(
                                 Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Edit")
+                            }
+                            if (onRenewListing != null) {
+                                Button(
+                                    onClick = onRenewListing,
+                                    enabled = !isBusy,
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .testTag("detail_relist_button")
+                                ) {
+                                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Relist (30d)")
+                                }
+                            } else {
+                                Text(
+                                    "Expired — edit to relist.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         } else if (listingStatus != ListingStatus.SOLD) {
                             OutlinedButton(
@@ -341,7 +357,7 @@ fun ListingDetailScreen(
                             ) {
                                 Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (listing.promoted) "Upgrade" else "Premium")
+                                Text(if (listing.promoted) "Upgrade Boost" else "Boost")
                             }
                             OutlinedButton(
                                 onClick = onEditListing,
@@ -868,22 +884,6 @@ fun ListingDetailScreen(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
-                            }
-                        }
-
-                        if (!isOwnListing) {
-                            OutlinedButton(
-                                onClick = onToggleSave,
-                                modifier = Modifier.testTag("inline_favourite_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = null,
-                                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isSaved) "Saved" else "Favourite")
                             }
                         }
                     }
@@ -1961,7 +1961,7 @@ fun ListingDetailScreen(
         val activeCountry = listing.countryCode
         AlertDialog(
             onDismissRequest = { showPromoteDialog = false },
-            title = { Text("Upgrade to Premium Listing") },
+            title = { Text("Boost This Listing") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(

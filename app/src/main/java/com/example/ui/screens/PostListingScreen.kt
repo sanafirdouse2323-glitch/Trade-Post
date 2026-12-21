@@ -1250,12 +1250,47 @@ fun PostListingScreen(
         )
     }
 
+    val autoFillFromCoverPhoto: () -> Unit = {
+        val firstRef = photoUrls.firstOrNull()
+        val analyzeFromRef = onAnalyzeCoverPhotoFromRef
+        if (firstRef != null && analyzeFromRef != null) {
+            aiPickerError = null
+            analyzeFromRef(
+                firstRef,
+                title,
+                description,
+                category,
+                categorySelection,
+                regionSelection.countryCode,
+                priceText,
+                activeCurrencyCode,
+                activeCurrencySymbol,
+                activeCountryName
+            )
+        } else if (firstRef != null) {
+            scope.launch {
+                val bmp = MediaPickerUtils.decodeBitmapFromDataUri(firstRef)
+                if (bmp != null) {
+                    aiPickerError = null
+                    triggerAiAnalysis(bmp, null)
+                } else {
+                    aiPickerError = "Unable to decode selected cover photo for AI analysis."
+                }
+            }
+        }
+    }
+
+    val switchToFullWizardSmart: () -> Unit = {
+        isQuickPost = false
+        currentStep = stepCompleted.indexOfFirst { !it }.takeIf { it >= 0 } ?: 4
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = if (isEditing) "Edit Listing" else "Post New Classified",
+                        text = if (isEditing) "Edit Listing" else "Post Listing",
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
@@ -1345,7 +1380,7 @@ fun PostListingScreen(
                     }
                     SegmentedButton(
                         selected = !isQuickPost,
-                        onClick = { isQuickPost = false },
+                        onClick = switchToFullWizardSmart,
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                         modifier = Modifier.testTag("post_mode_wizard")
                     ) {
@@ -1416,7 +1451,9 @@ fun PostListingScreen(
                     onLocationNameChange = { locationName = it },
                     locInvalid = locInvalid,
                     showValidationErrors = showValidationErrors,
-                    onSwitchToFullWizard = { isQuickPost = false }
+                    onSwitchToFullWizard = switchToFullWizardSmart,
+                    isAiLoading = aiAnalysisState is AiTaskState.Loading,
+                    onAutoFillFromFirstPhoto = autoFillFromCoverPhoto
                 )
             } else {
             when (currentStep) {
@@ -1480,36 +1517,7 @@ fun PostListingScreen(
                         onMovePhotoLeft = { idx -> movePhoto(idx, idx - 1) },
                         onMovePhotoRight = { idx -> movePhoto(idx, idx + 1) },
                         onSetCoverPhoto = { idx -> movePhoto(idx, 0) },
-                        onAutoFillFromFirstPhoto = {
-                            val firstRef = photoUrls.firstOrNull()
-                            val analyzeFromRef = onAnalyzeCoverPhotoFromRef
-                            if (firstRef != null && analyzeFromRef != null) {
-                                aiPickerError = null
-                                analyzeFromRef(
-                                    firstRef,
-                                    title,
-                                    description,
-                                    category,
-                                    categorySelection,
-                                    regionSelection.countryCode,
-                                    priceText,
-                                    activeCurrencyCode,
-                                    activeCurrencySymbol,
-                                    activeCountryName
-                                )
-                            } else {
-                                scope.launch {
-                                    val ref = photoUrls.firstOrNull() ?: return@launch
-                                    val bmp = MediaPickerUtils.decodeBitmapFromDataUri(ref)
-                                    if (bmp != null) {
-                                        aiPickerError = null
-                                        triggerAiAnalysis(bmp, null)
-                                    } else {
-                                        aiPickerError = "Unable to decode selected cover photo for AI analysis."
-                                    }
-                                }
-                            }
-                        },
+                        onAutoFillFromFirstPhoto = autoFillFromCoverPhoto,
                         visualConditionState = visualConditionState,
                         currentCondition = condition,
                         onInspectPhotoConditionClick = { triggerVisualConditionCheck(forceReInspect = true) },

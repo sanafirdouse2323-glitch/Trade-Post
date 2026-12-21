@@ -18,7 +18,9 @@ import com.example.ui.screens.filterAdminCampaigns
 import com.example.ui.screens.filterAdminDisputes
 import com.example.ui.screens.filterAdminReports
 import com.example.ui.screens.filterAdminVerifications
+import com.example.ui.screens.formatAdminWaitingAge
 import com.example.ui.screens.isSafeHttpsUrl
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -137,5 +139,15 @@ class AdminConsoleTest {
         assertFalse(isSafeHttpsUrl(""))
         assertEquals(AdminConsoleTab.ADS, AdminConsoleTab.fromRouteArg("ads"))
         assertEquals(AdminConsoleTab.REPORTS, AdminConsoleTab.fromRouteArg("unknown"))
+    }
+
+    @Test
+    fun formatAdminWaitingAgeFormatsNullSecondsMinutesHoursAndDays() {
+        val nowMs = 1_760_000_000_000L
+        assertEquals("", formatAdminWaitingAge(null, nowMs))
+        assertEquals("Just submitted", formatAdminWaitingAge(Timestamp((nowMs - 20_000L) / 1000L, 0), nowMs))
+        assertEquals("Waiting 15m", formatAdminWaitingAge(Timestamp((nowMs - 15 * 60_000L) / 1000L, 0), nowMs))
+        assertEquals("Waiting 5h", formatAdminWaitingAge(Timestamp((nowMs - 5 * 3_600_000L) / 1000L, 0), nowMs))
+        assertEquals("Waiting 3d", formatAdminWaitingAge(Timestamp((nowMs - 3 * 86_400_000L) / 1000L, 0), nowMs))
     }
 }

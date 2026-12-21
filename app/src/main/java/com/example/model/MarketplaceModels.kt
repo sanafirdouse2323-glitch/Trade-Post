@@ -114,8 +114,8 @@ enum class PromotionTier(
     val summary: String
 ) {
     NONE("Standard", "Standard", 0L, 0.0, "Appears chronologically in category search"),
-    SPOTLIGHT("Spotlight Premium", "Spotlight", 1L, 4.99, "Highlighted badge + higher search rank"),
-    FEATURED_TOP("Featured Top Premium", "Featured", 2L, 9.99, "Pinned in Featured Carousel + top search rank");
+    SPOTLIGHT("Spotlight Boost", "Spotlight", 1L, 4.99, "Highlighted badge + higher search rank"),
+    FEATURED_TOP("Featured Boost", "Featured", 2L, 9.99, "Pinned in Featured Carousel + top search rank");
 
     val oneTimePriceLabel: String
         get() = localizedOneTimePriceLabel("USD", "")
@@ -262,9 +262,9 @@ enum class MonetizationPlan(
     val bonusCredits: Long,
     val perks: String
 ) {
-    FREE("Neighborhood Free", 0.0, 0L, "Unlimited local classifieds + optional one-time Premium upgrades"),
-    PRO_BUSINESS("Pro Storefront", 19.0, 5L, "Business Page, SEO URL + 5 Premium Listing credits included"),
-    LOCAL_PARTNER("Local Partner", 49.0, 15L, "Featured Directory placement + 15 Premium Listing credits included");
+    FREE("Neighborhood Free", 0.0, 0L, "Unlimited local listings + optional one-time Boost upgrades"),
+    PRO_BUSINESS("Pro Storefront", 19.0, 5L, "Business Page, SEO URL + 5 Boost Credits included"),
+    LOCAL_PARTNER("Local Partner", 49.0, 15L, "Featured Directory placement + 15 Boost Credits included");
 
     val monthlyLabel: String
         get() = localizedMonthlyLabel("USD", "")
