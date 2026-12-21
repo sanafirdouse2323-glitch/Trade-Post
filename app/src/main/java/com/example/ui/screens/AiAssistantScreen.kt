@@ -1005,6 +1005,15 @@ private fun AiDocsAndStudioTab(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(pickedDoc?.displayName ?: "Pick PDF/Doc")
                     }
+                    if (pickedBitmap != null || pickedDoc != null) {
+                        TextButton(onClick = {
+                            pickedBitmap = null
+                            pickedDoc = null
+                            pickerError = null
+                        }) {
+                            Text("Clear Attachment")
+                        }
+                    }
                 }
                 pickedBitmap?.let { bmp ->
                     Image(
@@ -1392,6 +1401,7 @@ private fun AiAudioTranslateTab(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
+                        enabled = isRecordingLive || (translateState !is AiTaskState.Loading && translateState !is AiTaskState.Streaming),
                         onClick = {
                             if (isRecordingLive) {
                                 isRecordingLive = false

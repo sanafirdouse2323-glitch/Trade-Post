@@ -359,7 +359,7 @@ internal fun ChatVoiceTranslatorPanel(
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("English", "German", "French", "Spanish", "Swedish", "Malay", "Arabic")) { lang ->
+                    items(listOf("English", "German", "French", "Spanish", "Swedish", "Malay", "Arabic"), key = { it }) { lang ->
                         FilterChip(
                             selected = selectedTargetLang == lang,
                             onClick = { onSelectLang(lang) },
@@ -776,12 +776,13 @@ internal fun ChatMessageBubbleItem(
         }
 
         if (!isBuyer && !isMine && offerVal != null &&
-            listing?.effectiveStatusEnum() == ListingStatus.ACTIVE
+            listing != null &&
+            listing.effectiveStatusEnum() == ListingStatus.ACTIVE
         ) {
             val formattedOfferAction = MarketplaceRegions.formatCurrencyAmount(
                 amount = offerVal,
                 currencyCode = resolvedCurrencyCode,
-                countryCode = listing?.countryCode
+                countryCode = listing.countryCode
             )
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SuggestionChip(
@@ -799,12 +800,13 @@ internal fun ChatMessageBubbleItem(
                 )
             }
         } else if (isBuyer && !isMine && offerVal != null && isServiceListing &&
-            listing?.effectiveStatusEnum() == ListingStatus.ACTIVE
+            listing != null &&
+            listing.effectiveStatusEnum() == ListingStatus.ACTIVE
         ) {
             val formattedQuoteAction = MarketplaceRegions.formatCurrencyAmount(
                 amount = offerVal,
                 currencyCode = resolvedCurrencyCode,
-                countryCode = listing?.countryCode
+                countryCode = listing.countryCode
             )
             SuggestionChip(
                 onClick = {

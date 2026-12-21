@@ -75,7 +75,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.ui.theme.CategoryCommunityDark
+import com.example.ui.theme.CategoryCommunityLight
+import com.example.ui.theme.CategoryHousingDark
+import com.example.ui.theme.CategoryHousingLight
+import com.example.ui.theme.MediaScrimMedium
+import com.example.ui.theme.MediaScrimPill
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -256,12 +263,15 @@ fun categoryIcon(category: ListingCategory): ImageVector = when (category) {
 }
 
 @Composable
-fun categoryTint(category: ListingCategory): Color = when (category) {
-    ListingCategory.PRODUCTS -> MaterialTheme.colorScheme.primary
-    ListingCategory.SERVICES -> MaterialTheme.colorScheme.secondary
-    ListingCategory.VEHICLES -> MaterialTheme.colorScheme.tertiary
-    ListingCategory.HOUSING -> Color(0xFF5D4E8C)
-    ListingCategory.COMMUNITY -> Color(0xFF2B6F8E)
+fun categoryTint(category: ListingCategory): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return when (category) {
+        ListingCategory.PRODUCTS -> MaterialTheme.colorScheme.primary
+        ListingCategory.SERVICES -> MaterialTheme.colorScheme.secondary
+        ListingCategory.VEHICLES -> MaterialTheme.colorScheme.tertiary
+        ListingCategory.HOUSING -> if (isDark) CategoryHousingDark else CategoryHousingLight
+        ListingCategory.COMMUNITY -> if (isDark) CategoryCommunityDark else CategoryCommunityLight
+    }
 }
 
 @Composable
@@ -938,7 +948,7 @@ fun ListingCard(
                                     .size(34.dp)
                                     .scale(bookmarkScale)
                                     .clip(CircleShape)
-                                    .background(Color(0x991C1917))
+                                    .background(MediaScrimMedium)
                             ) {
                                 Icon(
                                     imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
@@ -951,7 +961,7 @@ fun ListingCard(
                     }
                     if (listing.photoUrls.size > 1) {
                         Surface(
-                            color = Color(0xB31C1917),
+                            color = MediaScrimPill,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
@@ -1505,7 +1515,7 @@ fun ListingGridCard(
                                 .size(30.dp)
                                 .scale(bookmarkScale)
                                 .clip(CircleShape)
-                                .background(Color(0x991C1917))
+                                .background(MediaScrimMedium)
                         ) {
                             Icon(
                                 imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,

@@ -103,6 +103,11 @@ import com.example.model.MarketplaceRegions
 import com.example.model.SafeMeetupZone
 import com.example.ui.components.BuyerProtectionBadge
 import com.example.ui.components.categoryIcon
+import com.example.ui.theme.MediaScrimNav
+import com.example.ui.theme.MediaScrimMedium
+import com.example.ui.theme.MediaScrimPill
+import com.example.ui.theme.MediaScrimViewer
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.example.ui.components.categoryTint
 import com.example.ui.state.UiState
 import com.example.util.MeetupScheduleHelper
@@ -186,7 +191,7 @@ fun ListingPhotoGalleryCard(
 
                     if (photos.size > 1) {
                         Surface(
-                            color = Color(0xA61C1917),
+                            color = MediaScrimNav,
                             shape = CircleShape,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
@@ -210,7 +215,7 @@ fun ListingPhotoGalleryCard(
                         }
 
                         Surface(
-                            color = Color(0xA61C1917),
+                            color = MediaScrimNav,
                             shape = CircleShape,
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
@@ -235,7 +240,7 @@ fun ListingPhotoGalleryCard(
                     }
 
                     Surface(
-                        color = Color(0xB81C1917),
+                        color = MediaScrimPill,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -261,7 +266,7 @@ fun ListingPhotoGalleryCard(
                     }
 
                     Surface(
-                        color = Color(0xB81C1917),
+                        color = MediaScrimPill,
                         shape = RoundedCornerShape(50),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -331,11 +336,15 @@ private fun FullscreenGalleryZoomDialog(
             initialPage = initialPage.coerceIn(0, (photos.size - 1).coerceAtLeast(0)),
             pageCount = { photos.size }
         )
+        LaunchedEffect(zoomPagerState.currentPage) {
+            scale = 1f
+            panOffset = Offset.Zero
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xF00B0B0B))
+                .background(MediaScrimViewer)
         ) {
             HorizontalPager(
                 state = zoomPagerState,
@@ -391,10 +400,11 @@ private fun FullscreenGalleryZoomDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .align(Alignment.TopCenter)
                     .padding(16.dp)
             ) {
-                Surface(color = Color(0x991C1917), shape = RoundedCornerShape(50)) {
+                Surface(color = MediaScrimMedium, shape = RoundedCornerShape(50)) {
                     Text(
                         text = "${zoomPagerState.currentPage + 1} / ${photos.size} · Pinch or double-tap to zoom",
                         style = MaterialTheme.typography.labelMedium,
@@ -402,7 +412,7 @@ private fun FullscreenGalleryZoomDialog(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
-                Surface(color = Color(0x991C1917), shape = CircleShape) {
+                Surface(color = MediaScrimMedium, shape = CircleShape) {
                     IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Close fullscreen photo", tint = Color.White)
                     }
@@ -529,17 +539,18 @@ fun ListingLocationAndSafeZoneCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     if (isBusinessSeller) {
-                        if (!businessPage?.hoursText.isNullOrBlank()) {
+                        val biz = businessPage
+                        if (biz != null && biz.hoursText.isNotBlank()) {
                             Text(
-                                text = "Hours: ${businessPage?.hoursText}",
+                                text = "Hours: ${biz.hoursText}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         val regLine = listOfNotNull(
-                            businessPage?.establishedLabel?.takeIf { it.isNotBlank() },
-                            businessPage?.legalEntityType?.takeIf { it.isNotBlank() },
-                            businessPage?.registrationNumber?.takeIf { it.isNotBlank() }?.let { "Reg: $it" }
+                            biz?.establishedLabel?.takeIf { it.isNotBlank() },
+                            biz?.legalEntityType?.takeIf { it.isNotBlank() },
+                            biz?.registrationNumber?.takeIf { it.isNotBlank() }?.let { "Reg: $it" }
                         ).joinToString(" · ")
                         if (regLine.isNotBlank()) {
                             Text(
@@ -548,7 +559,7 @@ fun ListingLocationAndSafeZoneCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (businessPage?.invoiceAvailable == true) {
+                        if (biz?.invoiceAvailable == true) {
                             Text(
                                 text = "Official GST / Tax Invoice available at counter",
                                 style = MaterialTheme.typography.labelSmall,

@@ -138,6 +138,7 @@ import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.PostedWithin
+import com.example.ui.theme.MediaScrimPill
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
 import kotlinx.coroutines.launch
@@ -2097,7 +2098,7 @@ private fun EmptyDiscoverState(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xB81C1917)),
+                            listOf(Color.Transparent, MediaScrimPill),
                             startY = 80f
                         )
                     )

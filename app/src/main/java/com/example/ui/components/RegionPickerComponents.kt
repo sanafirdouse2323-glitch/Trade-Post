@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -155,6 +158,158 @@ private fun <T> RegionDropdownField(
     leadingIcon: @Composable (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val useSearchDialog = options.size > 14
+
+    if (useSearchDialog) {
+        var menuQuery by remember(expanded) { mutableStateOf("") }
+        Box(modifier = modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = selectedLabel,
+                onValueChange = {},
+                readOnly = true,
+                enabled = enabled,
+                singleLine = true,
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+                    )
+                },
+                textStyle = if (compact) {
+                    MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                } else {
+                    MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                },
+                leadingIcon = leadingIcon,
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = "Search $label",
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.background,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.background
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(enabled = enabled) { expanded = true }
+                    .then(if (fieldTestTag.isNotBlank()) Modifier.testTag(fieldTestTag) else Modifier)
+            )
+        }
+        if (expanded && enabled) {
+            val filtered = remember(options, menuQuery) {
+                val q = menuQuery.trim().lowercase()
+                if (q.isEmpty()) options
+                else options.filter {
+                    it.label.lowercase().contains(q) || (it.subtitle?.lowercase()?.contains(q) == true)
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { expanded = false },
+                title = { Text("Select $label") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = menuQuery,
+                            onValueChange = { menuQuery = it },
+                            placeholder = { Text("Search ${label.lowercase()}...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            trailingIcon = {
+                                if (menuQuery.isNotEmpty()) {
+                                    IconButton(onClick = { menuQuery = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (fieldTestTag.isNotBlank()) Modifier.testTag("${fieldTestTag}_search") else Modifier)
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .then(if (fieldTestTag.isNotBlank()) Modifier.testTag("${fieldTestTag}_list") else Modifier)
+                        ) {
+                            if (filtered.isEmpty()) {
+                                item(key = "region_empty_match") {
+                                    Text(
+                                        text = "No matches for \"$menuQuery\"",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 16.dp, horizontal = 4.dp)
+                                    )
+                                }
+                            } else {
+                                items(filtered, key = { "${it.tagSuffix}_${it.label}" }) { option ->
+                                    val isSelected = isOptionSelected(option.value)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clickable {
+                                                expanded = false
+                                                onSelect(option.value)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                            .then(
+                                                if (itemTagPrefix.isNotBlank()) {
+                                                    Modifier.testTag("${itemTagPrefix}_${option.tagSuffix}")
+                                                } else Modifier
+                                            )
+                                    ) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = option.label,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (!option.subtitle.isNullOrBlank()) {
+                                                Text(
+                                                    text = option.subtitle,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { expanded = false }) { Text("Close") }
+                }
+            )
+        }
+        return
+    }
 
     ExposedDropdownMenuBox(
         expanded = expanded && enabled,
@@ -374,9 +529,6 @@ fun RegionFilterBar(
 
         // One-tap cross-country search & snap-back to detected country
         val isAllCountries = activeCountry == null
-        val showMyCountryChip = detectedCountry != null &&
-            onResetToDetectedCountry != null &&
-            !selectedCountryCode.equals(detectedCountry.code, ignoreCase = true)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -384,7 +536,13 @@ fun RegionFilterBar(
         ) {
             FilterChip(
                 selected = isAllCountries,
-                onClick = onClearLocation,
+                onClick = {
+                    if (isAllCountries) {
+                        showRegionSheet = true
+                    } else {
+                        onClearLocation()
+                    }
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Public,
@@ -394,21 +552,20 @@ fun RegionFilterBar(
                 },
                 label = {
                     Text(
-                        text = "All Countries",
+                        text = if (isAllCountries) "All Countries" else "Search All Countries",
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1
                     )
                 },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
                 modifier = Modifier.testTag("quick_all_countries_chip")
             )
-            if (showMyCountryChip && detectedCountry != null) {
+            if (detectedCountry != null &&
+                onResetToDetectedCountry != null &&
+                !selectedCountryCode.equals(detectedCountry.code, ignoreCase = true)
+            ) {
                 FilterChip(
                     selected = false,
-                    onClick = { onResetToDetectedCountry?.invoke() },
+                    onClick = onResetToDetectedCountry,
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.LocationOn,

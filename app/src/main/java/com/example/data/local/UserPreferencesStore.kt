@@ -458,6 +458,21 @@ class UserPreferencesStore(context: Context) {
     private fun encodeListingDraft(draft: ListingDraft): String {
         val attrsJson = JSONObject()
         draft.attributes.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) attrsJson.put(k, v) }
+        val cappedPhotos = buildList {
+            var inlineBytes = 0
+            for (url in draft.photoUrls) {
+                val clean = url.trim()
+                if (clean.isEmpty()) continue
+                if (clean.startsWith("data:image", ignoreCase = true)) {
+                    if (inlineBytes + clean.length <= MAX_DRAFT_INLINE_PHOTO_CHARS) {
+                        add(clean)
+                        inlineBytes += clean.length
+                    }
+                } else {
+                    add(clean)
+                }
+            }
+        }
         return JSONObject().apply {
             put("title", draft.title)
             put("description", draft.description)
@@ -470,13 +485,17 @@ class UserPreferencesStore(context: Context) {
             put("priceType", draft.priceType)
             put("attributes", attrsJson)
             put("tagsCsv", draft.tagsCsv)
-            put("photoUrls", JSONArray(draft.photoUrls))
+            put("photoUrls", JSONArray(cappedPhotos))
             put("safeZoneName", draft.safeZoneName)
             put("buyerProtectionEnabled", draft.buyerProtectionEnabled)
             put("locationName", draft.locationName)
             put("currentStep", draft.currentStep)
             put("updatedAtMillis", draft.updatedAtMillis)
         }.toString()
+    }
+
+    private companion object {
+        const val MAX_DRAFT_INLINE_PHOTO_CHARS = 120_000
     }
 
     private fun decodeListingDraft(raw: String?): ListingDraft? {

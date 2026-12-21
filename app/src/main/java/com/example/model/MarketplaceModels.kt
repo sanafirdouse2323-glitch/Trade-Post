@@ -224,7 +224,7 @@ object CarryabilityEstimator {
                 CarryabilityTier.CAR_TRUNK to cleanDims
             }
             ListingCategory.COMMUNITY -> CarryabilityTier.BACKPACK to cleanDims
-            else -> CarryabilityTier.NONE to cleanDims
+            ListingCategory.SERVICES, ListingCategory.HOUSING -> CarryabilityTier.NONE to cleanDims
         }
     }
 }

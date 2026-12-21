@@ -1360,7 +1360,8 @@ internal fun ChatRoute(
     val activeBusinessesState by viewModel.activeBusinessesState.collectAsStateWithLifecycle()
     val matchedBusinessPage = remember(activeBusinessesState, matchedListing?.businessId, conversation.sellerId) {
         val list = (activeBusinessesState as? UiState.Success)?.data.orEmpty()
-        list.firstOrNull { !matchedListing?.businessId.isNullOrBlank() && it.id == matchedListing?.businessId }
+        val bizId = matchedListing?.businessId
+        list.firstOrNull { !bizId.isNullOrBlank() && it.id == bizId }
             ?: list.firstOrNull { it.ownerId == conversation.sellerId }
     }
 

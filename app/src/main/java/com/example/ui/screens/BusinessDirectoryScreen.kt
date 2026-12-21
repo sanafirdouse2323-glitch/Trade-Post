@@ -73,6 +73,7 @@ import com.example.ui.components.categoryIcon
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.UiState
+import com.example.ui.theme.MediaScrimStrong
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -392,7 +393,7 @@ private fun BusinessDirectoryEmptyState(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color.Transparent, Color(0xBD1C1917)),
+                                listOf(Color.Transparent, MediaScrimStrong),
                                 startY = 80f
                             )
                         )

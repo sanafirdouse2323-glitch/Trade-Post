@@ -579,6 +579,8 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("form_country_dropdown").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("form_country_dropdown_search").assertIsDisplayed().performTextInput("Malaysia")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("form_country_option_my").performClick()
         composeRule.waitForIdle()
         assertEquals("MY", selection.countryCode)
@@ -2522,5 +2524,147 @@ class ExampleRobolectricTest {
         captureOnSuccess?.invoke()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("rate_buyer_button_ord_retry_1").assertDoesNotExist()
+    }
+
+    @Test
+    fun `localRepository updateListingQuantity enforces active status and min 1`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repo = LocalMarketplaceRepository(db.dao())
+        repo.ensureSellerProfile("Stock Tester")
+        val seller = repo.getSellerProfileOnce(LocalMarketplaceRepository.LOCAL_GUEST_UID).getOrNull()!!
+
+        val activeId = repo.createListing(
+            sellerProfile = seller,
+            businessPage = null,
+            title = "Ceramic Mug Set",
+            description = "Handcrafted stoneware mugs",
+            category = ListingCategory.PRODUCTS,
+            price = 32.0,
+            priceType = PriceType.FIXED,
+            locationName = "Downtown",
+            attributes = emptyMap(),
+            tags = emptyList(),
+            promotionTier = PromotionTier.NONE,
+            availableCount = 5
+        ).getOrThrow()
+
+        // Zero clamps to 1 and keeps listing ACTIVE
+        assertTrue(repo.updateListingQuantity(activeId, 0).isSuccess)
+        val afterZero = db.dao().getListingById(activeId)!!
+        assertEquals(1, afterZero.availableCount)
+        assertEquals(ListingStatus.ACTIVE.name, afterZero.status)
+
+        // Excess clamps to 9999
+        assertTrue(repo.updateListingQuantity(activeId, 50_000).isSuccess)
+        assertEquals(9999, db.dao().getListingById(activeId)!!.availableCount)
+
+        // Expired listing is rejected
+        val expiredEntity = db.dao().getListingById(activeId)!!.copy(
+            expiresAtMillis = System.currentTimeMillis() - 60_000L
+        )
+        db.dao().upsertListing(expiredEntity)
+        assertTrue(repo.updateListingQuantity(activeId, 3).isFailure)
+
+        // RESERVED, SOLD, and EXPIRED statuses are rejected
+        for (blockedStatus in listOf(ListingStatus.RESERVED, ListingStatus.SOLD, ListingStatus.EXPIRED)) {
+            db.dao().upsertListing(
+                expiredEntity.copy(
+                    status = blockedStatus.name,
+                    expiresAtMillis = System.currentTimeMillis() + 86_400_000L
+                )
+            )
+            assertTrue(
+                "Expected failure for status $blockedStatus",
+                repo.updateListingQuantity(activeId, 4).isFailure
+            )
+        }
+        db.close()
+    }
+
+    @Test
+    fun `userPreferencesStore caps inline draft photo data uris`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = UserPreferencesStore(context)
+        store.clearAll()
+
+        val smallInline = "data:image/jpeg;base64," + "A".repeat(40_000)
+        val secondInline = "data:image/jpeg;base64," + "B".repeat(90_000)
+        val remoteUrl = "https://example.com/item-cover.jpg"
+
+        store.saveListingDraft(
+            com.example.data.local.ListingDraft(
+                title = "Draft Lamp",
+                photoUrls = listOf(remoteUrl, smallInline, secondInline)
+            )
+        )
+
+        val savedDraft = store.preferencesFlow.first().listingDraft
+        assertNotNull(savedDraft)
+        assertEquals(listOf(remoteUrl, smallInline), savedDraft!!.photoUrls)
+        store.clearListingDraft()
+    }
+
+    @Test
+    fun `tradePostDatabase migration 14 to 15 creates expected indices`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_14_15_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(14) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `business_pages` (`id` TEXT NOT NULL PRIMARY KEY, `active` INTEGER NOT NULL, `updatedAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `listings` (`id` TEXT NOT NULL PRIMARY KEY, `sellerId` TEXT NOT NULL, `status` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `listing_comments` (`id` TEXT NOT NULL PRIMARY KEY, `listingId` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `profile_reviews` (`id` TEXT NOT NULL PRIMARY KEY, `targetUserId` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `saved_listings` (`userId` TEXT NOT NULL, `listingId` TEXT NOT NULL, `savedAtMillis` INTEGER NOT NULL, PRIMARY KEY(`userId`, `listingId`))")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `chat_messages` (`id` TEXT NOT NULL PRIMARY KEY, `conversationId` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `blocked_users` (`userId` TEXT NOT NULL, `blockedUserId` TEXT NOT NULL, PRIMARY KEY(`userId`, `blockedUserId`))")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `verification_requests` (`id` TEXT NOT NULL PRIMARY KEY, `userId` TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `checkout_receipts` (`id` TEXT NOT NULL PRIMARY KEY, `userId` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `escrow_orders` (`id` TEXT NOT NULL PRIMARY KEY, `listingId` TEXT NOT NULL, `status` TEXT NOT NULL)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val supportDb = helper.writableDatabase
+        TradePostDatabase.MIGRATION_14_15.migrate(supportDb)
+
+        val expectedByTable = mapOf(
+            "business_pages" to listOf("idx_business_pages_active_updated"),
+            "listings" to listOf("idx_listings_seller_id", "idx_listings_status_created"),
+            "listing_comments" to listOf("idx_listing_comments_listing_created"),
+            "profile_reviews" to listOf("idx_profile_reviews_target_created"),
+            "saved_listings" to listOf("idx_saved_listings_user_saved"),
+            "chat_messages" to listOf("idx_chat_messages_conv_created"),
+            "blocked_users" to listOf("idx_blocked_users_user_id"),
+            "verification_requests" to listOf("idx_verification_requests_user_id"),
+            "checkout_receipts" to listOf("idx_checkout_receipts_user_created"),
+            "escrow_orders" to listOf("idx_escrow_orders_listing_status")
+        )
+
+        expectedByTable.forEach { (table, expectedIndices) ->
+            val found = mutableSetOf<String>()
+            supportDb.query("PRAGMA index_list(`$table`)").use { cursor ->
+                val nameCol = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameCol >= 0) found.add(cursor.getString(nameCol))
+                }
+            }
+            expectedIndices.forEach { idxName ->
+                assertTrue("Expected index $idxName on $table (found: $found)", found.contains(idxName))
+            }
+        }
+
+        helper.close()
+        dbFile.delete()
     }
 }

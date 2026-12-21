@@ -2283,34 +2283,27 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
-                val cleanCount = availableCount.coerceIn(0, 9999)
-                val now = System.currentTimeMillis()
-                if (cleanCount == 0) {
-                    dao.upsertListing(
-                        existing.copy(
-                            availableCount = 0,
-                            status = ListingStatus.SOLD.name,
-                            promoted = false,
-                            promotionTier = PromotionTier.NONE.name,
-                            premiumPaymentMode = PremiumPaymentMode.NONE.name,
-                            oneTimePaidAmount = 0.0,
-                            updatedAtMillis = now
-                        )
+                require(
+                    existing.status !in listOf(
+                        ListingStatus.RESERVED.name,
+                        ListingStatus.SOLD.name,
+                        ListingStatus.EXPIRED.name
                     )
-                } else {
-                    val nextStatus = if (existing.status == ListingStatus.SOLD.name) {
-                        ListingStatus.ACTIVE.name
-                    } else {
-                        existing.status
-                    }
-                    dao.upsertListing(
-                        existing.copy(
-                            availableCount = cleanCount,
-                            status = nextStatus,
-                            updatedAtMillis = now
-                        )
-                    )
+                ) {
+                    "Stock quantity cannot be edited while reserved, sold, or expired."
                 }
+                val expiresAtMillis = existing.expiresAtMillis
+                require(expiresAtMillis == null || expiresAtMillis > System.currentTimeMillis()) {
+                    "This listing has expired. Renew it before editing stock quantity."
+                }
+                val cleanCount = availableCount.coerceIn(1, 9999)
+                val now = System.currentTimeMillis()
+                dao.upsertListing(
+                    existing.copy(
+                        availableCount = cleanCount,
+                        updatedAtMillis = now
+                    )
+                )
             }
         }
 

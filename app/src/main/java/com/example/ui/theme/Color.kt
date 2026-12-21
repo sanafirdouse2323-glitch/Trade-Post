@@ -46,3 +46,19 @@ val ErrorCrimsonDark = Color(0xFFFFB4AB)
 val OnErrorCrimsonDark = Color(0xFF690005)
 val ErrorContainerDark = Color(0xFF93000A)
 val OnErrorContainerDark = Color(0xFFFFDAD6)
+
+// Category Accents (Light & Dark WCAG-contrast pairs)
+val CategoryHousingLight = Color(0xFF5D4E8C)
+val CategoryHousingDark = Color(0xFFC4B5F2)
+val CategoryCommunityLight = Color(0xFF2B6F8E)
+val CategoryCommunityDark = Color(0xFF83C9EA)
+
+// Photographic Overlay & Scrim Tokens
+val MediaScrimMedium = Color(0x991C1917)
+val MediaScrimNav = Color(0xA61C1917)
+val MediaScrimPill = Color(0xB31C1917)
+val MediaScrimStrong = Color(0xBD1C1917)
+val MediaScrimDeep = Color(0xD91C1917)
+val MediaScrimViewer = Color(0xF00B0B0B)
+val MediaTextMuted = Color(0xFFE7DFD3)
+

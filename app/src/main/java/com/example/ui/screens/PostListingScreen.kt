@@ -1423,11 +1423,13 @@ fun PostListingScreen(
                         multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
                     onRemovePhotoAt = { idx ->
-                        photoUrls.removeAt(idx)
-                        if (photoUrls.isEmpty()) {
-                            lastAutoInspectedPhotoKey = null
-                            onClearVisualCondition()
-                            onClearPhotoAssistance()
+                        if (idx in photoUrls.indices) {
+                            photoUrls.removeAt(idx)
+                            if (photoUrls.isEmpty()) {
+                                lastAutoInspectedPhotoKey = null
+                                onClearVisualCondition()
+                                onClearPhotoAssistance()
+                            }
                         }
                     },
                     category = category,
@@ -1507,11 +1509,13 @@ fun PostListingScreen(
                             multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
                         onRemovePhotoAt = { idx ->
-                            photoUrls.removeAt(idx)
-                            if (photoUrls.isEmpty()) {
-                                lastAutoInspectedPhotoKey = null
-                                onClearVisualCondition()
-                                onClearPhotoAssistance()
+                            if (idx in photoUrls.indices) {
+                                photoUrls.removeAt(idx)
+                                if (photoUrls.isEmpty()) {
+                                    lastAutoInspectedPhotoKey = null
+                                    onClearVisualCondition()
+                                    onClearPhotoAssistance()
+                                }
                             }
                         },
                         onMovePhotoLeft = { idx -> movePhoto(idx, idx - 1) },

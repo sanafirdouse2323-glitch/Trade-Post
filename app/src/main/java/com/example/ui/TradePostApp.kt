@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,6 +41,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -373,30 +375,36 @@ fun TradePostApp(
             },
             bottomBar = {
                 if (showTopChrome && !useNavRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets.navigationBars
-                    ) {
-                        destinations.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        haptics.tick()
-                                        navigateToTopTab(dest.route)
-                                    }
-                                },
-                                icon = {
-                                    DestinationIcon(
-                                        dest = dest,
-                                        selected = selected,
-                                        badgeCount = if (dest.route == TradePostDestinations.MESSAGES) totalUnreadMessagesCount else 0
-                                    )
-                                },
-                                label = { Text(dest.label) },
-                                modifier = Modifier.testTag("nav_${dest.route}")
-                            )
+                    Column {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            destinations.forEach { dest ->
+                                val selected = currentRoute == dest.route
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (!selected) {
+                                            haptics.tick()
+                                            navigateToTopTab(dest.route)
+                                        }
+                                    },
+                                    icon = {
+                                        DestinationIcon(
+                                            dest = dest,
+                                            selected = selected,
+                                            badgeCount = if (dest.route == TradePostDestinations.MESSAGES) totalUnreadMessagesCount else 0
+                                        )
+                                    },
+                                    label = { Text(dest.label) },
+                                    modifier = Modifier.testTag("nav_${dest.route}")
+                                )
+                            }
                         }
                     }
                 }
@@ -430,6 +438,10 @@ fun TradePostApp(
                             )
                         }
                     }
+                    VerticalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
                 }
 
                 Column(

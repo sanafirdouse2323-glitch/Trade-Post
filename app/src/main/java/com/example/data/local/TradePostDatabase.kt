@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -139,7 +140,10 @@ data class SellerProfileEntity(
     )
 }
 
-@Entity(tableName = "business_pages")
+@Entity(
+    tableName = "business_pages",
+    indices = [Index(value = ["active", "updatedAtMillis"], name = "idx_business_pages_active_updated")]
+)
 data class BusinessPageEntity(
     @PrimaryKey val id: String,
     val ownerId: String,
@@ -220,7 +224,13 @@ data class BusinessPageEntity(
     )
 }
 
-@Entity(tableName = "listings")
+@Entity(
+    tableName = "listings",
+    indices = [
+        Index(value = ["sellerId"], name = "idx_listings_seller_id"),
+        Index(value = ["status", "createdAtMillis"], name = "idx_listings_status_created")
+    ]
+)
 data class ListingEntity(
     @PrimaryKey val id: String,
     val sellerId: String,
@@ -340,7 +350,10 @@ data class ListingMediaEntity(
     val updatedAtMillis: Long = 0L
 )
 
-@Entity(tableName = "listing_comments")
+@Entity(
+    tableName = "listing_comments",
+    indices = [Index(value = ["listingId", "createdAtMillis"], name = "idx_listing_comments_listing_created")]
+)
 data class ListingCommentEntity(
     @PrimaryKey val id: String,
     val listingId: String,
@@ -363,7 +376,10 @@ data class ListingCommentEntity(
     )
 }
 
-@Entity(tableName = "profile_reviews")
+@Entity(
+    tableName = "profile_reviews",
+    indices = [Index(value = ["targetUserId", "createdAtMillis"], name = "idx_profile_reviews_target_created")]
+)
 data class ProfileReviewEntity(
     @PrimaryKey val id: String,
     val targetUserId: String,
@@ -398,7 +414,10 @@ data class ProfileReviewEntity(
     )
 }
 
-@Entity(tableName = "saved_listings")
+@Entity(
+    tableName = "saved_listings",
+    indices = [Index(value = ["userId", "savedAtMillis"], name = "idx_saved_listings_user_saved")]
+)
 data class SavedListingEntity(
     @PrimaryKey val listingId: String,
     val userId: String,
@@ -477,7 +496,10 @@ data class ConversationEntity(
     )
 }
 
-@Entity(tableName = "chat_messages")
+@Entity(
+    tableName = "chat_messages",
+    indices = [Index(value = ["conversationId", "createdAtMillis"], name = "idx_chat_messages_conv_created")]
+)
 data class ChatMessageEntity(
     @PrimaryKey val id: String,
     val conversationId: String,
@@ -533,7 +555,10 @@ data class SafetyReportEntity(
     )
 }
 
-@Entity(tableName = "blocked_users")
+@Entity(
+    tableName = "blocked_users",
+    indices = [Index(value = ["userId"], name = "idx_blocked_users_user_id")]
+)
 data class BlockedUserEntity(
     @PrimaryKey val blockedUserId: String,
     val userId: String,
@@ -551,7 +576,10 @@ data class BlockedUserEntity(
     )
 }
 
-@Entity(tableName = "verification_requests")
+@Entity(
+    tableName = "verification_requests",
+    indices = [Index(value = ["userId"], name = "idx_verification_requests_user_id")]
+)
 data class VerificationRequestEntity(
     @PrimaryKey val id: String,
     val userId: String,
@@ -578,7 +606,10 @@ data class VerificationRequestEntity(
     )
 }
 
-@Entity(tableName = "checkout_receipts")
+@Entity(
+    tableName = "checkout_receipts",
+    indices = [Index(value = ["userId", "createdAtMillis"], name = "idx_checkout_receipts_user_created")]
+)
 data class CheckoutReceiptEntity(
     @PrimaryKey val id: String,
     val userId: String,
@@ -607,7 +638,10 @@ data class CheckoutReceiptEntity(
     )
 }
 
-@Entity(tableName = "escrow_orders")
+@Entity(
+    tableName = "escrow_orders",
+    indices = [Index(value = ["listingId", "status"], name = "idx_escrow_orders_listing_status")]
+)
 data class EscrowOrderEntity(
     @PrimaryKey val id: String,
     val listingId: String,
@@ -929,7 +963,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1150,6 +1184,22 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15: Migration = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_business_pages_active_updated` ON `business_pages` (`active`, `updatedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_listings_seller_id` ON `listings` (`sellerId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_listings_status_created` ON `listings` (`status`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_listing_comments_listing_created` ON `listing_comments` (`listingId`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_profile_reviews_target_created` ON `profile_reviews` (`targetUserId`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_saved_listings_user_saved` ON `saved_listings` (`userId`, `savedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_chat_messages_conv_created` ON `chat_messages` (`conversationId`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_blocked_users_user_id` ON `blocked_users` (`userId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_verification_requests_user_id` ON `verification_requests` (`userId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_checkout_receipts_user_created` ON `checkout_receipts` (`userId`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_escrow_orders_listing_status` ON `escrow_orders` (`listingId`, `status`)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1163,7 +1213,8 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_10_11,
             MIGRATION_11_12,
             MIGRATION_12_13,
-            MIGRATION_13_14
+            MIGRATION_13_14,
+            MIGRATION_14_15
         )
 
         fun getInstance(context: Context): TradePostDatabase {

@@ -29,7 +29,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -37,11 +40,8 @@ import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Rule
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -123,7 +123,7 @@ internal fun AiDeepResearchTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.ManageSearch, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.AutoMirrored.Filled.ManageSearch, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text("Autonomous Deep Research", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
@@ -692,7 +692,7 @@ internal fun AiSortScoreDecideTab(
                             leadingIcon = {
                                 Icon(
                                     when (mode) {
-                                        SortScoreMode.CHECK_RULES -> Icons.Filled.Rule
+                                        SortScoreMode.CHECK_RULES -> Icons.AutoMirrored.Filled.Rule
                                         SortScoreMode.SORT_CATEGORIES -> Icons.Filled.Category
                                         SortScoreMode.GRADE_SUBMISSION -> Icons.Filled.AutoAwesome
                                     },
@@ -910,7 +910,7 @@ internal fun AiSortScoreDecideTab(
                             val (statusColor, statusIcon) = when (check.status) {
                                 "PASS" -> MaterialTheme.colorScheme.secondary to Icons.Filled.CheckCircle
                                 "FAIL" -> MaterialTheme.colorScheme.error to Icons.Filled.ErrorOutline
-                                else -> MaterialTheme.colorScheme.tertiary to Icons.Filled.HelpOutline
+                                else -> MaterialTheme.colorScheme.tertiary to Icons.AutoMirrored.Filled.HelpOutline
                             }
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),

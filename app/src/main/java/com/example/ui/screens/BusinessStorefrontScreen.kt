@@ -113,6 +113,8 @@ import com.example.ui.components.DistancePill
 import com.example.ui.components.LastSeenLabel
 import com.example.ui.components.ListingCard
 import com.example.ui.components.VerificationBadge
+import com.example.ui.theme.MediaScrimDeep
+import com.example.ui.theme.MediaTextMuted
 import com.example.ui.state.AiTaskState
 import com.example.ui.state.UiState
 import com.example.util.SvgStudioUtils
@@ -621,7 +623,7 @@ private fun StorefrontHeroBanner(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD91C1917)), startY = 40f))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, MediaScrimDeep), startY = 40f))
         )
         val bizLogo = businessPage?.logoUrl?.takeIf { it.isNotBlank() }
         if (bizLogo != null) {
@@ -695,7 +697,7 @@ private fun StorefrontHeroBanner(
             val heroSub = businessPage?.tagline?.takeIf { it.isNotBlank() }?.let {
                 "$it · ${presence.label}"
             } ?: "$effectiveNeighborhood · ${presence.label}"
-            Text(text = heroSub, style = MaterialTheme.typography.bodySmall, color = Color(0xFFE7DFD3))
+            Text(text = heroSub, style = MaterialTheme.typography.bodySmall, color = MediaTextMuted)
         }
     }
 }
