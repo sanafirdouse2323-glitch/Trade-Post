@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.RateReview
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
@@ -200,7 +200,7 @@ fun BusinessStorefrontScreen(
         }
     }
     val featuredCatalog = remember(sellerListings) {
-        sellerListings.filter { it.promoted || it.statusEnum == ListingStatus.ACTIVE }.take(5)
+        sellerListings.filter { it.effectiveStatusEnum() == ListingStatus.ACTIVE }.take(5)
     }
     val reviewMetrics = remember(liveReviews, effectiveReviewCount, effectiveRating, effectivePositive, effectiveNegative) {
         val summary = com.example.model.computeEffectiveRatingSummary(
@@ -584,7 +584,7 @@ fun BusinessStorefrontScreen(
             onDismiss = { showBundleDialog = false },
             onSendBundle = { anchor, msg, offerAmount ->
                 showBundleDialog = false
-                onSendBundleInquiry?.invoke(anchor, msg, offerAmount)
+                onSendBundleInquiry(anchor, msg, offerAmount)
             }
         )
     }
@@ -878,7 +878,7 @@ private fun StorefrontCredibilityCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
+                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.secondary)
                                 Text(
                                     text = "GST / Tax Invoice Available",
                                     style = MaterialTheme.typography.labelSmall,

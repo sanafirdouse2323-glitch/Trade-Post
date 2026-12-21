@@ -24,6 +24,7 @@ data class RecordedAudioClip(
 class LiveVoiceTranslator(context: Context) {
 
     private val appContext = context.applicationContext
+    private val recorderLock = Any()
     private val recording = AtomicBoolean(false)
     private var mediaRecorder: MediaRecorder? = null
     private var outputFile: File? = null
@@ -31,6 +32,7 @@ class LiveVoiceTranslator(context: Context) {
 
     @Volatile
     private var ttsReady = false
+    @Volatile
     private var tts: TextToSpeech? = null
 
     init {
@@ -41,52 +43,60 @@ class LiveVoiceTranslator(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startRecording(): Result<Unit> = runCatching {
-        if (recording.get()) return@runCatching
-        cleanupRecorder(deleteTemp = true)
+        synchronized(recorderLock) {
+            if (recording.get()) return@runCatching
+            cleanupRecorderLocked(deleteTemp = true)
 
-        val tempFile = File.createTempFile("lt_voice_", ".m4a", appContext.cacheDir)
-        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(appContext)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
-        }
-
-        try {
-            recorder.apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioChannels(1)
-                setAudioSamplingRate(16_000)
-                setAudioEncodingBitRate(32_000)
-                setMaxDuration(30_000)
-                setOutputFile(tempFile.absolutePath)
-                prepare()
-                start()
+            val tempFile = File.createTempFile("lt_voice_", ".m4a", appContext.cacheDir)
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(appContext)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
             }
-            mediaRecorder = recorder
-            outputFile = tempFile
-            recordingStartedAtMs = System.currentTimeMillis()
-            recording.set(true)
-        } catch (e: Exception) {
-            runCatching { recorder.release() }
-            runCatching { tempFile.delete() }
-            mediaRecorder = null
-            outputFile = null
-            recording.set(false)
-            throw IllegalStateException("Microphone hardware unavailable on this device.", e)
+
+            try {
+                recorder.apply {
+                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioChannels(1)
+                    setAudioSamplingRate(16_000)
+                    setAudioEncodingBitRate(32_000)
+                    setMaxDuration(30_000)
+                    setOutputFile(tempFile.absolutePath)
+                    prepare()
+                    start()
+                }
+                mediaRecorder = recorder
+                outputFile = tempFile
+                recordingStartedAtMs = System.currentTimeMillis()
+                recording.set(true)
+            } catch (e: Exception) {
+                runCatching { recorder.release() }
+                runCatching { tempFile.delete() }
+                mediaRecorder = null
+                outputFile = null
+                recording.set(false)
+                throw IllegalStateException("Microphone hardware unavailable on this device.", e)
+            }
         }
     }
 
     suspend fun stopRecordingAsM4a(): Result<RecordedAudioClip> = withContext(Dispatchers.IO) {
         runCatching {
-            val wasRecording = recording.getAndSet(false)
-            val elapsedMs = System.currentTimeMillis() - recordingStartedAtMs
-            val recorder = mediaRecorder
-            val file = outputFile
-            mediaRecorder = null
-            outputFile = null
+            val wasRecording: Boolean
+            val elapsedMs: Long
+            val recorder: MediaRecorder?
+            val file: File?
+            synchronized(recorderLock) {
+                wasRecording = recording.getAndSet(false)
+                elapsedMs = System.currentTimeMillis() - recordingStartedAtMs
+                recorder = mediaRecorder
+                file = outputFile
+                mediaRecorder = null
+                outputFile = null
+            }
 
             try {
                 if (wasRecording && recorder != null) {
@@ -120,11 +130,13 @@ class LiveVoiceTranslator(context: Context) {
     }
 
     fun cancelRecording() {
-        recording.set(false)
-        cleanupRecorder(deleteTemp = true)
+        synchronized(recorderLock) {
+            recording.set(false)
+            cleanupRecorderLocked(deleteTemp = true)
+        }
     }
 
-    private fun cleanupRecorder(deleteTemp: Boolean) {
+    private fun cleanupRecorderLocked(deleteTemp: Boolean) {
         val recorder = mediaRecorder
         mediaRecorder = null
         if (recorder != null) {
@@ -177,6 +189,13 @@ class LiveVoiceTranslator(context: Context) {
             "japanese" -> Locale.JAPAN
             "chinese" -> Locale.SIMPLIFIED_CHINESE
             "arabic" -> Locale.forLanguageTag("ar-SA")
+            "hindi" -> Locale.forLanguageTag("hi-IN")
+            "portuguese", "português" -> Locale.forLanguageTag("pt-BR")
+            "korean" -> Locale.KOREA
+            "turkish", "türkçe" -> Locale.forLanguageTag("tr-TR")
+            "polish", "polski" -> Locale.forLanguageTag("pl-PL")
+            "russian" -> Locale.forLanguageTag("ru-RU")
+            "indonesian" -> Locale.forLanguageTag("id-ID")
             else -> Locale.getDefault()
         }
     }

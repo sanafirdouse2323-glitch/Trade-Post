@@ -72,7 +72,7 @@ internal fun SellerStudioRoute(
     onSignInWithGoogleClick: () -> Unit,
     onNavigateSingleTop: (String) -> Unit,
     onPopToDiscover: () -> Unit,
-    initialTab: Int = 0,
+    initialTab: Int = -1,
     onConsumeInitialTab: () -> Unit = {},
     onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> }
 ) {
@@ -85,6 +85,7 @@ internal fun SellerStudioRoute(
     val verificationRequestsState by viewModel.verificationRequestsState.collectAsStateWithLifecycle()
     val checkoutReceiptsState by viewModel.checkoutReceiptsState.collectAsStateWithLifecycle()
     val escrowOrdersState by viewModel.escrowOrdersState.collectAsStateWithLifecycle()
+    val eligibleBuyerOrdersToRateAsSeller by viewModel.eligibleBuyerOrdersToRateAsSeller.collectAsStateWithLifecycle()
     val blockedUsersState by viewModel.blockedUsersState.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     val moderationReportsState by viewModel.moderationReportsState.collectAsStateWithLifecycle()
@@ -162,6 +163,22 @@ internal fun SellerStudioRoute(
         verificationRequestsState = verificationRequestsState,
         checkoutReceiptsState = checkoutReceiptsState,
         escrowOrdersState = escrowOrdersState,
+        eligibleBuyerOrdersToRateAsSeller = eligibleBuyerOrdersToRateAsSeller,
+        onRateBuyer = { buyerId, orderId, rating, sentiment, comment, reasonTag, onSuccess ->
+            val orderTitle = (escrowOrdersState as? UiState.Success)?.data
+                ?.firstOrNull { it.id == orderId }?.listingTitle.orEmpty()
+            viewModel.submitProfileReview(
+                targetUserId = buyerId,
+                orderId = orderId,
+                rating = rating,
+                sentiment = sentiment,
+                comment = comment,
+                listingTitle = orderTitle,
+                reasonTag = reasonTag,
+                reviewRole = com.example.model.ReviewRole.BUYER_REVIEW,
+                onSuccess = onSuccess
+            )
+        },
         blockedUsersState = blockedUsersState,
         onSubmitVerificationRequest = { method, note, countryCode ->
             viewModel.submitVerificationRequest(method, note, countryCode)

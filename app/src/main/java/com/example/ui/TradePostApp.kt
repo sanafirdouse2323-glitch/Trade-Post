@@ -169,7 +169,7 @@ fun TradePostApp(
             }
         }
     )
-    val aiViewModel: AiViewModel = viewModel()
+    val aiViewModel: AiViewModel = viewModel(key = "${currentUserId}_$isCloudSignedIn")
 
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -194,7 +194,7 @@ fun TradePostApp(
 
     var showNotificationCenter by remember { mutableStateOf(false) }
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
-    var pendingStudioInitialTab by remember { mutableIntStateOf(0) }
+    var pendingStudioInitialTab by remember { mutableIntStateOf(-1) }
     var isDiscoverFabExpanded by remember { mutableStateOf(true) }
     val reducedMotion = LocalReducedMotion.current
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
@@ -233,19 +233,19 @@ fun TradePostApp(
         val inQuietHours = notificationPrefs.isWithinQuietHours(currentHour)
         val newOffer = unreadOffers > previousUnreadOffers && notificationPrefs.offersEnabled
         val newMessage = unreadMessages > previousUnreadMessages && notificationPrefs.messagesEnabled
-        if (!inQuietHours &&
+        val shouldShowAlert = !inQuietHours &&
             (newOffer || newMessage) &&
             currentRoute != TradePostDestinations.MESSAGES &&
             currentRoute != TradePostDestinations.CHAT
-        ) {
+        previousUnreadMessages = unreadMessages
+        previousUnreadOffers = unreadOffers
+        if (shouldShowAlert) {
             val alertText = when {
                 newOffer && !newMessage -> "You have $unreadOffers unread offer(s)"
                 else -> "You have $totalUnreadMessagesCount unread message(s)"
             }
             snackbarHostState.showSnackbar(alertText)
         }
-        previousUnreadMessages = unreadMessages
-        previousUnreadOffers = unreadOffers
     }
 
     fun showUndoSnackbar(message: String, actionLabel: String, onUndo: () -> Unit) {
@@ -566,7 +566,7 @@ fun TradePostApp(
                             onNavigateSingleTop = ::navigateSingleTop,
                             onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) },
                             initialTab = pendingStudioInitialTab,
-                            onConsumeInitialTab = { pendingStudioInitialTab = 0 },
+                            onConsumeInitialTab = { pendingStudioInitialTab = -1 },
                             onShowUndoSnackbar = ::showUndoSnackbar
                         )
                     }
@@ -760,8 +760,10 @@ fun TradePostApp(
                         navigateSingleTop(TradePostDestinations.chat(item.targetConversationId))
                     !item.targetListingId.isNullOrBlank() ->
                         navigateSingleTop(TradePostDestinations.listingDetail(item.targetListingId))
-                    item.openStudioTab != null ->
+                    item.openStudioTab != null -> {
+                        pendingStudioInitialTab = item.openStudioTab
                         navigateToTopTab(TradePostDestinations.STUDIO)
+                    }
                 }
             },
             quietHoursActiveLabel = quietLabel,

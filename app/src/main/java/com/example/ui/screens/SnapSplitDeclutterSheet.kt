@@ -212,6 +212,7 @@ fun SnapSplitDeclutterDialog(
                 batchError = null
                 val nextUris = mutableListOf<String>()
                 val nextBmps = mutableListOf<Bitmap>()
+                var failedCount = 0
                 try {
                     val useRefs = onRunSnapAndSplitFromRefs != null
                     uris.take(10).forEachIndexed { idx, uri ->
@@ -223,26 +224,42 @@ fun SnapSplitDeclutterDialog(
                             ).getOrNull()
                             if (dataUri != null) {
                                 nextUris.add(dataUri)
+                            } else {
+                                failedCount++
                             }
                         } else {
                             val bmp = MediaPickerUtils.loadScaledBitmap(context, uri).getOrNull()
                             if (bmp != null) {
-                                val dataUri = MediaPickerUtils.encodeBitmapToWebpDataUri(
-                                    source = bmp,
-                                    maxDim = if (idx == 0) 360 else 680,
-                                    maxBytes = if (idx == 0) 26 * 1024 else 50 * 1024
-                                )
-                                nextBmps.add(bmp)
-                                nextUris.add(dataUri)
+                                val dataUri = runCatching {
+                                    MediaPickerUtils.encodeBitmapToWebpDataUri(
+                                        source = bmp,
+                                        maxDim = if (idx == 0) 360 else 680,
+                                        maxBytes = if (idx == 0) 26 * 1024 else 50 * 1024
+                                    )
+                                }.getOrNull()
+                                if (dataUri != null) {
+                                    nextBmps.add(bmp)
+                                    nextUris.add(dataUri)
+                                } else {
+                                    if (!bmp.isRecycled) bmp.recycle()
+                                    failedCount++
+                                }
+                            } else {
+                                failedCount++
                             }
                         }
                     }
                     if (nextUris.isEmpty()) {
                         pickerError = "Could not load selected photos. Try JPG or PNG images."
                     } else {
+                        if (failedCount > 0) {
+                            pickerError = "$failedCount selected photo${if (failedCount == 1) "" else "s"} could not be loaded and ${if (failedCount == 1) "was" else "were"} skipped."
+                        }
                         pickedPhotoDataUris.clear()
                         pickedPhotoDataUris.addAll(nextUris)
-                        pickedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                        if (snapSplitState !is AiTaskState.Loading) {
+                            pickedBitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                        }
                         pickedBitmaps.clear()
                         pickedBitmaps.addAll(nextBmps)
                         editableDrafts.clear()

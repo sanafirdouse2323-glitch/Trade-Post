@@ -258,7 +258,8 @@ fun RegionFilterBar(
     onClearLocation: () -> Unit,
     modifier: Modifier = Modifier,
     detectedCountryCode: String? = null,
-    onResetToDetectedCountry: (() -> Unit)? = null
+    onResetToDetectedCountry: (() -> Unit)? = null,
+    onSelectRegion: ((countryCode: String?, state: String?, city: String?, locality: String?) -> Unit)? = null
 ) {
     var showRegionSheet by remember { mutableStateOf(false) }
 
@@ -551,6 +552,13 @@ fun RegionFilterBar(
             onSelectRegion = { code, stateName, cityName, localityName ->
                 if (code.isNullOrBlank()) {
                     onClearLocation()
+                } else if (onSelectRegion != null) {
+                    onSelectRegion(
+                        code,
+                        stateName?.takeIf { it.isNotBlank() },
+                        cityName?.takeIf { it.isNotBlank() },
+                        localityName?.takeIf { it.isNotBlank() }
+                    )
                 } else {
                     onSelectCountry(code)
                     if (!stateName.isNullOrBlank()) onSelectState(stateName) else onSelectState(null)
@@ -741,6 +749,7 @@ fun RegionPickerBottomSheet(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .padding(vertical = 2.dp)
                             ) {
                                 Row(

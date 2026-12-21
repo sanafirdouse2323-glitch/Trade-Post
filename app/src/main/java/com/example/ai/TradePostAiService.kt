@@ -403,7 +403,7 @@ class TradePostAiService {
                         "value" to Schema.string(description = "Concise extracted spec value such as 256GB, Yes, 2021, 42,000 km, 2 Bed, Solid Oak")
                     )
                 ),
-                description = "Up to 4 structured buyer-filterable specs extracted from the title, description, or photo"
+                description = "Up to 5 structured buyer-filterable specs extracted from the title, description, or photo"
             ),
             "carryability" to Schema.enumeration(
                 values = CarryabilityTier.entries.map { it.name },
@@ -1275,7 +1275,7 @@ class TradePostAiService {
             suggestedTitle = resolvedTitle,
             suggestedDescription = resolvedDesc,
             suggestedCategory = resolvedCategory,
-            suggestedPrice = json.optDouble("suggestedPrice", priceText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+            suggestedPrice = (json.optDouble("suggestedPrice", priceText.toDoubleOrNull() ?: 0.0).takeIf { it.isFinite() } ?: 0.0).coerceAtLeast(0.0),
             currencyCode = cleanCurrency,
             suggestedTags = if (tagsArr != null) {
                 (0 until tagsArr.length()).mapNotNull { idx -> tagsArr.optString(idx).takeIf { it.isNotBlank() } }
@@ -1661,8 +1661,12 @@ class TradePostAiService {
                 val searchResp = withTimeoutOrNull(12_000L) {
                     primarySearchGroundedModel.generateContent(searchPrompt)
                 }
-                if (searchResp != null) {
-                    webBenchmarkAnswer = extractGroundedAnswer(searchResp)
+                val searchText = searchResp?.text.orEmpty()
+                if (searchResp != null && searchText.isNotBlank()) {
+                    webBenchmarkAnswer = GroundedAnswer(
+                        text = searchText,
+                        sources = extractGroundingSources(searchResp)
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1696,7 +1700,7 @@ class TradePostAiService {
                         appendLine("Inspect all ${photoBitmaps.take(3).size} attached photo(s) closely for exact brand/model cues, completeness (box, cables, accessories), cosmetic wear, scratches, stains, or defects, and adjust prices accordingly.")
                     }
                     if (localComparableSummary.isNotBlank()) {
-                        appendLine("Local LocalTrust comparables: $localComparableSummary")
+                        appendLine("LocalTrust comparables: $localComparableSummary")
                     }
                     val webNotes = webBenchmarkAnswer?.text?.take(1500).orEmpty()
                     if (webNotes.isNotBlank()) {

@@ -173,6 +173,11 @@ class AiViewModel : ViewModel() {
     fun sendChatMessage(userMessage: String, activeListings: List<Listing>) {
         val trimmed = userMessage.trim()
         if (trimmed.isEmpty()) return
+        if (_chatState.value is AiTaskState.Loading || _chatState.value is AiTaskState.Streaming) return
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _chatState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
 
         val priorHistory = _chatMessages.value.map { it.isUser to it.text }
         _chatMessages.update {
@@ -220,6 +225,7 @@ class AiViewModel : ViewModel() {
             _smartMatchState.value = AiTaskState.Error("Enter what you are looking for first.")
             return
         }
+        if (_smartMatchState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _smartMatchState.value = AiTaskState.Loading
             try {
@@ -252,6 +258,7 @@ class AiViewModel : ViewModel() {
             _groundedState.value = AiTaskState.Error("Enter a question or place query first.")
             return
         }
+        if (_groundedState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _groundedState.value = AiTaskState.Loading
             try {
@@ -293,6 +300,7 @@ class AiViewModel : ViewModel() {
                 return
             }
         }
+        if (_valuationState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _valuationState.value = AiTaskState.Loading
             try {
@@ -329,6 +337,7 @@ class AiViewModel : ViewModel() {
             _meetupAgentState.value = AiTaskState.Error("Enter a city or neighborhood first.")
             return
         }
+        if (_meetupAgentState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _meetupAgentState.value = AiTaskState.Loading
             try {
@@ -367,6 +376,7 @@ class AiViewModel : ViewModel() {
             _listingAnalysisState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_listingAnalysisState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _listingAnalysisState.value = AiTaskState.Loading
             try {
@@ -428,6 +438,7 @@ class AiViewModel : ViewModel() {
             _listingAnalysisState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_listingAnalysisState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _listingAnalysisState.value = AiTaskState.Loading
             var decoded: Bitmap? = null
@@ -500,6 +511,7 @@ class AiViewModel : ViewModel() {
             _visualConditionState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_visualConditionState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _visualConditionState.value = AiTaskState.Loading
             try {
@@ -540,6 +552,7 @@ class AiViewModel : ViewModel() {
             _visualConditionState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_visualConditionState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _visualConditionState.value = AiTaskState.Loading
             val bitmaps = mutableListOf<Bitmap>()
@@ -616,6 +629,7 @@ class AiViewModel : ViewModel() {
             )
             return
         }
+        if (_listingSafetyState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _listingSafetyState.value = AiTaskState.Loading
             try {
@@ -687,6 +701,7 @@ class AiViewModel : ViewModel() {
             )
             return
         }
+        if (_listingSafetyState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _listingSafetyState.value = AiTaskState.Loading
             var decoded: Bitmap? = null
@@ -765,6 +780,7 @@ class AiViewModel : ViewModel() {
             _photoAssistanceState.value = AiTaskState.Error("Add at least one photo first.")
             return
         }
+        if (_photoAssistanceState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _photoAssistanceState.value = AiTaskState.Loading
             val reports = PhotoQualityAnalyzer.analyzeListingPhotos(
@@ -896,6 +912,7 @@ class AiViewModel : ViewModel() {
             _docAnalysisState.value = AiTaskState.Error("Attach a PDF/document or photo, or enter a question.")
             return
         }
+        if (_docAnalysisState.value is AiTaskState.Loading || _docAnalysisState.value is AiTaskState.Streaming) return
         viewModelScope.launch {
             _docAnalysisState.value = AiTaskState.Loading
             try {
@@ -931,6 +948,7 @@ class AiViewModel : ViewModel() {
             _translateState.value = AiTaskState.Error("Enter text or record/select audio first.")
             return
         }
+        if (_translateState.value is AiTaskState.Loading || _translateState.value is AiTaskState.Streaming) return
         viewModelScope.launch {
             _translateState.value = AiTaskState.Loading
             try {
@@ -966,6 +984,7 @@ class AiViewModel : ViewModel() {
             _imageGenState.value = AiTaskState.Error("Enter an image prompt or edit instruction.")
             return
         }
+        if (_imageGenState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _imageGenState.value = AiTaskState.Loading
             try {
@@ -994,6 +1013,7 @@ class AiViewModel : ViewModel() {
         locationLabel: String,
         themeStyle: String
     ) {
+        if (_svgFlyerState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _svgFlyerState.value = AiTaskState.Loading
             try {
@@ -1056,6 +1076,7 @@ class AiViewModel : ViewModel() {
             _sellerTrustState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_sellerTrustState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _sellerTrustState.value = AiTaskState.Loading
             try {
@@ -1153,6 +1174,7 @@ class AiViewModel : ViewModel() {
             _deepResearchState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_deepResearchState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _deepResearchProgress.value = "Starting autonomous investigation..."
             _deepResearchState.value = AiTaskState.Loading
@@ -1193,6 +1215,9 @@ class AiViewModel : ViewModel() {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             _searchAgentState.value = AiTaskState.Error("Enter a current event, news topic, or claim to fact-check.")
+            return
+        }
+        if (_searchAgentState.value is AiTaskState.Loading || _searchAgentState.value is AiTaskState.Streaming) {
             return
         }
         if (!TradePostAiService.isFirebaseAiConfigured()) {
@@ -1260,6 +1285,7 @@ class AiViewModel : ViewModel() {
             _sortScoreDecideState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_sortScoreDecideState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _sortScoreDecideState.value = AiTaskState.Loading
             try {
@@ -1306,6 +1332,7 @@ class AiViewModel : ViewModel() {
             _itemValuationState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_itemValuationState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _itemValuationState.value = AiTaskState.Loading
             try {
@@ -1354,6 +1381,7 @@ class AiViewModel : ViewModel() {
             _itemValuationState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_itemValuationState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _itemValuationState.value = AiTaskState.Loading
             val bitmaps = mutableListOf<Bitmap>()
@@ -1415,6 +1443,7 @@ class AiViewModel : ViewModel() {
             _listingDescriptionState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_listingDescriptionState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _listingDescriptionState.value = AiTaskState.Loading
             val bitmaps = mutableListOf<Bitmap>()
@@ -1471,6 +1500,7 @@ class AiViewModel : ViewModel() {
             _snapSplitState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_snapSplitState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _snapSplitState.value = AiTaskState.Loading
             try {
@@ -1509,6 +1539,7 @@ class AiViewModel : ViewModel() {
             _snapSplitState.value = AiTaskState.Error(aiUnavailableMessage)
             return
         }
+        if (_snapSplitState.value is AiTaskState.Loading) return
         viewModelScope.launch {
             _snapSplitState.value = AiTaskState.Loading
             val bitmaps = mutableListOf<Bitmap>()

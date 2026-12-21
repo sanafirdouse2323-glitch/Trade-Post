@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -213,21 +214,28 @@ internal fun PostListingPhotosCard(
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                    shape = CircleShape,
+                                IconButton(
+                                    onClick = { onRemovePhotoAt(index) },
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(2.dp)
-                                        .minimumInteractiveComponentSize()
-                                        .size(26.dp)
-                                        .clickable { onRemovePhotoAt(index) }
                                         .testTag("remove_photo_$index")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                                shape = CircleShape
+                                            )
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Filled.Close,
                                             contentDescription = "Remove photo ${index + 1}",
+                                            tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }

@@ -396,33 +396,45 @@ internal fun BusinessPageEditorDialog(
     var bannerUrl by remember { mutableStateOf(businessPage?.bannerUrl ?: "") }
     var logoUrl by remember { mutableStateOf(businessPage?.logoUrl ?: "") }
     var bizMediaError by remember { mutableStateOf<String?>(null) }
+    var isEncodingBanner by remember { mutableStateOf(false) }
+    var isEncodingLogo by remember { mutableStateOf(false) }
     var showBizErrors by remember { mutableStateOf(false) }
 
     val bannerPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && !isEncodingBanner) {
             scope.launch {
-                MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri)
-                    .onSuccess {
-                        bannerUrl = it
-                        bizMediaError = null
-                    }
-                    .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load banner photo" }
+                isEncodingBanner = true
+                try {
+                    MediaPickerUtils.encodeCompressedPhotoDataUri(context, uri)
+                        .onSuccess {
+                            bannerUrl = it
+                            bizMediaError = null
+                        }
+                        .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load banner photo" }
+                } finally {
+                    isEncodingBanner = false
+                }
             }
         }
     }
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && !isEncodingLogo) {
             scope.launch {
-                MediaPickerUtils.encodeCoverThumbnailDataUri(context, uri)
-                    .onSuccess {
-                        logoUrl = it
-                        bizMediaError = null
-                    }
-                    .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load logo photo" }
+                isEncodingLogo = true
+                try {
+                    MediaPickerUtils.encodeCoverThumbnailDataUri(context, uri)
+                        .onSuccess {
+                            logoUrl = it
+                            bizMediaError = null
+                        }
+                        .onFailure { bizMediaError = it.localizedMessage ?: "Unable to load logo photo" }
+                } finally {
+                    isEncodingLogo = false
+                }
             }
         }
     }
@@ -507,8 +519,14 @@ internal fun BusinessPageEditorDialog(
                             value = bizNeighborhood,
                             onValueChange = { bizNeighborhood = it },
                             label = { Text("Service Area / Locality") },
+                            isError = showBizErrors && bizHoodInvalid,
+                            supportingText = if (showBizErrors && bizHoodInvalid) {
+                                { Text("Enter a service area or tap GPS") }
+                            } else null,
                             singleLine = true,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("biz_neighborhood_input")
                         )
                         OutlinedButton(
                             onClick = {
@@ -702,25 +720,41 @@ internal fun BusinessPageEditorDialog(
                                 onClick = {
                                     bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
+                                enabled = !isEncodingBanner && !isEncodingLogo,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("biz_pick_banner_button")
                             ) {
                                 Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (bannerUrl.isBlank()) "Banner" else "Change Banner", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = when {
+                                        isEncodingBanner -> "Saving..."
+                                        bannerUrl.isBlank() -> "Banner"
+                                        else -> "Change Banner"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                             OutlinedButton(
                                 onClick = {
                                     logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                 },
+                                enabled = !isEncodingBanner && !isEncodingLogo,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("biz_pick_logo_button")
                             ) {
                                 Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (logoUrl.isBlank()) "Logo" else "Change Logo", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = when {
+                                        isEncodingLogo -> "Saving..."
+                                        logoUrl.isBlank() -> "Logo"
+                                        else -> "Change Logo"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                         if (bannerUrl.isNotBlank() || logoUrl.isNotBlank()) {

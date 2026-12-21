@@ -91,6 +91,7 @@ fun BusinessDirectoryScreen(
     onSelectState: (String?) -> Unit = {},
     onSelectCity: (String?) -> Unit = {},
     onSelectLocality: (String?) -> Unit = {},
+    onSelectRegion: ((String?, String?, String?, String?) -> Unit)? = null,
     onClearLocation: () -> Unit = {},
     detectedCountryCode: String? = null,
     onResetToDetectedCountry: (() -> Unit)? = null,
@@ -227,6 +228,7 @@ fun BusinessDirectoryScreen(
                 onSelectState = onSelectState,
                 onSelectCity = onSelectCity,
                 onSelectLocality = onSelectLocality,
+                onSelectRegion = onSelectRegion,
                 onClearLocation = onClearLocation,
                 detectedCountryCode = detectedCountryCode,
                 onResetToDetectedCountry = onResetToDetectedCountry
@@ -255,11 +257,53 @@ fun BusinessDirectoryScreen(
                     Text(businessesState.message, color = MaterialTheme.colorScheme.error)
                 }
                 is UiState.Success -> {
+                    val hasAnyBusinesses = businessesState.data.isNotEmpty()
+                    val hasActiveDirFilter = search.isNotBlank() || filterState.hasLocationFilter
                     if (filteredBusinesses.isEmpty()) {
-                        BusinessDirectoryEmptyState(
-                            hasOwnBusinessPage = hasOwnBusinessPage,
-                            onSetupBusinessClick = onSetupBusinessClick
-                        )
+                        if (hasAnyBusinesses && hasActiveDirFilter) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "No matching businesses found",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Try adjusting your search or clearing the region filter.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = {
+                                            search = ""
+                                            onClearLocation()
+                                        },
+                                        modifier = Modifier.testTag("biz_directory_clear_filters")
+                                    ) {
+                                        Text("Clear Filters")
+                                    }
+                                }
+                            }
+                        } else {
+                            BusinessDirectoryEmptyState(
+                                hasOwnBusinessPage = hasOwnBusinessPage,
+                                onSetupBusinessClick = onSetupBusinessClick
+                            )
+                        }
                     } else {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),

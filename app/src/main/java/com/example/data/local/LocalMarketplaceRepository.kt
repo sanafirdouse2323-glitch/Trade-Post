@@ -2318,7 +2318,17 @@ class LocalMarketplaceRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 val existing = dao.getListingById(listingId) ?: error("Listing not found")
-                require(existing.status != ListingStatus.SOLD.name) { "Listing is already sold out." }
+                require(
+                    existing.status != ListingStatus.SOLD.name &&
+                        existing.status != ListingStatus.RESERVED.name &&
+                        existing.status != ListingStatus.EXPIRED.name
+                ) {
+                    "Expired, reserved, or already sold listings cannot deduct stock."
+                }
+                val expiresAtMillis = existing.expiresAtMillis
+                require(expiresAtMillis == null || expiresAtMillis > System.currentTimeMillis()) {
+                    "Expired listings must be renewed before deducting stock."
+                }
                 val currentQty = existing.availableCount.coerceAtLeast(1)
                 val now = System.currentTimeMillis()
                 if (currentQty > 1) {
@@ -2326,7 +2336,7 @@ class LocalMarketplaceRepository(
                     dao.upsertListing(
                         existing.copy(
                             availableCount = remaining,
-                            status = ListingStatus.ACTIVE.name,
+                            status = existing.status,
                             updatedAtMillis = now
                         )
                     )

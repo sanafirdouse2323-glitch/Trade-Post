@@ -1500,43 +1500,64 @@ class MarketplaceRepository(
             if (cleanSellerHome.isNotEmpty()) payload["sellerHomeCountryCode"] = cleanSellerHome
             if (cleanConfidence.isNotEmpty()) payload["originConfidence"] = cleanConfidence
 
-            val batch = db.batch()
-            batch.set(docRef, payload)
-            batch.set(
-                docRef.collection("media").document("gallery"),
-                mapOf(
-                    "listingId" to docRef.id,
-                    "photoUrls" to cleanPhotos,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val sellerUpdates = mutableMapOf<String, Any>(
-                "lastSeenAt" to FieldValue.serverTimestamp(),
+            val sellerRef = db.collection("sellers").document(uid)
+            val galleryRef = docRef.collection("media").document("gallery")
+            val galleryPayload = mapOf(
+                "listingId" to docRef.id,
+                "photoUrls" to cleanPhotos,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (creditsToDeduct > 0L) {
-                sellerUpdates["promoCredits"] = (sellerProfile.promoCredits - creditsToDeduct).coerceAtLeast(0L)
-            }
-            batch.update(db.collection("sellers").document(uid), sellerUpdates)
-            if (payOneTime && pendingBoostAmount > 0.0) {
-                val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
-                batch.set(
-                    receiptRef,
+                db.runTransaction { tx ->
+                    val freshSellerSnap = tx.get(sellerRef)
+                    require(freshSellerSnap.exists()) { "Seller profile not found." }
+                    val freshCredits = (freshSellerSnap.getLong("promoCredits") ?: 0L).coerceAtLeast(0L)
+                    require(freshCredits >= creditsToDeduct) {
+                        val localLabel = promotionTier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountryCode)
+                        "Not enough plan boost credits. Choose Pay One-Time ($localLabel) or upgrade your plan."
+                    }
+                    tx.set(docRef, payload)
+                    tx.set(galleryRef, galleryPayload)
+                    tx.update(
+                        sellerRef,
+                        mapOf(
+                            "promoCredits" to (freshCredits - creditsToDeduct).coerceAtLeast(0L),
+                            "lastSeenAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }.await()
+            } else {
+                val batch = db.batch()
+                batch.set(docRef, payload)
+                batch.set(galleryRef, galleryPayload)
+                batch.update(
+                    sellerRef,
                     mapOf(
-                        "userId" to uid,
-                        "itemType" to CheckoutItemType.PROMO_BOOST.name,
-                        "itemLabel" to "${promotionTier.label} (${clean.title.take(48)})",
-                        "listingId" to docRef.id,
-                        "amount" to pendingBoostAmount,
-                        "currencyCode" to resolvedCurrency,
-                        "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
-                        "paymentMethodLabel" to CheckoutReceipt.PENDING_BILLING_LABEL,
-                        "status" to "PENDING_PAYMENT_VERIFICATION",
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                if (payOneTime && pendingBoostAmount > 0.0) {
+                    val receiptRef = db.collection("users").document(uid).collection("checkouts").document()
+                    batch.set(
+                        receiptRef,
+                        mapOf(
+                            "userId" to uid,
+                            "itemType" to CheckoutItemType.PROMO_BOOST.name,
+                            "itemLabel" to "${promotionTier.label} (${clean.title.take(48)})",
+                            "listingId" to docRef.id,
+                            "amount" to pendingBoostAmount,
+                            "currencyCode" to resolvedCurrency,
+                            "formattedTotal" to MarketplaceRegions.formatCurrencyAmount(pendingBoostAmount, resolvedCurrency, resolvedCountryCode),
+                            "paymentMethodLabel" to CheckoutReceipt.PENDING_BILLING_LABEL,
+                            "status" to "PENDING_PAYMENT_VERIFICATION",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
             }
-            batch.commit().await()
             savePrivateExactLocation(uid, latitude, longitude)
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -1629,7 +1650,7 @@ class MarketplaceRepository(
                 "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (cleanCondition.isNotEmpty()) updates["condition"] = cleanCondition
+            updates["condition"] = if (cleanCondition.isNotEmpty()) cleanCondition else FieldValue.delete()
             if (expiresAt != null) updates["expiresAt"] = expiresAt
             val cleanCountryCode = countryCode.trim().uppercase().take(8)
             val resolvedCountryName = countryName.trim().take(60)
@@ -1639,9 +1660,9 @@ class MarketplaceRepository(
             if (resolvedCurrency.isNotEmpty()) updates["currencyCode"] = resolvedCurrency
             if (cleanCountryCode.isNotEmpty()) updates["countryCode"] = cleanCountryCode
             if (resolvedCountryName.isNotEmpty()) updates["countryName"] = resolvedCountryName
-            if (state.isNotBlank()) updates["state"] = state.trim().take(80)
-            if (city.isNotBlank()) updates["city"] = city.trim().take(80)
-            if (locality.isNotBlank()) updates["locality"] = locality.trim().take(80)
+            updates["state"] = if (state.isNotBlank()) state.trim().take(80) else FieldValue.delete()
+            updates["city"] = if (city.isNotBlank()) city.trim().take(80) else FieldValue.delete()
+            updates["locality"] = if (locality.isNotBlank()) locality.trim().take(80) else FieldValue.delete()
             LocationPrivacyHelper.obfuscateToNeighborhood(latitude, longitude, listingId)?.let { (pubLat, pubLon) ->
                 updates["latitude"] = pubLat
                 updates["longitude"] = pubLon
@@ -1798,8 +1819,18 @@ class MarketplaceRepository(
             val snap = docRef.get().await()
             require(snap.exists()) { "Listing not found." }
             val currentStatus = snap.getString("status") ?: ListingStatus.ACTIVE.name
-            require(currentStatus !in listOf(ListingStatus.RESERVED.name, ListingStatus.SOLD.name)) {
-                "Stock quantity cannot be edited while reserved or sold."
+            require(
+                currentStatus !in listOf(
+                    ListingStatus.RESERVED.name,
+                    ListingStatus.SOLD.name,
+                    ListingStatus.EXPIRED.name
+                )
+            ) {
+                "Stock quantity cannot be edited while reserved, sold, or expired."
+            }
+            val currentExpiresAt = snap.getTimestamp("expiresAt")
+            require(currentExpiresAt == null || currentExpiresAt.toDate().time > System.currentTimeMillis()) {
+                "This listing has expired. Renew it before editing stock quantity."
             }
             docRef.update(
                 mapOf(
@@ -1826,8 +1857,16 @@ class MarketplaceRepository(
                 val snap = tx.get(docRef)
                 require(snap.exists()) { "Listing not found." }
                 val currentStatus = snap.getString("status") ?: ListingStatus.ACTIVE.name
-                require(currentStatus != ListingStatus.SOLD.name && currentStatus != ListingStatus.RESERVED.name) {
-                    "Reserved or already sold listings cannot deduct stock."
+                require(
+                    currentStatus != ListingStatus.SOLD.name &&
+                        currentStatus != ListingStatus.RESERVED.name &&
+                        currentStatus != ListingStatus.EXPIRED.name
+                ) {
+                    "Expired, reserved, or already sold listings cannot deduct stock."
+                }
+                val currentExpiresAt = snap.getTimestamp("expiresAt")
+                require(currentExpiresAt == null || currentExpiresAt.toDate().time > System.currentTimeMillis()) {
+                    "Expired listings must be renewed before deducting stock."
                 }
                 val currentQty = (snap.getLong("availableCount") ?: 1L).toInt().coerceAtLeast(1)
                 if (currentQty > 1) {
@@ -1836,7 +1875,7 @@ class MarketplaceRepository(
                         docRef,
                         mapOf(
                             "availableCount" to nextQty,
-                            "status" to ListingStatus.ACTIVE.name,
+                            "status" to currentStatus,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     )
@@ -1998,34 +2037,46 @@ class MarketplaceRepository(
                 return Result.success(Unit)
             }
 
-            require(sellerProfile.promoCredits >= tier.creditCost) {
-                "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
-            }
-
-            val batch = db.batch()
-            batch.update(
-                db.collection("listings").document(listingId),
-                mapOf(
-                    "promotionTier" to tier.name,
-                    "promoted" to true,
-                    "premiumPaymentMode" to PremiumPaymentMode.PLAN_CREDIT.name,
-                    "oneTimePaidAmount" to 0.0,
-                    "boostGuaranteeCredits" to tier.creditCost,
-                    "boostGuaranteeExpiresAt" to BoostGuaranteePolicy.guaranteeExpiryFrom(),
-                    "boostGuaranteeRefunded" to false,
-                    "sellerLastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val listingRef = db.collection("listings").document(listingId)
+            val sellerRef = db.collection("sellers").document(uid)
+            db.runTransaction { tx ->
+                val freshListingSnap = tx.get(listingRef)
+                val freshSellerSnap = tx.get(sellerRef)
+                require(freshListingSnap.exists()) { "Listing not found." }
+                require(freshSellerSnap.exists()) { "Seller profile not found." }
+                val freshStatus = freshListingSnap.getString("status") ?: ListingStatus.ACTIVE.name
+                val freshExpiresAt = freshListingSnap.getTimestamp("expiresAt")
+                require(
+                    freshStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) &&
+                        (freshExpiresAt == null || freshExpiresAt.toDate().time > System.currentTimeMillis())
+                ) { "Only non-expired active or paused listings can be promoted." }
+                val freshCredits = (freshSellerSnap.getLong("promoCredits") ?: 0L).coerceAtLeast(0L)
+                require(freshCredits >= tier.creditCost) {
+                    "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
+                }
+                tx.update(
+                    listingRef,
+                    mapOf(
+                        "promotionTier" to tier.name,
+                        "promoted" to true,
+                        "premiumPaymentMode" to PremiumPaymentMode.PLAN_CREDIT.name,
+                        "oneTimePaidAmount" to 0.0,
+                        "boostGuaranteeCredits" to tier.creditCost,
+                        "boostGuaranteeExpiresAt" to BoostGuaranteePolicy.guaranteeExpiryFrom(),
+                        "boostGuaranteeRefunded" to false,
+                        "sellerLastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.update(
-                db.collection("sellers").document(uid),
-                mapOf(
-                    "promoCredits" to (sellerProfile.promoCredits - tier.creditCost).coerceAtLeast(0L),
-                    "lastSeenAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+                tx.update(
+                    sellerRef,
+                    mapOf(
+                        "promoCredits" to (freshCredits - tier.creditCost).coerceAtLeast(0L),
+                        "lastSeenAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
+            }.await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2422,7 +2473,7 @@ class MarketplaceRepository(
                 batch.update(convRef, convUpdates)
             }
             batch.set(msgRef, msgPayload)
-            if (isNewConversation && listing.statusEnum == ListingStatus.ACTIVE) {
+            if (isNewConversation && listing.effectiveStatusEnum() == ListingStatus.ACTIVE) {
                 // Count a first-time buyer inquiry atomically with the new conversation
                 // and its first message. Firestore rules verify the matching conversation
                 // is created in this same batch and that this buyer has not started one before.
@@ -2633,6 +2684,10 @@ class MarketplaceRepository(
                 val currentStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
                 require(currentStatus == ListingStatus.ACTIVE.name) {
                     "This listing is already reserved or sold."
+                }
+                val currentExpiresAt = listingSnap.getTimestamp("expiresAt")
+                require(currentExpiresAt == null || currentExpiresAt.toDate().time > System.currentTimeMillis()) {
+                    "This listing has expired and is no longer accepting new reservations."
                 }
                 val buyerProtection = listingSnap.getBoolean("buyerProtectionEnabled") ?: true
                 require(buyerProtection) {
@@ -3300,6 +3355,21 @@ class MarketplaceRepository(
             if (hasReservedListing) {
                 return Result.failure(
                     IllegalStateException("Please complete or release active reserved listings before deleting your account.")
+                )
+            }
+            val ordersSnap = db.collection("orders")
+                .whereArrayContains("participantUids", uid)
+                .get()
+                .await()
+            val activeOrderStatuses = setOf(
+                EscrowStatus.ESCROW_HELD.name,
+                EscrowStatus.MEETUP_SCHEDULED.name,
+                EscrowStatus.DELIVERED_CONFIRMED.name,
+                EscrowStatus.DISPUTED.name
+            )
+            if (ordersSnap.documents.any { it.getString("status") in activeOrderStatuses }) {
+                return Result.failure(
+                    IllegalStateException("Please complete, cancel, or resolve active meetup orders before deleting your account.")
                 )
             }
             for (doc in ownListings.documents) {

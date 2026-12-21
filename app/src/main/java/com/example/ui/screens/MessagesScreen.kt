@@ -135,7 +135,7 @@ fun MessagesInboxScreen(
     var selectedListingForChat by remember { mutableStateOf<Listing?>(null) }
 
     val chatableListings = remember(availableListings, currentUserId) {
-        availableListings.filter { it.sellerId != currentUserId && it.statusEnum == ListingStatus.ACTIVE }
+        availableListings.filter { it.sellerId != currentUserId && it.effectiveStatusEnum() == ListingStatus.ACTIVE }
     }
     val loadedConversations = remember(conversationsState) {
         (conversationsState as? UiState.Success)?.data.orEmpty()
@@ -586,12 +586,17 @@ private fun ConversationRowCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    if (linkedListing?.statusEnum == ListingStatus.SOLD) {
-                        Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(6.dp)) {
+                    val linkedStatus = linkedListing?.effectiveStatusEnum()
+                    if (linkedStatus == ListingStatus.SOLD || linkedStatus == ListingStatus.EXPIRED) {
+                        val isSold = linkedStatus == ListingStatus.SOLD
+                        Surface(
+                            color = if (isSold) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
                             Text(
-                                text = "SOLD",
+                                text = if (isSold) "SOLD" else "EXPIRED",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = if (isSold) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                             )

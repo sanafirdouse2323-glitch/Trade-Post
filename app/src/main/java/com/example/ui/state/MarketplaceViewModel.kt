@@ -1918,6 +1918,45 @@ class MarketplaceViewModel(
         persistRegionSelection(_filterState.value)
     }
 
+    fun selectRegion(
+        countryCode: String?,
+        stateName: String?,
+        cityName: String?,
+        localityName: String?
+    ) {
+        val cleanCountry = countryCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+        val cleanState = stateName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanCity = cityName?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanLocality = localityName?.trim()?.takeIf { it.isNotEmpty() }
+        regionInitializedFromPrefs = true
+        userChangedCountryThisSession = true
+        _filterState.update { state ->
+            val changed = !state.selectedCountryCode.equals(cleanCountry, ignoreCase = true)
+            val normalizedCat = if (changed && !state.selectedCategoryL1.isNullOrBlank()) {
+                MarketplaceCategories.normalizeSelection(
+                    level1 = state.selectedCategoryL1,
+                    level2 = state.selectedCategoryL2,
+                    level3 = state.selectedCategoryL3,
+                    level4 = state.selectedCategoryL4,
+                    countryCode = cleanCountry
+                )
+            } else {
+                null
+            }
+            state.copy(
+                selectedCountryCode = cleanCountry,
+                selectedState = cleanState,
+                selectedCity = cleanCity,
+                selectedLocality = cleanLocality,
+                selectedCategoryL1 = if (normalizedCat != null) normalizedCat.level1.takeIf { it.isNotBlank() } else state.selectedCategoryL1,
+                selectedCategoryL2 = if (normalizedCat != null) normalizedCat.level2.takeIf { it.isNotBlank() } else state.selectedCategoryL2,
+                selectedCategoryL3 = if (normalizedCat != null) normalizedCat.level3.takeIf { it.isNotBlank() } else state.selectedCategoryL3,
+                selectedCategoryL4 = if (normalizedCat != null) normalizedCat.level4.takeIf { it.isNotBlank() } else state.selectedCategoryL4
+            )
+        }
+        persistRegionSelection(_filterState.value)
+    }
+
     fun clearLocationFilter() {
         regionInitializedFromPrefs = true
         userChangedCountryThisSession = true

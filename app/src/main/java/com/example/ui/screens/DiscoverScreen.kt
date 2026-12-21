@@ -177,6 +177,7 @@ fun DiscoverScreen(
     onSelectState: (String?) -> Unit = {},
     onSelectCity: (String?) -> Unit = {},
     onSelectLocality: (String?) -> Unit = {},
+    onSelectRegion: ((String?, String?, String?, String?) -> Unit)? = null,
     onClearLocation: () -> Unit = {},
     onSelectCategoryL1: (String?) -> Unit = {},
     onSelectCategoryL2: (String?) -> Unit = {},
@@ -733,6 +734,7 @@ fun DiscoverScreen(
                 HomeFeedTab.POPULAR -> MarketplaceFeedPolicy.popularListings(marketplaceListings)
             }
         }
+        val displayedGridRows = remember(displayedListings) { displayedListings.chunked(2) }
 
         // Unified LazyColumn feed wrapped in PullToRefreshBox keeps index 0 = DiscoverFilterBars
         PullToRefreshBox(
@@ -758,6 +760,7 @@ fun DiscoverScreen(
                     onSelectState = onSelectState,
                     onSelectCity = onSelectCity,
                     onSelectLocality = onSelectLocality,
+                    onSelectRegion = onSelectRegion,
                     onClearLocation = onClearLocation,
                     onSelectCategoryL1 = onSelectCategoryL1,
                     onSelectCategoryL2 = onSelectCategoryL2,
@@ -1142,9 +1145,8 @@ fun DiscoverScreen(
                                 }
                             }
                         } else if (layoutMode == DiscoverLayoutMode.GRID) {
-                            val rows = displayedListings.chunked(2)
                             itemsIndexed(
-                                items = rows,
+                                items = displayedGridRows,
                                 key = { _, pair -> "grid_row_${pair.joinToString("_") { it.id }}" },
                                 contentType = { _, _ -> "listing_grid_row" }
                             ) { rowIndex, pair ->
@@ -1182,7 +1184,7 @@ fun DiscoverScreen(
                                         }
                                     }
                                     if (categoryFeedCampaign != null &&
-                                        (rowIndex == 1 || (rowIndex == rows.lastIndex && rows.size < 2))
+                                        (rowIndex == 1 || (rowIndex == displayedGridRows.lastIndex && displayedGridRows.size < 2))
                                     ) {
                                         AdvertisingCampaignBanner(
                                             campaign = categoryFeedCampaign,
@@ -1555,8 +1557,10 @@ fun DiscoverScreen(
                                 if (usesKm) maxDistanceUnitInput.toDouble()
                                 else maxDistanceUnitInput.toDouble() * 1.60934
                             } else null
-                            val parsedMin = minPriceText.toDoubleOrNull()?.takeIf { it >= 0.0 }
-                            val parsedMax = maxPriceText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val rawMin = minPriceText.toDoubleOrNull()?.takeIf { it >= 0.0 }
+                            val rawMax = maxPriceText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val parsedMin = if (rawMin != null && rawMax != null && rawMin > rawMax) rawMax else rawMin
+                            val parsedMax = if (rawMin != null && rawMax != null && rawMin > rawMax) rawMin else rawMax
                             onApplyFilterOptions(
                                 parsedMax,
                                 bizOnly,
@@ -1636,6 +1640,7 @@ private fun DiscoverFilterBars(
     onSelectState: (String?) -> Unit,
     onSelectCity: (String?) -> Unit,
     onSelectLocality: (String?) -> Unit,
+    onSelectRegion: ((String?, String?, String?, String?) -> Unit)? = null,
     onClearLocation: () -> Unit,
     onSelectCategoryL1: (String?) -> Unit,
     onSelectCategoryL2: (String?) -> Unit,
@@ -1672,6 +1677,7 @@ private fun DiscoverFilterBars(
             onSelectState = onSelectState,
             onSelectCity = onSelectCity,
             onSelectLocality = onSelectLocality,
+            onSelectRegion = onSelectRegion,
             onClearLocation = onClearLocation,
             detectedCountryCode = detectedCountryCode,
             onResetToDetectedCountry = onResetToDetectedCountry

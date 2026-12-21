@@ -154,6 +154,11 @@ class GuestToCloudMigrator(
                     safeZoneName = entity.safeZoneName,
                     buyerProtectionEnabled = entity.buyerProtectionEnabled,
                     condition = entity.condition,
+                    carryability = safeEnum(entity.carryability, com.example.model.CarryabilityTier.NONE),
+                    estimatedDimensions = entity.estimatedDimensions,
+                    garageSaleTag = entity.garageSaleTag,
+                    garageSaleWindow = entity.garageSaleWindow,
+                    availableCount = entity.availableCount.coerceAtLeast(1),
                     postedFromCountryCode = entity.postedFromCountryCode,
                     sellerHomeCountryCode = entity.sellerHomeCountryCode,
                     originConfidence = entity.originConfidence

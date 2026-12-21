@@ -29,6 +29,7 @@ import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -138,7 +139,7 @@ fun SellerStudioScreen(
     onUpdateSellerProfileWithPrivacy: ((String, String, String, String, Double?, Double?, RegionSelection, Boolean) -> Unit)? = null,
     onSaveBusinessPageWithPolicy: ((String, String, String, ListingCategory, String, String, String, List<String>, Boolean, Double?, Double?, RegionSelection, String, String, String, Boolean) -> Unit)? = null,
     eligibleBuyerOrdersToRateAsSeller: Map<String, List<EscrowOrder>> = emptyMap(),
-    onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit = { _, _, _, _, _, _ -> },
+    onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> },
     moderationDisputedOrdersState: UiState<List<EscrowOrder>> = UiState.Success(emptyList()),
     onResolveDisputedOrder: (EscrowOrder, EscrowStatus, String) -> Unit = { _, _, _ -> },
     onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
@@ -163,13 +164,13 @@ fun SellerStudioScreen(
     onReplayTour: () -> Unit = {},
     onOpenAdminConsole: (AdminConsoleTab) -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    initialTab: Int = 0,
+    initialTab: Int = -1,
     onConsumeInitialTab: () -> Unit = {},
     settingsSummary: String = "",
     onUnsaveListing: (SavedListing) -> Unit = {}
 ) {
     val haptics = rememberAppHaptics()
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 3)) }
+    var selectedTab by remember { mutableIntStateOf(initialTab.takeIf { it in 0..3 } ?: 0) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var showBusinessEditorDialog by remember { mutableStateOf(false) }
     var showVerificationDialog by remember { mutableStateOf(false) }
@@ -181,7 +182,7 @@ fun SellerStudioScreen(
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
 
     LaunchedEffect(initialTab) {
-        if (initialTab in 1..3) {
+        if (initialTab in 0..3) {
             selectedTab = initialTab
             onConsumeInitialTab()
         }
@@ -222,7 +223,7 @@ fun SellerStudioScreen(
     }
 
     val activeCount = remember(myListingsState) {
-        (myListingsState as? UiState.Success)?.data?.count { it.statusEnum == ListingStatus.ACTIVE } ?: 0
+        (myListingsState as? UiState.Success)?.data?.count { it.effectiveStatusEnum() == ListingStatus.ACTIVE } ?: 0
     }
     val savedCount = remember(savedListingsState) {
         (savedListingsState as? UiState.Success)?.data?.size ?: 0
@@ -322,9 +323,11 @@ fun SellerStudioScreen(
                 ) {
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .clickable { showVerificationDialog = true }
-                            .testTag("studio_verification_badge")
+                            .testTag("studio_verification_badge"),
+                        contentAlignment = Alignment.Center
                     ) {
                         VerificationBadge(verified = profile.verified, compact = false)
                     }
@@ -347,9 +350,33 @@ fun SellerStudioScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    StatPill("Active", activeCount.toString(), Modifier.weight(1f))
-                    StatPill("Saved", savedCount.toString(), Modifier.weight(1f))
-                    StatPill("Boost Credits", "${profile.promoCredits} cr", Modifier.weight(1f))
+                    StatPill(
+                        label = "Active",
+                        value = activeCount.toString(),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (selectedTab != 0) haptics.tick()
+                            selectedTab = 0
+                        }
+                    )
+                    StatPill(
+                        label = "Saved",
+                        value = savedCount.toString(),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (selectedTab != 1) haptics.tick()
+                            selectedTab = 1
+                        }
+                    )
+                    StatPill(
+                        label = "Boost Credits",
+                        value = "${profile.promoCredits} cr",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (selectedTab != 3) haptics.tick()
+                            selectedTab = 3
+                        }
+                    )
                 }
             }
         }
@@ -581,11 +608,20 @@ fun SellerStudioScreen(
 }
 
 @Composable
-private fun StatPill(label: String, value: String, modifier: Modifier = Modifier) {
+private fun StatPill(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(14.dp),
-        modifier = modifier
+        modifier = if (onClick != null) {
+            modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+        } else {
+            modifier
+        }
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

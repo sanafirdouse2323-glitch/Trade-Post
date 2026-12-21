@@ -141,6 +141,8 @@ internal fun SellerStudioBizPlanTab(
     var pinRevealOrder by remember { mutableStateOf<EscrowOrder?>(null) }
     var sellerPinEntryOrder by remember { mutableStateOf<EscrowOrder?>(null) }
     var preReleaseOrder by remember { mutableStateOf<EscrowOrder?>(null) }
+    var showAllOrders by remember { mutableStateOf(false) }
+    var showAllReceipts by remember { mutableStateOf(false) }
 
     fun advanceOrder(order: EscrowOrder, nextStatus: EscrowStatus, enteredPin: String? = null) {
         val detailed = onAdvanceEscrowWithDetails
@@ -481,7 +483,8 @@ internal fun SellerStudioBizPlanTab(
                         Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         Text("Safe-Meetup Orders (${escrowList.size})", style = MaterialTheme.typography.titleMedium)
                     }
-                    escrowList.take(5).forEach { order ->
+                    val displayedOrders = if (showAllOrders) escrowList else escrowList.take(5)
+                    displayedOrders.forEach { order ->
                         val isBuyer = order.buyerId == currentUserId
                         val isSeller = order.sellerId == currentUserId
                         Surface(
@@ -567,6 +570,19 @@ internal fun SellerStudioBizPlanTab(
                             }
                         }
                     }
+                    if (escrowList.size > 5) {
+                        TextButton(
+                            onClick = { showAllOrders = !showAllOrders },
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .testTag("studio_toggle_all_orders")
+                        ) {
+                            Text(
+                                text = if (showAllOrders) "Show fewer" else "Show all ${escrowList.size} orders",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -585,7 +601,8 @@ internal fun SellerStudioBizPlanTab(
                         Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text("Billing Verification Requests (${receipts.size})", style = MaterialTheme.typography.titleMedium)
                     }
-                    receipts.take(5).forEach { r ->
+                    val displayedReceipts = if (showAllReceipts) receipts else receipts.take(5)
+                    displayedReceipts.forEach { r ->
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -600,6 +617,19 @@ internal fun SellerStudioBizPlanTab(
                                 )
                             }
                             Text(r.formattedTotal, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (receipts.size > 5) {
+                        TextButton(
+                            onClick = { showAllReceipts = !showAllReceipts },
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .testTag("studio_toggle_all_receipts")
+                        ) {
+                            Text(
+                                text = if (showAllReceipts) "Show fewer" else "Show all ${receipts.size} requests",
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     }
                 }

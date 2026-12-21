@@ -892,7 +892,8 @@ fun ListingCard(
                             .fillMaxWidth()
                             .height(photoHeight)
                     )
-                    if (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE) {
+                    val effectiveStatus = listing.effectiveStatusEnum()
+                    if (listing.promoted || effectiveStatus != ListingStatus.ACTIVE) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
@@ -902,15 +903,15 @@ fun ListingCard(
                             if (listing.promoted) {
                                 PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
                             }
-                            if (listing.statusEnum != ListingStatus.ACTIVE) {
-                                val isReserved = listing.statusEnum == ListingStatus.RESERVED
+                            if (effectiveStatus != ListingStatus.ACTIVE) {
+                                val isReserved = effectiveStatus == ListingStatus.RESERVED
                                 Surface(
                                     color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(50)
                                 ) {
                                     Text(
-                                        text = listing.statusEnum.label.uppercase(),
+                                        text = effectiveStatus.label.uppercase(),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -983,20 +984,21 @@ fun ListingCard(
                 verticalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 6.dp),
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = contentPadVertical)
             ) {
-                if (!hasPhoto && (listing.promoted || listing.statusEnum != ListingStatus.ACTIVE)) {
+                val effectiveCardStatus = listing.effectiveStatusEnum()
+                if (!hasPhoto && (listing.promoted || effectiveCardStatus != ListingStatus.ACTIVE)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (listing.promoted) {
                             PromotionBadge(listing.promotionTierEnum, listing.premiumPaymentModeEnum)
                         }
-                        if (listing.statusEnum != ListingStatus.ACTIVE) {
-                            val isReserved = listing.statusEnum == ListingStatus.RESERVED
+                        if (effectiveCardStatus != ListingStatus.ACTIVE) {
+                            val isReserved = effectiveCardStatus == ListingStatus.RESERVED
                             Surface(
                                 color = if (isReserved) MaterialTheme.colorScheme.tertiaryContainer
                                 else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(50)
                             ) {
                                 Text(
-                                    text = listing.statusEnum.label.uppercase(),
+                                    text = effectiveCardStatus.label.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isReserved) MaterialTheme.colorScheme.onTertiaryContainer
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1093,7 +1095,7 @@ fun ListingCard(
                     else listing.assessCrossBorder(businessPage).takeIf { it.shouldWarnBuyer }
                 }
                 val showCarryBadge = listing.carryabilityEnum != CarryabilityTier.NONE
-                val showQtyBadge = listing.availableCount > 1 && listing.statusEnum == ListingStatus.ACTIVE
+                val showQtyBadge = listing.availableCount > 1 && listing.effectiveStatusEnum() == ListingStatus.ACTIVE
                 val showGarageBadge = listing.hasGarageSale
                 val showServiceBadge = listing.categoryEnum == ListingCategory.SERVICES
                 val showWantedBadge = listing.isWantedPost

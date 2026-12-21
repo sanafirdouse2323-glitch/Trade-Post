@@ -34,6 +34,7 @@ import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
 import com.example.data.sanitizeListingInput
+import com.example.model.BusinessPage
 import com.example.model.CategoryAttributeRegistry
 import com.example.model.CategorySelection
 import com.example.model.ChatMessage
@@ -61,6 +62,7 @@ import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AiStudioTab
+import com.example.ui.screens.BusinessDirectoryScreen
 import com.example.ui.screens.ChatThreadScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.EuComplianceScreen
@@ -2421,5 +2423,104 @@ class ExampleRobolectricTest {
         activeUserId = "seller_cb"
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("chat_cross_border_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `userPreferencesStore preserves recency order and deduplicates saved searches case insensitively`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = UserPreferencesStore(context)
+        store.clearAll()
+        store.saveSearchQuery("Espresso")
+        store.saveSearchQuery("Mountain Bike")
+        store.saveSearchQuery("espresso")
+        val prefs = store.preferencesFlow.first()
+        assertEquals(listOf("espresso", "Mountain Bike"), prefs.savedSearches)
+        store.removeSavedSearch("ESPRESSO")
+        assertEquals(listOf("Mountain Bike"), store.preferencesFlow.first().savedSearches)
+    }
+
+    @Test
+    fun `businessDirectoryScreen shows clear filters state when search hides existing businesses`() {
+        val biz = BusinessPage(
+            id = "biz_filter_1",
+            ownerId = "owner_filter_1",
+            businessName = "Nordic Craft Studio",
+            tagline = "Custom woodwork",
+            neighborhood = "Mitte, Berlin",
+            countryCode = "DE",
+            countryName = "Germany",
+            city = "Berlin",
+            active = true
+        )
+        var clearedLocation = false
+        composeRule.setContent {
+            TradePostTheme {
+                BusinessDirectoryScreen(
+                    businessesState = UiState.Success(listOf(biz)),
+                    allActiveListings = emptyList(),
+                    hasOwnBusinessPage = false,
+                    onBusinessClick = {},
+                    onSetupBusinessClick = {},
+                    filterState = DiscoverFilterState(selectedCountryCode = "JP"),
+                    onClearLocation = { clearedLocation = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("No matching businesses found").assertIsDisplayed()
+        composeRule.onNodeWithTag("biz_directory_clear_filters").performClick()
+        assertTrue(clearedLocation)
+    }
+
+    @Test
+    fun `sellerStudioReviewsTab keeps buyer rating available until onSuccess fires`() {
+        val order = EscrowOrder(
+            id = "ord_retry_1",
+            listingId = "lst_retry_1",
+            listingTitle = "Vintage Lamp",
+            buyerId = "buyer_retry",
+            buyerName = "Maya Buyer",
+            sellerId = "seller_me",
+            sellerName = "Me",
+            participantUids = listOf("buyer_retry", "seller_me"),
+            amount = 45.0,
+            currencyCode = "USD",
+            formattedAmount = "$45",
+            safeZoneName = "Central Library",
+            status = EscrowStatus.RELEASED.name
+        )
+        var captureOnSuccess: (() -> Unit)? = null
+        composeRule.setContent {
+            TradePostTheme {
+                com.example.ui.screens.SellerStudioReviewsTab(
+                    profile = SellerProfile(userId = "seller_me", displayName = "Me"),
+                    profileReviewsState = UiState.Success(emptyList()),
+                    reviewFilter = null,
+                    onSelectReviewFilter = {},
+                    onOpenVerificationDialog = {},
+                    eligibleBuyerOrdersToRateAsSeller = mapOf("buyer_retry" to listOf(order)),
+                    onRateBuyer = { _, _, _, _, _, _, onSuccess ->
+                        captureOnSuccess = onSuccess
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(androidx.compose.ui.test.hasScrollAction())
+            .performScrollToNode(hasTestTag("rate_buyer_button_ord_retry_1"))
+        composeRule.onNodeWithTag("rate_buyer_button_ord_retry_1").assertIsDisplayed()
+        composeRule.onNodeWithText("Maya Buyer", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("rate_buyer_button_ord_retry_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rate_buyer_comment_input").performTextInput("Friendly and on time!")
+        composeRule.onNodeWithTag("submit_buyer_review_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue("Expected onRateBuyer callback to capture onSuccess", captureOnSuccess != null)
+        // Before backend confirms success, buyer MUST remain visible for retry
+        composeRule.onNodeWithTag("rate_buyer_button_ord_retry_1").assertIsDisplayed()
+        // Once backend confirms success, buyer card is dismissed
+        captureOnSuccess?.invoke()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rate_buyer_button_ord_retry_1").assertDoesNotExist()
     }
 }

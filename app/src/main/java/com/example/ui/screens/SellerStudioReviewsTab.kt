@@ -65,7 +65,7 @@ internal fun SellerStudioReviewsTab(
     isBusy: Boolean = false,
     onReplyToReview: (reviewId: String, replyText: String) -> Unit = { _, _ -> },
     eligibleBuyerOrdersToRateAsSeller: Map<String, List<EscrowOrder>> = emptyMap(),
-    onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String) -> Unit = { _, _, _, _, _, _ -> }
+    onRateBuyer: (buyerId: String, orderId: String, rating: Int, sentiment: ReviewSentiment, comment: String, reasonTag: String, onSuccess: () -> Unit) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val myReviews = (profileReviewsState as? UiState.Success)?.data.orEmpty()
     var pendingBuyerReviewOrder by remember { mutableStateOf<EscrowOrder?>(null) }
@@ -306,8 +306,9 @@ internal fun SellerStudioReviewsTab(
             onDismiss = { pendingBuyerReviewOrder = null },
             onSubmit = { rating, sentiment, comment, reasonTag ->
                 pendingBuyerReviewOrder = null
-                ratedOrderIdsSession = ratedOrderIdsSession + targetOrder.id
-                onRateBuyer(targetOrder.buyerId, targetOrder.id, rating, sentiment, comment, reasonTag)
+                onRateBuyer(targetOrder.buyerId, targetOrder.id, rating, sentiment, comment, reasonTag) {
+                    ratedOrderIdsSession = ratedOrderIdsSession + targetOrder.id
+                }
             }
         )
     }

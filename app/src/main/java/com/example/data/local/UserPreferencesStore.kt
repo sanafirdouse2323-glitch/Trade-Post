@@ -101,6 +101,7 @@ class UserPreferencesStore(context: Context) {
         val CITY = stringPreferencesKey("region_city")
         val LOCALITY = stringPreferencesKey("region_locality")
         val SAVED_SEARCHES = stringSetPreferencesKey("saved_searches")
+        val SAVED_SEARCHES_JSON = stringPreferencesKey("saved_searches_json")
         val RECENTLY_VIEWED_IDS = stringPreferencesKey("recently_viewed_ids_json")
         val CUSTOM_QUICK_REPLIES = stringPreferencesKey("custom_quick_replies_json")
         val LISTING_DRAFT = stringPreferencesKey("listing_draft_json")
@@ -113,6 +114,7 @@ class UserPreferencesStore(context: Context) {
         val EU_POLICY_ACK_MILLIS = longPreferencesKey("eu_policy_ack_millis")
         val COMPLIANCE_COUNTRY_OVERRIDE = stringPreferencesKey("compliance_country_override")
         val FOLLOWED_SELLER_IDS = stringSetPreferencesKey("followed_seller_ids")
+        val FOLLOWED_SELLER_IDS_JSON = stringPreferencesKey("followed_seller_ids_json")
         val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
@@ -152,10 +154,12 @@ class UserPreferencesStore(context: Context) {
                     city = prefs[Keys.CITY]?.takeIf { it.isNotBlank() },
                     locality = prefs[Keys.LOCALITY]?.takeIf { it.isNotBlank() }
                 ),
-                savedSearches = prefs[Keys.SAVED_SEARCHES]
-                    .orEmpty()
-                    .filter { it.isNotBlank() }
-                    .sorted(),
+                savedSearches = prefs[Keys.SAVED_SEARCHES_JSON]
+                    ?.let(::decodeStringList)
+                    ?: prefs[Keys.SAVED_SEARCHES]
+                        .orEmpty()
+                        .filter { it.isNotBlank() }
+                        .sorted(),
                 recentlyViewedIds = decodeStringList(prefs[Keys.RECENTLY_VIEWED_IDS]),
                 customQuickReplies = decodeStringList(prefs[Keys.CUSTOM_QUICK_REPLIES]),
                 listingDraft = decodeListingDraft(prefs[Keys.LISTING_DRAFT]),
@@ -169,8 +173,9 @@ class UserPreferencesStore(context: Context) {
                     acknowledgedAtMillis = prefs[Keys.EU_POLICY_ACK_MILLIS] ?: 0L,
                     selectedComplianceCountry = prefs[Keys.COMPLIANCE_COUNTRY_OVERRIDE].orEmpty()
                 ),
-                followedSellerIds = prefs[Keys.FOLLOWED_SELLER_IDS]
-                    .orEmpty()
+                followedSellerIds = (prefs[Keys.FOLLOWED_SELLER_IDS_JSON]
+                    ?.let(::decodeStringList)
+                    ?: prefs[Keys.FOLLOWED_SELLER_IDS].orEmpty().toList())
                     .filter { it.isNotBlank() }
                     .toSet(),
                 hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
@@ -224,20 +229,27 @@ class UserPreferencesStore(context: Context) {
         val clean = query.trim().take(60)
         if (clean.length < 2) return
         dataStore.edit { prefs ->
-            val current = prefs[Keys.SAVED_SEARCHES].orEmpty().toMutableSet()
-            if (clean !in current && current.size >= 8) {
-                current.firstOrNull()?.let { current.remove(it) }
-            }
-            current.add(clean)
-            prefs[Keys.SAVED_SEARCHES] = current
+            val current = (prefs[Keys.SAVED_SEARCHES_JSON]
+                ?.let(::decodeStringList)
+                ?: prefs[Keys.SAVED_SEARCHES].orEmpty().filter { it.isNotBlank() })
+                .toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            current.add(0, clean)
+            prefs[Keys.SAVED_SEARCHES_JSON] = JSONArray(current.take(8)).toString()
+            prefs.remove(Keys.SAVED_SEARCHES)
         }
     }
 
     suspend fun removeSavedSearch(query: String) {
+        val clean = query.trim()
         dataStore.edit { prefs ->
-            val current = prefs[Keys.SAVED_SEARCHES].orEmpty().toMutableSet()
-            current.remove(query)
-            prefs[Keys.SAVED_SEARCHES] = current
+            val current = (prefs[Keys.SAVED_SEARCHES_JSON]
+                ?.let(::decodeStringList)
+                ?: prefs[Keys.SAVED_SEARCHES].orEmpty().filter { it.isNotBlank() })
+                .toMutableList()
+            current.removeAll { it.equals(clean, ignoreCase = true) }
+            prefs[Keys.SAVED_SEARCHES_JSON] = JSONArray(current).toString()
+            prefs.remove(Keys.SAVED_SEARCHES)
         }
     }
 
@@ -321,18 +333,19 @@ class UserPreferencesStore(context: Context) {
         if (clean.isEmpty()) return false
         var nowFollowing = false
         dataStore.edit { prefs ->
-            val current = prefs[Keys.FOLLOWED_SELLER_IDS].orEmpty().toMutableSet()
-            nowFollowing = if (clean in current) {
-                current.remove(clean)
+            val current = (prefs[Keys.FOLLOWED_SELLER_IDS_JSON]
+                ?.let(::decodeStringList)
+                ?: prefs[Keys.FOLLOWED_SELLER_IDS].orEmpty().filter { it.isNotBlank() })
+                .toMutableList()
+            nowFollowing = if (current.contains(clean)) {
+                current.removeAll { it == clean }
                 false
             } else {
-                if (current.size >= 100) {
-                    current.firstOrNull()?.let { current.remove(it) }
-                }
-                current.add(clean)
+                current.add(0, clean)
                 true
             }
-            prefs[Keys.FOLLOWED_SELLER_IDS] = current
+            prefs[Keys.FOLLOWED_SELLER_IDS_JSON] = JSONArray(current.take(100)).toString()
+            prefs.remove(Keys.FOLLOWED_SELLER_IDS)
         }
         return nowFollowing
     }

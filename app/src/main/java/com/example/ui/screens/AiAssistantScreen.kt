@@ -352,6 +352,7 @@ private fun AiChatTab(
                             quickPrompts.forEach { sample ->
                                 SuggestionChip(
                                     onClick = { onSendChat(sample) },
+                                    enabled = !isBusy,
                                     label = { Text(sample, style = MaterialTheme.typography.labelSmall) }
                                 )
                             }

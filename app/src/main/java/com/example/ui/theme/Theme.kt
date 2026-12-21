@@ -57,7 +57,9 @@ private val LightColorScheme = lightColorScheme(
     outline = HairlineBorder,
     outlineVariant = WarmSand,
     error = ErrorCrimson,
-    errorContainer = ErrorContainerLight
+    onError = WarmIvory,
+    errorContainer = ErrorContainerLight,
+    onErrorContainer = OnErrorContainerLight
 )
 
 private val DarkColorScheme = darkColorScheme(
@@ -84,7 +86,11 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainer = EspressoElevated,
     surfaceContainerHigh = ColorTokens.DarkElevatedHigh,
     outline = ColorTokens.DarkOutline,
-    outlineVariant = EspressoElevated
+    outlineVariant = EspressoElevated,
+    error = ErrorCrimsonDark,
+    onError = OnErrorCrimsonDark,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark
 )
 
 private object ColorTokens {

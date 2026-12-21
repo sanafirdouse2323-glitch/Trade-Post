@@ -28,6 +28,7 @@ val MutedStone = Color(0xFF78716C)
 
 val ErrorCrimson = Color(0xFFBA1A1A)
 val ErrorContainerLight = Color(0xFFFFDAD6)
+val OnErrorContainerLight = Color(0xFF410002)
 
 // Dark Theme Tokens
 val EspressoSurface = Color(0xFF171412)
@@ -41,3 +42,7 @@ val AmberLight = Color(0xFFF7BE72)
 val AmberDarkContainer = Color(0xFF5B3506)
 val LinenInk = Color(0xFFF5EFE6)
 val StoneMutedLight = Color(0xFFA8A29E)
+val ErrorCrimsonDark = Color(0xFFFFB4AB)
+val OnErrorCrimsonDark = Color(0xFF690005)
+val ErrorContainerDark = Color(0xFF93000A)
+val OnErrorContainerDark = Color(0xFFFFDAD6)

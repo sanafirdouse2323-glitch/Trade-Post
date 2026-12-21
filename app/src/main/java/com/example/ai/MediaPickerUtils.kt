@@ -198,6 +198,7 @@ object MediaPickerUtils {
                 targetDim = (targetDim * 0.8f).roundToInt().coerceAtLeast(MIN_FALLBACK_DIM)
             }
 
+            require(encodedBytes.isNotEmpty()) { "Could not encode photo." }
             val encoded = Base64.encodeToString(encodedBytes, Base64.NO_WRAP)
             "data:image/webp;base64,$encoded"
         } finally {

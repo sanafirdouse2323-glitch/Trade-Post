@@ -156,6 +156,12 @@ fun ChatThreadScreen(
                     isCoverThumbnail = true
                 ).onSuccess { encoded ->
                     draftPhotoUrl = encoded
+                }.onFailure { err ->
+                    android.widget.Toast.makeText(
+                        context,
+                        err.localizedMessage ?: "Could not attach photo. Please try another image.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
