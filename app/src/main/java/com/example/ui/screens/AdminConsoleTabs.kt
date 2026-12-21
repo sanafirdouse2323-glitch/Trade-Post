@@ -734,7 +734,7 @@ internal fun AdminCampaignCard(
                 val endAtMillis = campaign.endAt?.toDate()?.time
                 val hasRemainingRunTime = endAtMillis != null && endAtMillis > nowMillis
                 val hasEnded = endAtMillis != null && endAtMillis <= nowMillis
-                if (campaign.status == AdCampaignStatus.LIVE.name) {
+                if (campaign.status == AdCampaignStatus.LIVE.name && !hasEnded) {
                     OutlinedButton(onClick = { onRequestPause(campaign) }, enabled = !isBusy) {
                         Icon(Icons.Filled.PauseCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))

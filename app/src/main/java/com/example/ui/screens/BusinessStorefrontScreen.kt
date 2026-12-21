@@ -203,12 +203,15 @@ fun BusinessStorefrontScreen(
         sellerListings.filter { it.promoted || it.statusEnum == ListingStatus.ACTIVE }.take(5)
     }
     val reviewMetrics = remember(liveReviews, effectiveReviewCount, effectiveRating, effectivePositive, effectiveNegative) {
-        val count = if (liveReviews.isNotEmpty()) liveReviews.size else effectiveReviewCount
-        val avg = if (liveReviews.isNotEmpty()) liveReviews.map { it.rating }.average() else effectiveRating
-        val pos = if (liveReviews.isNotEmpty()) liveReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE } else effectivePositive
-        val neg = if (liveReviews.isNotEmpty()) liveReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE } else effectiveNegative
-        val ratio = if (count > 0) (pos.toFloat() / count.toFloat()).coerceIn(0f, 1f) else 0f
-        StorefrontReviewMetrics(count, avg, pos, neg, ratio)
+        val summary = com.example.model.computeEffectiveRatingSummary(
+            storedRating = effectiveRating,
+            storedReviewCount = effectiveReviewCount,
+            storedPositiveCount = effectivePositive,
+            storedNegativeCount = effectiveNegative,
+            liveReviews = liveReviews
+        )
+        val ratio = if (summary.reviewCount > 0) (summary.positiveCount.toFloat() / summary.reviewCount.toFloat()).coerceIn(0f, 1f) else 0f
+        StorefrontReviewMetrics(summary.reviewCount, summary.ratingAverage, summary.positiveCount, summary.negativeCount, ratio)
     }
     val (allPosCount, allNegCount) = remember(liveReviews) {
         val pos = liveReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }

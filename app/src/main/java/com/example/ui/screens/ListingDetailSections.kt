@@ -970,7 +970,7 @@ fun EscrowProtectionCard(
                     if ((st == EscrowStatus.ESCROW_HELD || st == EscrowStatus.MEETUP_SCHEDULED) && isSeller) {
                         Button(
                             onClick = {
-                                if (escrowOrder.handoffPin.isNotBlank()) {
+                                if (escrowOrder.effectiveRequiresPin) {
                                     showSellerPinEntry = true
                                 } else {
                                     advanceOrder(escrowOrder, EscrowStatus.DELIVERED_CONFIRMED)

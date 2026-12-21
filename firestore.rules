@@ -291,6 +291,20 @@ service cloud.firestore {
              (oldStatus in ['ESCROW_HELD', 'MEETUP_SCHEDULED'] && newStatus == 'CANCELLED' && (uid == buyerId || uid == sellerId));
     }
 
+    function isValidHandoffPinForOrder(orderId, inc, ext) {
+      return inc.status != 'DELIVERED_CONFIRMED' ||
+             (exists(/databases/$(database)/documents/users/$(ext.buyerId)/privatePins/$(orderId)) &&
+              'verifiedHandoffPin' in inc &&
+              inc.verifiedHandoffPin is string &&
+              inc.verifiedHandoffPin == get(/databases/$(database)/documents/users/$(ext.buyerId)/privatePins/$(orderId)).data.pin) ||
+             (!exists(/databases/$(database)/documents/users/$(ext.buyerId)/privatePins/$(orderId)) &&
+              ext.get('handoffPinRequired', false) == false &&
+              (!('handoffPin' in ext) || ext.handoffPin == '' ||
+               ('verifiedHandoffPin' in inc &&
+                inc.verifiedHandoffPin is string &&
+                inc.verifiedHandoffPin == ext.handoffPin)));
+    }
+
     function isNotBlockedPair(uidA, uidB) {
       return !exists(/databases/$(database)/documents/users/$(uidA)/blocked/$(uidB)) &&
              !exists(/databases/$(database)/documents/users/$(uidB)/blocked/$(uidA));
@@ -795,6 +809,23 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && isValidId(docId) && request.auth.uid == userId;
     }
 
+    match /users/{userId}/privatePins/{orderId} {
+      allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               isValidId(orderId) &&
+                               request.auth.uid == userId &&
+                               incoming().buyerId == request.auth.uid &&
+                               incoming().orderId == orderId &&
+                               incoming().pin is string &&
+                               incoming().pin.matches('^[0-9]{4,6}$') &&
+                               incoming().updatedAt is timestamp &&
+                               incoming().updatedAt <= request.time &&
+                               incoming().keys().hasAll(['buyerId', 'orderId', 'pin', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['buyerId', 'orderId', 'pin', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(userId) && isValidId(orderId) && request.auth.uid == userId;
+    }
+
     match /conversations/{conversationId} {
       allow get: if isSignedIn() &&
                     isValidId(conversationId) &&
@@ -1016,10 +1047,12 @@ service cloud.firestore {
                        incoming().safeZoneName is string && incoming().safeZoneName.size() >= 2 && incoming().safeZoneName.size() <= 120 &&
                        incoming().status == 'ESCROW_HELD' &&
                        (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
+                       (!('handoffPinRequired' in incoming()) || incoming().handoffPinRequired is bool) &&
+                       (!incoming().get('handoffPinRequired', false) || existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/privatePins/$(orderId))) &&
                        incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().keys().hasAll(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['listingId', 'listingTitle', 'buyerId', 'buyerName', 'sellerId', 'sellerName', 'participantUids', 'amount', 'currencyCode', 'formattedAmount', 'safeZoneName', 'status', 'handoffPin', 'handoffPinRequired', 'createdAt', 'updatedAt']) &&
                        exists(/databases/$(database)/documents/listings/$(incoming().listingId)) &&
                        isListingCurrentlyActive(get(/databases/$(database)/documents/listings/$(incoming().listingId)).data) &&
                        get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.get('buyerProtectionEnabled', true) == true &&
@@ -1043,8 +1076,14 @@ service cloud.firestore {
                          (incoming().amount == existing().amount &&
                           (!('disputeReason' in incoming()) || (incoming().disputeReason is string && incoming().disputeReason.size() <= 300)) &&
                           (!('disputeReason' in incoming().diff(existing()).affectedKeys()) || incoming().status == 'DISPUTED') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'disputeReason', 'updatedAt']) &&
-                          isValidEscrowTransition(existing().status, incoming().status, request.auth.uid, existing().buyerId, existing().sellerId)) ||
+                          (!('verifiedHandoffPin' in incoming().diff(existing()).affectedKeys()) ||
+                           (incoming().status == 'DELIVERED_CONFIRMED' &&
+                            request.auth.uid == existing().sellerId &&
+                            incoming().verifiedHandoffPin is string &&
+                            incoming().verifiedHandoffPin.matches('^[0-9]{4,6}$'))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'disputeReason', 'verifiedHandoffPin', 'updatedAt']) &&
+                          isValidEscrowTransition(existing().status, incoming().status, request.auth.uid, existing().buyerId, existing().sellerId) &&
+                          isValidHandoffPinForOrder(orderId, incoming(), existing())) ||
                          (existing().status == 'CANCELLED' &&
                           incoming().status == 'ESCROW_HELD' &&
                           request.auth.uid == existing().buyerId &&
@@ -1053,7 +1092,9 @@ service cloud.firestore {
                           incoming().sellerName is string && incoming().sellerName.size() >= 1 && incoming().sellerName.size() <= 60 &&
                           incoming().formattedAmount is string && incoming().formattedAmount.size() >= 1 && incoming().formattedAmount.size() <= 40 &&
                           (!('handoffPin' in incoming()) || (incoming().handoffPin is string && incoming().handoffPin.matches('^[0-9]{4,6}$'))) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'updatedAt']) &&
+                          (!('handoffPinRequired' in incoming()) || incoming().handoffPinRequired is bool) &&
+                          (!incoming().get('handoffPinRequired', false) || existsAfter(/databases/$(database)/documents/users/$(existing().buyerId)/privatePins/$(orderId))) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'safeZoneName', 'amount', 'formattedAmount', 'listingTitle', 'buyerName', 'sellerName', 'handoffPin', 'handoffPinRequired', 'updatedAt']) &&
                           exists(/databases/$(database)/documents/listings/$(existing().listingId)) &&
                           isListingCurrentlyActive(get(/databases/$(database)/documents/listings/$(existing().listingId)).data) &&
                           get(/databases/$(database)/documents/listings/$(existing().listingId)).data.get('buyerProtectionEnabled', true) == true &&

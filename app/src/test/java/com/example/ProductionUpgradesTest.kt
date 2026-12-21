@@ -8,7 +8,10 @@ import com.example.model.Listing
 import com.example.model.ListingInsightsHelper
 import com.example.model.ListingStatus
 import com.example.model.NotificationKind
+import com.example.model.ProfileReview
+import com.example.model.ReviewSentiment
 import com.example.model.VerificationRequest
+import com.example.model.computeEffectiveRatingSummary
 import com.example.ui.theme.ThemeMode
 import com.example.util.ListingDeepLinkParser
 import com.example.util.MeetupScheduleHelper
@@ -188,5 +191,56 @@ class ProductionUpgradesTest {
         assertEquals(ThemeMode.DARK, ThemeMode.fromStored("DARK"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStored("unknown"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromStored(null))
+    }
+
+    @Test
+    fun computeEffectiveRatingSummary_prefersLiveReviewsAndPreservesLargerStoredAggregates() {
+        val liveReviews = listOf(
+            ProfileReview(id = "r1", rating = 5, sentiment = ReviewSentiment.POSITIVE.name),
+            ProfileReview(id = "r2", rating = 4, sentiment = ReviewSentiment.POSITIVE.name),
+            ProfileReview(id = "r3", rating = 2, sentiment = ReviewSentiment.NEGATIVE.name)
+        )
+        val fromLive = computeEffectiveRatingSummary(
+            storedRating = 0.0,
+            storedReviewCount = 0,
+            storedPositiveCount = 0,
+            storedNegativeCount = 0,
+            liveReviews = liveReviews
+        )
+        assertEquals(3, fromLive.reviewCount)
+        assertEquals(11.0 / 3.0, fromLive.ratingAverage, 0.001)
+        assertEquals(2, fromLive.positiveCount)
+        assertEquals(1, fromLive.negativeCount)
+
+        // Falls back to stored aggregates when live stream is capped below storedReviewCount
+        val preserved = computeEffectiveRatingSummary(
+            storedRating = 4.6,
+            storedReviewCount = 120,
+            storedPositiveCount = 112,
+            storedNegativeCount = 8,
+            liveReviews = liveReviews
+        )
+        assertEquals(120, preserved.reviewCount)
+        assertEquals(4.6, preserved.ratingAverage, 0.001)
+        assertEquals(112, preserved.positiveCount)
+        assertEquals(8, preserved.negativeCount)
+
+        // Falls back when no live reviews are observed
+        val empty = computeEffectiveRatingSummary(
+            storedRating = 4.2,
+            storedReviewCount = 5,
+            storedPositiveCount = 4,
+            storedNegativeCount = 1,
+            liveReviews = emptyList()
+        )
+        assertEquals(5, empty.reviewCount)
+        assertEquals(4.2, empty.ratingAverage, 0.001)
+    }
+
+    @Test
+    fun escrowOrder_effectiveRequiresPinMatchesPrivateAndLegacyOrders() {
+        assertFalse(EscrowOrder(id = "o1", handoffPin = "", handoffPinRequired = false).effectiveRequiresPin)
+        assertTrue(EscrowOrder(id = "o2", handoffPin = "", handoffPinRequired = true).effectiveRequiresPin)
+        assertTrue(EscrowOrder(id = "o3", handoffPin = "4829", handoffPinRequired = false).effectiveRequiresPin)
     }
 }

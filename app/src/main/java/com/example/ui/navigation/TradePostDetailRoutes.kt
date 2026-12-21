@@ -378,6 +378,8 @@ internal fun ListingDetailRoute(
     val escrowOrdersState by viewModel.escrowOrdersState.collectAsStateWithLifecycle()
     val viewedListingCommentsState by viewModel.viewedListingCommentsState.collectAsStateWithLifecycle()
     val viewedListingGalleryPhotos by viewModel.viewedListingGalleryPhotos.collectAsStateWithLifecycle()
+    val viewedSellerId by viewModel.viewedSellerId.collectAsStateWithLifecycle()
+    val viewedProfileReviewsState by viewModel.viewedProfileReviewsState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val followedSellerIds by viewModel.followedSellerIds.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -394,6 +396,13 @@ internal fun ListingDetailRoute(
         viewModel.loadListingComments(listingId, listing?.photoUrls.orEmpty())
     }
 
+    LaunchedEffect(listing?.sellerId, listing?.businessId) {
+        val sellerIdToLoad = listing?.sellerId
+        if (!sellerIdToLoad.isNullOrBlank()) {
+            viewModel.loadSellerAndBusiness(sellerIdToLoad, listing.businessId)
+        }
+    }
+
     if (listing == null) {
         val isLoading = activeListingsState is UiState.Loading || myListingsState is UiState.Loading
         FallbackTopBarScreen(
@@ -406,6 +415,13 @@ internal fun ListingDetailRoute(
     }
 
     val sellerProf = allSellersMap[listing.sellerId]
+    val sellerReviewsForDetail = remember(viewedSellerId, viewedProfileReviewsState, listing.sellerId) {
+        if (viewedSellerId == listing.sellerId) {
+            (viewedProfileReviewsState as? UiState.Success)?.data.orEmpty()
+        } else {
+            emptyList()
+        }
+    }
     val sellerBusinessPage = remember(activeBusinessesState, listing.businessId, listing.sellerId) {
         val list = (activeBusinessesState as? UiState.Success)?.data.orEmpty()
         list.firstOrNull { !listing.businessId.isNullOrBlank() && it.id == listing.businessId }
@@ -485,6 +501,7 @@ internal fun ListingDetailRoute(
         onDeleteListing = { viewModel.deleteListing(listing.id, onSuccess = onBack) },
         onRenewListing = { viewModel.renewListing(listing) },
         sellerProfile = sellerProf,
+        sellerReviews = sellerReviewsForDetail,
         activePlan = mySellerProfile?.planEnum ?: MonetizationPlan.FREE,
         distanceLabel = distanceLabel,
         existingConversationId = existingConvId,

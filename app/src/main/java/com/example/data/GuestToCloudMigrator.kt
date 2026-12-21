@@ -125,6 +125,10 @@ class GuestToCloudMigrator(
             for (entity in guestListings) {
                 val key = listingSyncedKey(cloudUserId, entity.id)
                 if (!prefs.getString(key, null).isNullOrBlank()) continue
+                val fullPhotoUrls = dao.getListingMedia(entity.id)?.photoUrls
+                    ?.filter { it.isNotBlank() }
+                    .orEmpty()
+                    .ifEmpty { entity.photoUrls }
                 val res = target.createListing(
                     sellerProfile = cloudProfile,
                     businessPage = null,
@@ -146,7 +150,7 @@ class GuestToCloudMigrator(
                     city = entity.city,
                     locality = entity.locality,
                     currencyCode = entity.currencyCode,
-                    photoUrls = entity.photoUrls,
+                    photoUrls = fullPhotoUrls,
                     safeZoneName = entity.safeZoneName,
                     buyerProtectionEnabled = entity.buyerProtectionEnabled,
                     condition = entity.condition,

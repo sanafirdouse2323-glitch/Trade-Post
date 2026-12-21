@@ -1532,6 +1532,44 @@ data class ProfileReview(
     val hasSellerReply: Boolean get() = sellerReply.isNotBlank()
 }
 
+data class EffectiveRatingSummary(
+    val ratingAverage: Double,
+    val reviewCount: Int,
+    val positiveCount: Int,
+    val negativeCount: Int
+)
+
+/**
+ * Prefers live observed review documents whenever they are available and at least as fresh as
+ * the stored aggregate counters (so Cloud mode shows real ratings without weakening Firestore
+ * rules that prevent clients from editing aggregate fields on sellers/businesses/listings).
+ * Falls back to stored aggregates when reviews are empty or truncated below the stored count.
+ */
+fun computeEffectiveRatingSummary(
+    storedRating: Double,
+    storedReviewCount: Int,
+    storedPositiveCount: Int,
+    storedNegativeCount: Int,
+    liveReviews: List<ProfileReview>
+): EffectiveRatingSummary {
+    if (liveReviews.isNotEmpty() && liveReviews.size >= storedReviewCount) {
+        val pos = liveReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
+        val neg = liveReviews.count { it.sentimentEnum == ReviewSentiment.NEGATIVE }
+        return EffectiveRatingSummary(
+            ratingAverage = liveReviews.map { it.rating }.average(),
+            reviewCount = liveReviews.size,
+            positiveCount = pos,
+            negativeCount = neg
+        )
+    }
+    return EffectiveRatingSummary(
+        ratingAverage = storedRating,
+        reviewCount = storedReviewCount,
+        positiveCount = storedPositiveCount,
+        negativeCount = storedNegativeCount
+    )
+}
+
 data class ComparablePriceGuidance(
     val sampleCount: Int,
     val minComparablesNeeded: Int = ComparablePriceCalculator.MIN_COMPARABLES,
@@ -1847,10 +1885,12 @@ data class EscrowOrder(
     val safeZoneName: String = "",
     val status: String = EscrowStatus.ESCROW_HELD.name,
     val handoffPin: String = "",
+    val handoffPinRequired: Boolean = false,
     val disputeReason: String = "",
     val disputeResolutionNote: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val statusEnum: EscrowStatus get() = safeEnum(status, EscrowStatus.ESCROW_HELD)
+    val effectiveRequiresPin: Boolean get() = handoffPinRequired || handoffPin.isNotBlank()
 }

@@ -443,6 +443,7 @@ class MarketplaceViewModel(
         repository.observeProfileReviews(currentUserId).asUiState("Failed to load your profile reviews")
 
     private val _viewedSellerId = MutableStateFlow<String?>(null)
+    val viewedSellerId: StateFlow<String?> = _viewedSellerId.asStateFlow()
     val viewedProfileReviewsState: StateFlow<UiState<List<ProfileReview>>> =
         _viewedSellerId.flatMapLatest { sellerId ->
             if (sellerId.isNullOrBlank()) {
@@ -1482,40 +1483,61 @@ class MarketplaceViewModel(
 
     fun renewListing(listing: Listing, extraDays: Int = 30) {
         if (_isBusy.value || listing.id.isBlank()) return
-        val nextExpiry = Timestamp(Date(System.currentTimeMillis() + extraDays * 86_400_000L))
-        updateListing(
-            listingId = listing.id,
-            title = listing.title,
-            description = listing.description,
-            category = listing.categoryEnum,
-            price = listing.price,
-            priceType = listing.priceTypeEnum,
-            locationName = listing.locationName,
-            attributes = listing.attributes,
-            tags = listing.tags,
-            status = ListingStatus.ACTIVE,
-            latitude = listing.latitude,
-            longitude = listing.longitude,
-            countryCode = listing.countryCode,
-            countryName = listing.countryName,
-            state = listing.state,
-            city = listing.city,
-            locality = listing.locality,
-            currencyCode = listing.currencyCode,
-            photoUrls = listing.photoUrls,
-            safeZoneName = listing.safeZoneName,
-            buyerProtectionEnabled = listing.buyerProtectionEnabled,
-            condition = listing.effectiveCondition,
-            expiresAt = nextExpiry,
-            carryability = listing.carryabilityEnum,
-            estimatedDimensions = listing.estimatedDimensions,
-            garageSaleTag = listing.garageSaleTag,
-            garageSaleWindow = listing.garageSaleWindow,
-            availableCount = listing.effectiveAvailableCount,
-            onSuccess = {
-                _statusBanner.value = "Renewed \"${listing.title}\" for $extraDays days!"
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                // Fetch the full media/gallery doc first so renewing never overwrites photos 2..5
+                // with just the listing document's cover thumbnail.
+                val galleryRes = repository.getListingGalleryPhotos(listing.id)
+                if (galleryRes.isFailure) {
+                    _statusBanner.value = "Could not load existing photos to renew safely. Please try again."
+                    return@launch
+                }
+                val preservedPhotos = galleryRes.getOrNull().orEmpty().ifEmpty { listing.photoUrls }
+                val nextExpiry = Timestamp(Date(System.currentTimeMillis() + extraDays * 86_400_000L))
+                val res = repository.updateListing(
+                    listingId = listing.id,
+                    title = listing.title,
+                    description = listing.description,
+                    category = listing.categoryEnum,
+                    price = listing.price,
+                    priceType = listing.priceTypeEnum,
+                    locationName = listing.locationName,
+                    attributes = listing.attributes,
+                    tags = listing.tags,
+                    status = ListingStatus.ACTIVE,
+                    latitude = listing.latitude,
+                    longitude = listing.longitude,
+                    countryCode = listing.countryCode,
+                    countryName = listing.countryName,
+                    state = listing.state,
+                    city = listing.city,
+                    locality = listing.locality,
+                    currencyCode = listing.currencyCode,
+                    photoUrls = preservedPhotos,
+                    safeZoneName = listing.safeZoneName,
+                    buyerProtectionEnabled = listing.buyerProtectionEnabled,
+                    condition = listing.effectiveCondition,
+                    expiresAt = nextExpiry,
+                    carryability = listing.carryabilityEnum,
+                    estimatedDimensions = listing.estimatedDimensions,
+                    garageSaleTag = listing.garageSaleTag,
+                    garageSaleWindow = listing.garageSaleWindow,
+                    availableCount = listing.effectiveAvailableCount
+                )
+                res.onSuccess {
+                    _statusBanner.value = "Renewed \"${listing.title}\" for $extraDays days!"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "Failed to renew listing"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "Failed to renew listing"
+            } finally {
+                _isBusy.value = false
             }
-        )
+        }
     }
 
     fun sendMeetupCheckIn(
@@ -2470,13 +2492,14 @@ class MarketplaceViewModel(
         }
     }
 
-    fun submitAdvertisingCampaign(draft: AdCampaignDraft) {
+    fun submitAdvertisingCampaign(draft: AdCampaignDraft, onSuccess: () -> Unit = {}) {
         if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 repository.submitAdvertisingCampaign(draft).onSuccess {
                     _statusBanner.value = "Advertising request submitted for review."
+                    onSuccess()
                 }.onFailure { error ->
                     _statusBanner.value = error.localizedMessage ?: "Could not submit advertising request."
                 }
@@ -2951,15 +2974,13 @@ class MarketplaceViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val res = repository.moderateListingStatus(listingId, nextStatus)
+                val res = repository.moderateListingStatus(
+                    listingId = listingId,
+                    nextStatus = nextStatus,
+                    reportId = reportId,
+                    resolutionNote = resolutionNote
+                )
                 res.onSuccess {
-                    if (!reportId.isNullOrBlank()) {
-                        repository.reviewSafetyReport(
-                            reportId = reportId,
-                            nextStatus = "RESOLVED",
-                            resolutionNote = resolutionNote.ifBlank { "Listing set to ${nextStatus.label} by moderator." }
-                        )
-                    }
                     _statusBanner.value = "Listing moderated: ${nextStatus.label}"
                 }.onFailure { err ->
                     _statusBanner.value = err.localizedMessage ?: "Failed to moderate listing"

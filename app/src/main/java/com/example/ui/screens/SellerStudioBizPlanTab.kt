@@ -121,7 +121,7 @@ internal fun SellerStudioBizPlanTab(
     onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
     myAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
     adminAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
-    onSubmitAdvertisingCampaign: (AdCampaignDraft) -> Unit = {},
+    onSubmitAdvertisingCampaign: (AdCampaignDraft, () -> Unit) -> Unit = { _, _ -> },
     onQuoteAdvertisingCampaign: (String, Double, String, String) -> Unit = { _, _, _, _ -> },
     onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
     onPublishAdvertisingCampaign: (String) -> Unit = {},
@@ -544,7 +544,7 @@ internal fun SellerStudioBizPlanTab(
                                     if (isSeller && (order.statusEnum == EscrowStatus.ESCROW_HELD || order.statusEnum == EscrowStatus.MEETUP_SCHEDULED)) {
                                         Button(
                                             onClick = {
-                                                if (order.handoffPin.isNotBlank()) {
+                                                if (order.effectiveRequiresPin) {
                                                     sellerPinEntryOrder = order
                                                 } else {
                                                     advanceOrder(order, EscrowStatus.DELIVERED_CONFIRMED)

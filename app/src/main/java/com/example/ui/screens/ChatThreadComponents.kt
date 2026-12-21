@@ -479,7 +479,7 @@ internal fun ChatSafeMeetupStrip(
                             onClick = {
                                 when (nextAction.second) {
                                     EscrowStatus.DELIVERED_CONFIRMED -> {
-                                        if (activeEscrowOrder.handoffPin.isNotBlank()) {
+                                        if (activeEscrowOrder.effectiveRequiresPin) {
                                             showSellerPinEntry = true
                                         } else {
                                             advanceOrder(activeEscrowOrder, EscrowStatus.DELIVERED_CONFIRMED)

@@ -187,7 +187,8 @@ fun ListingDetailScreen(
     isFollowingSeller: Boolean = false,
     onToggleFollowSeller: (() -> Unit)? = null,
     onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null,
-    onRenewListing: (() -> Unit)? = null
+    onRenewListing: (() -> Unit)? = null,
+    sellerReviews: List<com.example.model.ProfileReview> = emptyList()
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -212,10 +213,27 @@ fun ListingDetailScreen(
         listingStatus == ListingStatus.ACTIVE &&
         bundleCandidates.isNotEmpty()
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
-    val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
-    val effectiveReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount
-    val effectivePositive = sellerProfile?.positiveCount ?: 0
-    val effectiveNegative = sellerProfile?.negativeCount ?: 0
+    val effectiveRatingSummary = remember(
+        sellerProfile?.ratingAverage,
+        sellerProfile?.reviewCount,
+        sellerProfile?.positiveCount,
+        sellerProfile?.negativeCount,
+        listing.sellerRating,
+        listing.sellerReviewCount,
+        sellerReviews
+    ) {
+        com.example.model.computeEffectiveRatingSummary(
+            storedRating = sellerProfile?.ratingAverage ?: listing.sellerRating,
+            storedReviewCount = sellerProfile?.reviewCount ?: listing.sellerReviewCount,
+            storedPositiveCount = sellerProfile?.positiveCount ?: 0,
+            storedNegativeCount = sellerProfile?.negativeCount ?: 0,
+            liveReviews = sellerReviews
+        )
+    }
+    val effectiveRating = effectiveRatingSummary.ratingAverage
+    val effectiveReviewCount = effectiveRatingSummary.reviewCount
+    val effectivePositive = effectiveRatingSummary.positiveCount
+    val effectiveNegative = effectiveRatingSummary.negativeCount
     val effectiveLastSeen = sellerProfile?.effectiveLastSeen ?: listing.sellerLastSeenAt ?: listing.updatedAt
     val isBusinessSeller = listing.sellerAccountTypeEnum == AccountType.BUSINESS || businessPage != null
     val memberSinceLabel = formatMemberSince(sellerProfile?.createdAt ?: listing.createdAt)

@@ -57,6 +57,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -445,18 +446,38 @@ class MarketplaceRepository(
         val uid = requireUserId()
         check(uid == userId) { "Refusing cross-user escrow orders stream." }
         val path = "orders"
+        val ordersFlow = db.collection(path)
+            .whereArrayContains("participantUids", userId)
+            .limit(50L)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    EscrowOrder::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            }
+            .wrapStreamErrors(uid, OperationType.LIST, path)
+        val buyerPinsFlow = db.collection("users").document(userId).collection("privatePins")
+            .limit(50L)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val pin = doc.getString("pin")?.trim().orEmpty()
+                    if (pin.isNotEmpty()) doc.id to pin else null
+                }.toMap()
+            }
+            .catch { emit(emptyMap()) }
         emitAll(
-            db.collection(path)
-                .whereArrayContains("participantUids", userId)
-                .limit(50L)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(
-                        EscrowOrder::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+            combine(ordersFlow, buyerPinsFlow) { orders, buyerPins ->
+                orders.map { order ->
+                    val privatePin = if (order.buyerId == userId) buyerPins[order.id] else null
+                    if (!privatePin.isNullOrBlank()) {
+                        order.copy(handoffPin = privatePin, handoffPinRequired = true)
+                    } else {
+                        order
+                    }
                 }
-                .wrapStreamErrors(uid, OperationType.LIST, path)
+            }
         )
     }
 
@@ -1655,11 +1676,6 @@ class MarketplaceRepository(
             val listingSnapshot = db.collection("listings").document(listingId).get().await()
             require(listingSnapshot.exists()) { "Listing not found." }
             val currentStatus = listingSnapshot.getString("status") ?: ListingStatus.ACTIVE.name
-            val expiresAt = listingSnapshot.getTimestamp("expiresAt")
-            val isExpiredActiveOrPaused =
-                currentStatus in listOf(ListingStatus.ACTIVE.name, ListingStatus.PAUSED.name) &&
-                    expiresAt != null &&
-                    expiresAt.toDate().time <= System.currentTimeMillis()
             require(currentStatus != ListingStatus.SOLD.name) { "Sold listings cannot be reactivated." }
             require(currentStatus != ListingStatus.EXPIRED.name || nextStatus == ListingStatus.SOLD) {
                 "Expired listings must be renewed before they can be reactivated."
@@ -1668,9 +1684,6 @@ class MarketplaceRepository(
                 (currentStatus != ListingStatus.RESERVED.name || nextStatus == ListingStatus.ACTIVE) &&
                     (nextStatus != ListingStatus.RESERVED || currentStatus == ListingStatus.ACTIVE.name)
             ) { "This reservation status change is not allowed." }
-            require(!isExpiredActiveOrPaused || nextStatus == ListingStatus.SOLD) {
-                "This listing has expired. Edit it and set a new expiry before changing its status."
-            }
             val updates = mutableMapOf<String, Any>(
                 "status" to nextStatus.name,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -2612,6 +2625,7 @@ class MarketplaceRepository(
                 .ifBlank { "Public Safe Zone" }
             val listingRef = db.collection("listings").document(listing.id)
             val orderRef = db.collection("orders").document(orderId)
+            val pinRef = db.collection("users").document(buyerId).collection("privatePins").document(orderId)
 
             db.runTransaction { tx ->
                 val listingSnap = tx.get(listingRef)
@@ -2619,10 +2633,6 @@ class MarketplaceRepository(
                 val currentStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
                 require(currentStatus == ListingStatus.ACTIVE.name) {
                     "This listing is already reserved or sold."
-                }
-                val expiresAt = listingSnap.getTimestamp("expiresAt")
-                require(expiresAt == null || expiresAt.toDate().time > System.currentTimeMillis()) {
-                    "This listing has expired."
                 }
                 val buyerProtection = listingSnap.getBoolean("buyerProtectionEnabled") ?: true
                 require(buyerProtection) {
@@ -2661,6 +2671,15 @@ class MarketplaceRepository(
                     java.security.SecureRandom().nextInt(10000)
                 )
 
+                tx.set(
+                    pinRef,
+                    mapOf(
+                        "buyerId" to buyerId,
+                        "orderId" to orderId,
+                        "pin" to generatedPin,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
                 if (orderSnap.exists()) {
                     tx.update(
                         orderRef,
@@ -2671,7 +2690,8 @@ class MarketplaceRepository(
                             "amount" to serverPrice,
                             "formattedAmount" to formattedAmount,
                             "safeZoneName" to resolvedZone,
-                            "handoffPin" to generatedPin,
+                            "handoffPin" to FieldValue.delete(),
+                            "handoffPinRequired" to true,
                             "status" to EscrowStatus.ESCROW_HELD.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -2691,7 +2711,7 @@ class MarketplaceRepository(
                             "currencyCode" to serverCurrency,
                             "formattedAmount" to formattedAmount,
                             "safeZoneName" to resolvedZone,
-                            "handoffPin" to generatedPin,
+                            "handoffPinRequired" to true,
                             "status" to EscrowStatus.ESCROW_HELD.name,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -2746,6 +2766,7 @@ class MarketplaceRepository(
                     orderSnap.getString("status"),
                     EscrowStatus.ESCROW_HELD
                 )
+                var verifiedPinToSend: String? = null
                 when (nextStatus) {
                     EscrowStatus.RELEASED -> {
                         require(uid == buyerId) { "Only the buyer can mark a meetup order complete." }
@@ -2758,11 +2779,19 @@ class MarketplaceRepository(
                         require(currentStatus in listOf(EscrowStatus.ESCROW_HELD, EscrowStatus.MEETUP_SCHEDULED)) {
                             "Invalid transition to handover confirmation."
                         }
-                        val serverPin = orderSnap.getString("handoffPin").orEmpty().trim()
-                        if (serverPin.isNotEmpty()) {
-                            require(enteredPin?.trim() == serverPin) {
+                        val pinRequired = orderSnap.getBoolean("handoffPinRequired") ?: false
+                        val legacyPin = orderSnap.getString("handoffPin").orEmpty().trim()
+                        if (pinRequired || legacyPin.isNotEmpty()) {
+                            val cleanPin = enteredPin?.trim().orEmpty()
+                            require(cleanPin.matches(Regex("^[0-9]{4,6}$"))) {
                                 "Enter the buyer's 4-digit Handoff PIN to confirm physical handover."
                             }
+                            if (legacyPin.isNotEmpty()) {
+                                require(cleanPin == legacyPin) {
+                                    "Enter the buyer's 4-digit Handoff PIN to confirm physical handover."
+                                }
+                            }
+                            verifiedPinToSend = cleanPin
                         }
                     }
                     EscrowStatus.MEETUP_SCHEDULED -> {
@@ -2789,6 +2818,9 @@ class MarketplaceRepository(
                 )
                 if (!safeZoneName.isNullOrBlank()) {
                     orderUpdates["safeZoneName"] = safeZoneName.trim().take(120)
+                }
+                if (!verifiedPinToSend.isNullOrBlank()) {
+                    orderUpdates["verifiedHandoffPin"] = verifiedPinToSend
                 }
                 val cleanDisputeReason = disputeReason.trim().take(300)
                 if (nextStatus == EscrowStatus.DISPUTED && cleanDisputeReason.isNotEmpty()) {
@@ -2853,6 +2885,15 @@ class MarketplaceRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (nextStatus == EscrowStatus.DELIVERED_CONFIRMED &&
+                !enteredPin.isNullOrBlank() &&
+                e is FirebaseFirestoreException &&
+                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            ) {
+                return Result.failure(
+                    IllegalArgumentException("Could not verify Handoff PIN. Ask the buyer to confirm their 4-digit PIN and try again.")
+                )
+            }
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
@@ -3253,6 +3294,14 @@ class MarketplaceRepository(
             val otherRefs = mutableListOf<com.google.firebase.firestore.DocumentReference>()
 
             val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
+            val hasReservedListing = ownListings.documents.any {
+                it.getString("status") == ListingStatus.RESERVED.name
+            }
+            if (hasReservedListing) {
+                return Result.failure(
+                    IllegalStateException("Please complete or release active reserved listings before deleting your account.")
+                )
+            }
             for (doc in ownListings.documents) {
                 val galleryRef = doc.reference.collection("media").document("gallery")
                 if (runCatching { galleryRef.get().await().exists() }.getOrDefault(false)) {
@@ -3278,9 +3327,19 @@ class MarketplaceRepository(
                     .documents.forEach { otherRefs += it.reference }
             }
 
-            listOf("saved", "blocked", "private", "checkouts").forEach { subCol ->
+            listOf("saved", "blocked", "private", "privatePins", "checkouts").forEach { subCol ->
                 val snap = db.collection("users").document(uid).collection(subCol).get().await()
                 snap.documents.forEach { otherRefs += it.reference }
+            }
+
+            // Clean up advertiser-deletable draft/rejected ad requests (rules restrict live/paid records).
+            runCatching {
+                db.collection("adCampaigns").whereEqualTo("advertiserId", uid).get().await()
+                    .documents.forEach { adDoc ->
+                        if (adDoc.getString("status") in listOf(AdCampaignStatus.SUBMITTED.name, AdCampaignStatus.REJECTED.name)) {
+                            otherRefs += adDoc.reference
+                        }
+                    }
             }
 
             val bizRef = db.collection("businesses").document(uid)

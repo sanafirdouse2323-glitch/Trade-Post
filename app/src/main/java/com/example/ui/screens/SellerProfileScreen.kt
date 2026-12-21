@@ -144,7 +144,7 @@ fun SellerStudioScreen(
     onAdvanceEscrowWithDetails: ((EscrowOrder, EscrowStatus, String?, String) -> Unit)? = null,
     myAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
     adminAdvertisingCampaignsState: UiState<List<AdvertisingCampaign>> = UiState.Success(emptyList()),
-    onSubmitAdvertisingCampaign: (AdCampaignDraft) -> Unit = {},
+    onSubmitAdvertisingCampaign: (AdCampaignDraft, () -> Unit) -> Unit = { _, _ -> },
     onQuoteAdvertisingCampaign: (String, Double, String, String) -> Unit = { _, _, _, _ -> },
     onVerifyAdvertisingCampaignPayment: (String) -> Unit = {},
     onPublishAdvertisingCampaign: (String) -> Unit = {},
@@ -206,22 +206,19 @@ fun SellerStudioScreen(
 
     val studioRatingSnapshot = remember(profileReviewsState, profile) {
         val studioReviews = (profileReviewsState as? UiState.Success)?.data.orEmpty()
-        if (studioReviews.isNotEmpty()) {
-            val pos = studioReviews.count { it.sentimentEnum == ReviewSentiment.POSITIVE }
-            StudioRatingSnapshot(
-                reviewCount = studioReviews.size,
-                ratingAverage = studioReviews.map { it.rating }.average(),
-                positiveCount = pos,
-                negativeCount = studioReviews.size - pos
-            )
-        } else {
-            StudioRatingSnapshot(
-                reviewCount = profile.reviewCount,
-                ratingAverage = profile.ratingAverage,
-                positiveCount = profile.positiveCount,
-                negativeCount = profile.negativeCount
-            )
-        }
+        val summary = com.example.model.computeEffectiveRatingSummary(
+            storedRating = profile.ratingAverage,
+            storedReviewCount = profile.reviewCount,
+            storedPositiveCount = profile.positiveCount,
+            storedNegativeCount = profile.negativeCount,
+            liveReviews = studioReviews
+        )
+        StudioRatingSnapshot(
+            reviewCount = summary.reviewCount,
+            ratingAverage = summary.ratingAverage,
+            positiveCount = summary.positiveCount,
+            negativeCount = summary.negativeCount
+        )
     }
 
     val activeCount = remember(myListingsState) {

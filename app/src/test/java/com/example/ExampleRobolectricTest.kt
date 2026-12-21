@@ -905,6 +905,53 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `guest to cloud migrator preserves all gallery photos from listing_media`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, TradePostDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val guestRepo = LocalMarketplaceRepository(db.dao(), localUserId = LocalMarketplaceRepository.LOCAL_GUEST_UID)
+        guestRepo.ensureSellerProfile("Local Neighbor")
+        val guestProfile = guestRepo.getSellerProfileOnce(LocalMarketplaceRepository.LOCAL_GUEST_UID).getOrNull()!!
+        val allPhotos = listOf(
+            "https://example.com/photo1.jpg",
+            "https://example.com/photo2.jpg",
+            "https://example.com/photo3.jpg",
+            "https://example.com/photo4.jpg"
+        )
+        guestRepo.createListing(
+            sellerProfile = guestProfile,
+            businessPage = null,
+            title = "Multi-Photo Vintage Bike",
+            description = "Includes all four angle photos.",
+            category = ListingCategory.PRODUCTS,
+            price = 220.0,
+            priceType = PriceType.FIXED,
+            locationName = "Mitte",
+            attributes = emptyMap(),
+            tags = listOf("bike"),
+            promotionTier = PromotionTier.NONE,
+            currencyCode = "EUR",
+            countryCode = "DE",
+            photoUrls = allPhotos
+        ).getOrThrow()
+
+        val prefs = context.getSharedPreferences("guest_sync_photos_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val migrator = GuestToCloudMigrator(db.dao(), prefs)
+        val cloudTarget = LocalMarketplaceRepository(db.dao(), localUserId = "cloud_photo_uid")
+        cloudTarget.ensureSellerProfile("Cloud Owner")
+
+        val result = migrator.migrateGuestData("cloud_photo_uid", cloudTarget).getOrThrow()
+        assertEquals(1, result.syncedListingsCount)
+
+        val migratedListing = db.dao().getListingsBySeller("cloud_photo_uid").single()
+        val migratedGallery = db.dao().getListingMedia(migratedListing.id)?.photoUrls.orEmpty()
+        assertEquals(allPhotos, migratedGallery)
+
+        db.close()
+    }
+
+    @Test
     fun `mudah category taxonomy has zero duplicates and satisfies firestore attribute limits`() {
         val categories = MarketplaceCategories.categories
         assertEquals(

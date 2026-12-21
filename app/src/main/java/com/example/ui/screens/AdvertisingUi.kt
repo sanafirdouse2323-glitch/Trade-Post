@@ -297,7 +297,7 @@ internal fun SellerStudioAdvertisingSection(
     isBusy: Boolean,
     myCampaignsState: UiState<List<AdvertisingCampaign>>,
     adminCampaignsState: UiState<List<AdvertisingCampaign>>,
-    onSubmit: (AdCampaignDraft) -> Unit,
+    onSubmit: (AdCampaignDraft, () -> Unit) -> Unit,
     onQuote: (String, Double, String, String) -> Unit,
     onVerifyPayment: (String) -> Unit,
     onPublish: (String) -> Unit,
@@ -459,14 +459,17 @@ internal fun SellerStudioAdvertisingSection(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(
                 onClick = {
-                    onSubmit(AdCampaignDraft(
-                        businessName = businessName.trim(), headline = headline.trim(), description = description.trim(),
-                        imageUrl = imageUrl.trim(), destinationUrl = destinationUrl.trim(),
-                        placements = selectedPlacements.toList(), categoryTargets = selectedCategories.toList(),
-                        countryCode = profile.countryCode.ifBlank { activeCountry }, state = profile.state,
-                        city = profile.city, locality = profile.locality, requestedDurationDays = durationDays
-                    ))
-                    headline = ""; description = ""; imageUrl = ""; destinationUrl = ""
+                    onSubmit(
+                        AdCampaignDraft(
+                            businessName = businessName.trim(), headline = headline.trim(), description = description.trim(),
+                            imageUrl = imageUrl.trim(), destinationUrl = destinationUrl.trim(),
+                            placements = selectedPlacements.toList(), categoryTargets = selectedCategories.toList(),
+                            countryCode = profile.countryCode.ifBlank { activeCountry }, state = profile.state,
+                            city = profile.city, locality = profile.locality, requestedDurationDays = durationDays
+                        )
+                    ) {
+                        headline = ""; description = ""; imageUrl = ""; destinationUrl = ""; bannerPickerError = null
+                    }
                 },
                 enabled = !isBusy && !isEncodingBanner && businessName.trim().length >= 2 && headline.trim().length >= 4 &&
                     description.trim().length >= 5 && hasValidBannerImage &&
