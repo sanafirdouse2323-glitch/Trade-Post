@@ -1,0 +1,249 @@
+package com.example
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.example.model.Conversation
+import com.example.model.InAppNotificationBuilder
+import com.example.model.Listing
+import com.example.model.ListingCategory
+import com.example.model.ListingStatus
+import com.example.model.NotificationKind
+import com.example.model.NotificationPrefs
+import com.example.model.PriceType
+import com.example.ui.screens.DiscoverScreen
+import com.example.ui.screens.PostListingScreen
+import com.example.ui.state.DiscoverFilterState
+import com.example.ui.state.UiState
+import com.example.ui.theme.TradePostTheme
+import com.google.firebase.Timestamp
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class UxSmoothnessRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `quick post publishes free listing end to end and hides price input`() {
+        var publishedTitle = ""
+        var publishedCategory: ListingCategory? = null
+        var publishedPrice = -1.0
+        var publishedPriceType: PriceType? = null
+
+        composeRule.setContent {
+            TradePostTheme {
+                PostListingScreen(
+                    existingListing = null,
+                    defaultNeighborhood = "Midtown",
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onPublishNew = { title, _, category, price, priceType, _, _, _, _, _, _, _, _, _, _, _ ->
+                        publishedTitle = title
+                        publishedCategory = category
+                        publishedPrice = price
+                        publishedPriceType = priceType
+                    },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("quick_post_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("quick_post_cat_vehicles").performScrollTo().performClick()
+        composeRule.onNodeWithTag("post_title_input").performScrollTo().performTextInput("Free Kids Bike")
+        composeRule.onNodeWithTag("quick_post_price_type_free").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("post_price_input").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("post_description_input").performScrollTo().performTextInput("Needs a tube, pickup today")
+        composeRule.onNodeWithTag("publish_listing_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("Free Kids Bike", publishedTitle)
+        assertEquals(ListingCategory.VEHICLES, publishedCategory)
+        assertEquals(0.0, publishedPrice, 0.001)
+        assertEquals(PriceType.FREE, publishedPriceType)
+    }
+
+    @Test
+    fun `quick post preserves draft when switching to full wizard and back`() {
+        composeRule.setContent {
+            TradePostTheme {
+                PostListingScreen(
+                    existingListing = null,
+                    defaultNeighborhood = "Downtown",
+                    availablePromoCredits = 0L,
+                    isBusy = false,
+                    onBack = {},
+                    onPublishNew = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateExisting = { _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("post_title_input").performScrollTo().performTextInput("Walnut Coffee Table")
+        composeRule.onNodeWithTag("post_price_input").performScrollTo().performTextInput("120")
+
+        composeRule.onNodeWithTag("switch_to_full_wizard_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("quick_post_card").assertCountEquals(0)
+        composeRule.onNodeWithTag("wizard_next_button").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("post_mode_quick").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("post_title_input").performScrollTo().assertTextContains("Walnut Coffee Table")
+        composeRule.onNodeWithTag("post_price_input").performScrollTo().assertTextContains("120")
+    }
+
+    @Test
+    fun `discover quick filters start collapsed and expand on tap`() {
+        val sampleListing = Listing(
+            id = "item_1",
+            title = "Road Bike",
+            description = "Fast commuter bike",
+            category = ListingCategory.PRODUCTS.name,
+            price = 200.0,
+            status = ListingStatus.ACTIVE.name,
+            locationName = "Downtown",
+            tags = listOf("cycling"),
+            createdAt = Timestamp.now()
+        )
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(listOf(sampleListing)),
+                    allActiveListings = listOf(sampleListing),
+                    filterState = DiscoverFilterState(),
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {},
+                    savedSearches = listOf("cycling")
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("saved_search_chip_cycling").assertTextContains("cycling · 1")
+        composeRule.onAllNodesWithTag("discover_transport_sales_row").assertCountEquals(0)
+        composeRule.onNodeWithTag("toggle_quick_filters_chip").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_garage_sales_all").assertIsDisplayed()
+    }
+
+    @Test
+    fun `discover quick filters auto expand with active count badge`() {
+        composeRule.setContent {
+            TradePostTheme {
+                DiscoverScreen(
+                    listingsState = UiState.Success(emptyList()),
+                    filterState = DiscoverFilterState(onlyWanted = true),
+                    savedIds = emptySet(),
+                    currentUserId = "local_member",
+                    isBusy = false,
+                    onSearchChange = {},
+                    onSelectCategory = {},
+                    onToggleAttribute = { _, _ -> },
+                    onApplyFilterOptions = { _, _, _, _, _ -> },
+                    onClearFilters = {},
+                    onListingClick = {},
+                    onToggleSave = {},
+                    onPostListingClick = {},
+                    onSeedStarterClick = {}
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Quick filters (1)").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_wanted_iso").assertIsDisplayed()
+    }
+
+    @Test
+    fun `offers notification toggle is isolated from regular messages`() {
+        val nowMs = 1_760_000_000_000L
+        val nowTs = Timestamp(nowMs / 1000L, 0)
+        val convs = listOf(
+            Conversation(
+                id = "msg_1",
+                listingId = "l1",
+                listingTitle = "Desk Lamp",
+                buyerId = "me",
+                sellerId = "s1",
+                buyerUnreadCount = 1,
+                offerAmount = null,
+                updatedAt = nowTs
+            ),
+            Conversation(
+                id = "off_1",
+                listingId = "l2",
+                listingTitle = "Acoustic Guitar",
+                buyerId = "b2",
+                sellerId = "me",
+                sellerUnreadCount = 1,
+                offerAmount = 150.0,
+                updatedAt = nowTs
+            )
+        )
+
+        val offersOnly = InAppNotificationBuilder.build(
+            currentUserId = "me",
+            conversations = convs,
+            escrowOrders = emptyList(),
+            myListings = emptyList(),
+            activeListings = emptyList(),
+            savedListingIds = emptySet(),
+            followedSellerIds = emptySet(),
+            verificationRequests = emptyList(),
+            nowMillis = nowMs,
+            prefs = NotificationPrefs(messagesEnabled = false, offersEnabled = true)
+        ).map { it.kind }.toSet()
+
+        assertTrue(NotificationKind.OFFER in offersOnly)
+        assertFalse(NotificationKind.MESSAGE in offersOnly)
+
+        val messagesOnly = InAppNotificationBuilder.build(
+            currentUserId = "me",
+            conversations = convs,
+            escrowOrders = emptyList(),
+            myListings = emptyList(),
+            activeListings = emptyList(),
+            savedListingIds = emptySet(),
+            followedSellerIds = emptySet(),
+            verificationRequests = emptyList(),
+            nowMillis = nowMs,
+            prefs = NotificationPrefs(messagesEnabled = true, offersEnabled = false)
+        ).map { it.kind }.toSet()
+
+        assertTrue(NotificationKind.MESSAGE in messagesOnly)
+        assertFalse(NotificationKind.OFFER in messagesOnly)
+    }
+}
