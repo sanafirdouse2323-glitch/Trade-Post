@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -95,6 +102,7 @@ import com.example.ui.screens.AiStudioTab
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
+import com.example.ui.theme.LocalReducedMotion
 import com.example.util.NetworkMonitor
 import com.google.firebase.firestore.FirebaseFirestore
 import java.util.Calendar
@@ -184,6 +192,8 @@ fun TradePostApp(
     var showNotificationCenter by remember { mutableStateOf(false) }
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
     var pendingStudioInitialTab by remember { mutableIntStateOf(0) }
+    var isDiscoverFabExpanded by remember { mutableStateOf(true) }
+    val reducedMotion = LocalReducedMotion.current
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
 
@@ -205,24 +215,34 @@ fun TradePostApp(
             viewModel.clearStatusBanner()
         }
     }
-    var previousUnreadCount by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(-1) }
+    var previousUnreadMessages by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(-1) }
+    var previousUnreadOffers by remember(currentUserId, isCloudSignedIn) { mutableIntStateOf(-1) }
     LaunchedEffect(totalUnreadMessagesCount, conversationsState, currentRoute, notificationPrefs) {
-        if (conversationsState !is UiState.Success) return@LaunchedEffect
-        if (previousUnreadCount < 0) {
-            previousUnreadCount = totalUnreadMessagesCount
+        val loadedConvs = (conversationsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        val unreadOffers = loadedConvs.filter { it.offerAmount != null }.sumOf { it.unreadCountFor(currentUserId) }
+        val unreadMessages = loadedConvs.filter { it.offerAmount == null }.sumOf { it.unreadCountFor(currentUserId) }
+        if (previousUnreadMessages < 0 || previousUnreadOffers < 0) {
+            previousUnreadMessages = unreadMessages
+            previousUnreadOffers = unreadOffers
             return@LaunchedEffect
         }
         val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val allowMessageAlert = notificationPrefs.messagesEnabled &&
-            !notificationPrefs.isWithinQuietHours(currentHour)
-        if (allowMessageAlert &&
-            totalUnreadMessagesCount > previousUnreadCount &&
+        val inQuietHours = notificationPrefs.isWithinQuietHours(currentHour)
+        val newOffer = unreadOffers > previousUnreadOffers && notificationPrefs.offersEnabled
+        val newMessage = unreadMessages > previousUnreadMessages && notificationPrefs.messagesEnabled
+        if (!inQuietHours &&
+            (newOffer || newMessage) &&
             currentRoute != TradePostDestinations.MESSAGES &&
             currentRoute != TradePostDestinations.CHAT
         ) {
-            snackbarHostState.showSnackbar("You have $totalUnreadMessagesCount unread message(s)")
+            val alertText = when {
+                newOffer && !newMessage -> "You have $unreadOffers unread offer(s)"
+                else -> "You have $totalUnreadMessagesCount unread message(s)"
+            }
+            snackbarHostState.showSnackbar(alertText)
         }
-        previousUnreadCount = totalUnreadMessagesCount
+        previousUnreadMessages = unreadMessages
+        previousUnreadOffers = unreadOffers
     }
 
     fun showUndoSnackbar(message: String, actionLabel: String, onUndo: () -> Unit) {
@@ -321,7 +341,8 @@ fun TradePostApp(
                 if (currentRoute == TradePostDestinations.DISCOVER) {
                     ExtendedFloatingActionButton(
                         onClick = { navigateSingleTop(TradePostDestinations.postListing()) },
-                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        expanded = isDiscoverFabExpanded,
+                        icon = { Icon(Icons.Filled.Add, contentDescription = "Post Ad") },
                         text = { Text("Post Ad") },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -401,6 +422,66 @@ fun TradePostApp(
                     NavHost(
                         navController = navController,
                         startDestination = TradePostDestinations.DISCOVER,
+                        enterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else if (targetState.destination.route in topRoutes &&
+                                initialState.destination.route in topRoutes
+                            ) {
+                                fadeIn(animationSpec = tween(180))
+                            } else {
+                                fadeIn(animationSpec = tween(220)) +
+                                    slideInHorizontally(
+                                        animationSpec = tween(240),
+                                        initialOffsetX = { fullWidth -> fullWidth / 10 }
+                                    )
+                            }
+                        },
+                        exitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else if (targetState.destination.route in topRoutes &&
+                                initialState.destination.route in topRoutes
+                            ) {
+                                fadeOut(animationSpec = tween(140))
+                            } else {
+                                fadeOut(animationSpec = tween(180)) +
+                                    slideOutHorizontally(
+                                        animationSpec = tween(220),
+                                        targetOffsetX = { fullWidth -> -fullWidth / 16 }
+                                    )
+                            }
+                        },
+                        popEnterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else if (targetState.destination.route in topRoutes &&
+                                initialState.destination.route in topRoutes
+                            ) {
+                                fadeIn(animationSpec = tween(180))
+                            } else {
+                                fadeIn(animationSpec = tween(200)) +
+                                    slideInHorizontally(
+                                        animationSpec = tween(220),
+                                        initialOffsetX = { fullWidth -> -fullWidth / 16 }
+                                    )
+                            }
+                        },
+                        popExitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else if (targetState.destination.route in topRoutes &&
+                                initialState.destination.route in topRoutes
+                            ) {
+                                fadeOut(animationSpec = tween(140))
+                            } else {
+                                fadeOut(animationSpec = tween(180)) +
+                                    slideOutHorizontally(
+                                        animationSpec = tween(220),
+                                        targetOffsetX = { fullWidth -> fullWidth / 10 }
+                                    )
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxSize()
@@ -415,6 +496,7 @@ fun TradePostApp(
                                     viewModel.markNotificationsSeen()
                                 },
                                 onShowUndoSnackbar = ::showUndoSnackbar,
+                                onFabExpandedChange = { isDiscoverFabExpanded = it },
                                 onNavigateSingleTop = ::navigateSingleTop
                             )
                         }
@@ -459,6 +541,7 @@ fun TradePostApp(
                             onNavigateSingleTop = ::navigateSingleTop,
                             onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) },
                             initialTab = pendingStudioInitialTab,
+                            onConsumeInitialTab = { pendingStudioInitialTab = 0 },
                             onShowUndoSnackbar = ::showUndoSnackbar
                         )
                     }

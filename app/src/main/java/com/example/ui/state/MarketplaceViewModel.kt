@@ -1796,11 +1796,13 @@ class MarketplaceViewModel(
         } else {
             trimmed
         }
+        val preferredRadiusKm = defaultRadiusKm.value.takeIf { it > 0L }?.toDouble()
         _filterState.update {
             it.copy(
                 userLatitude = latitude,
                 userLongitude = longitude,
                 gpsLocationLabel = cleanLabel,
+                maxDistanceKm = it.maxDistanceKm ?: preferredRadiusKm,
                 sortOption = SortOption.NEAREST_GPS
             )
         }
@@ -1808,13 +1810,15 @@ class MarketplaceViewModel(
     }
 
     fun clearGpsLocation() {
+        val fallbackSort = defaultSortOption.value.takeIf { it != SortOption.NEAREST_GPS }
+            ?: SortOption.FEATURED_FIRST
         _filterState.update {
             it.copy(
                 userLatitude = null,
                 userLongitude = null,
                 gpsLocationLabel = null,
                 maxDistanceKm = null,
-                sortOption = if (it.sortOption == SortOption.NEAREST_GPS) SortOption.FEATURED_FIRST else it.sortOption
+                sortOption = if (it.sortOption == SortOption.NEAREST_GPS) fallbackSort else it.sortOption
             )
         }
     }
@@ -1909,7 +1913,9 @@ class MarketplaceViewModel(
     fun clearAllFilters() {
         regionInitializedFromPrefs = true
         userChangedCountryThisSession = true
-        _filterState.value = DiscoverFilterState()
+        val preferredSort = defaultSortOption.value.takeIf { it != SortOption.NEAREST_GPS }
+            ?: SortOption.FEATURED_FIRST
+        _filterState.value = DiscoverFilterState(sortOption = preferredSort)
         _debouncedQuery.value = ""
         persistRegionSelection(_filterState.value)
     }

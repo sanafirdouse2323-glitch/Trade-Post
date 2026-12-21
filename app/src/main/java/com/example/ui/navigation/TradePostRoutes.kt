@@ -61,6 +61,7 @@ internal fun DiscoverRoute(
     unreadNotificationsCount: Int = 0,
     onOpenNotifications: () -> Unit = {},
     onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> },
+    onFabExpandedChange: (Boolean) -> Unit = {},
     onNavigateSingleTop: (String) -> Unit
 ) {
     val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
@@ -185,7 +186,8 @@ internal fun DiscoverRoute(
         distanceUnit = distanceUnit,
         dataSaverEnabled = dataSaverEnabled,
         isRefreshing = isRefreshing,
-        onRefresh = viewModel::refreshMarketplaceData
+        onRefresh = viewModel::refreshMarketplaceData,
+        onFabExpandedChange = onFabExpandedChange
     )
 }
 

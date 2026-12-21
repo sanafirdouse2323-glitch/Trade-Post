@@ -2,6 +2,7 @@ package com.example.model
 
 enum class NotificationKind {
     MESSAGE,
+    OFFER,
     ORDER_UPDATE,
     DISPUTE,
     EXPIRING_LISTING,
@@ -41,18 +42,23 @@ object InAppNotificationBuilder {
     ): List<InAppNotificationItem> {
         val items = mutableListOf<InAppNotificationItem>()
 
-        // 1. Unread chat messages
+        // 1. Unread chat messages & offers
         conversations.forEach { conv ->
             val unread = conv.unreadCountFor(currentUserId)
             if (unread > 0) {
                 val ts = conv.updatedAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
                     ?: conv.createdAt?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L }
                     ?: nowMillis
+                val isOffer = conv.offerAmount != null
                 items += InAppNotificationItem(
-                    id = "msg_${conv.id}_${conv.updatedAt?.seconds ?: 0L}",
-                    kind = NotificationKind.MESSAGE,
-                    title = "$unread unread message${if (unread == 1) "" else "s"}",
-                    body = conv.listingTitle.ifBlank { "Open chat to reply" },
+                    id = "${if (isOffer) "offer" else "msg"}_${conv.id}_${conv.updatedAt?.seconds ?: 0L}",
+                    kind = if (isOffer) NotificationKind.OFFER else NotificationKind.MESSAGE,
+                    title = if (isOffer) {
+                        "$unread unread offer${if (unread == 1) "" else "s"}"
+                    } else {
+                        "$unread unread message${if (unread == 1) "" else "s"}"
+                    },
+                    body = conv.listingTitle.ifBlank { if (isOffer) "Open chat to review offer" else "Open chat to reply" },
                     timestampMillis = ts,
                     targetConversationId = conv.id
                 )

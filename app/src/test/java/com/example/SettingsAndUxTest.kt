@@ -73,6 +73,7 @@ class SettingsAndUxTest {
             listingExpiryEnabled = false
         )
         assertFalse(allOff.allowsKind(NotificationKind.MESSAGE))
+        assertFalse(allOff.allowsKind(NotificationKind.OFFER))
         assertFalse(allOff.allowsKind(NotificationKind.ORDER_UPDATE))
         assertFalse(allOff.allowsKind(NotificationKind.DISPUTE))
         assertFalse(allOff.allowsKind(NotificationKind.PRICE_DROP))
@@ -102,6 +103,16 @@ class SettingsAndUxTest {
                 buyerId = "me",
                 sellerId = "s1",
                 buyerUnreadCount = 2,
+                updatedAt = nowTs
+            ),
+            Conversation(
+                id = "c2",
+                listingId = "l2",
+                listingTitle = "Acoustic Guitar",
+                buyerId = "b2",
+                sellerId = "me",
+                sellerUnreadCount = 1,
+                offerAmount = 140.0,
                 updatedAt = nowTs
             )
         )
@@ -162,6 +173,7 @@ class SettingsAndUxTest {
         )
         val allKinds = allItems.map { it.kind }.toSet()
         assertTrue(NotificationKind.MESSAGE in allKinds)
+        assertTrue(NotificationKind.OFFER in allKinds)
         assertTrue(NotificationKind.ORDER_UPDATE in allKinds)
         assertTrue(NotificationKind.EXPIRING_LISTING in allKinds)
         assertTrue(NotificationKind.PRICE_DROP in allKinds)
@@ -180,12 +192,14 @@ class SettingsAndUxTest {
             nowMillis = nowMs,
             prefs = NotificationPrefs(
                 messagesEnabled = false,
+                offersEnabled = false,
                 priceDropsEnabled = false,
                 followedSellersEnabled = false
             )
         )
         val filteredKinds = filtered.map { it.kind }.toSet()
         assertFalse(NotificationKind.MESSAGE in filteredKinds)
+        assertFalse(NotificationKind.OFFER in filteredKinds)
         assertFalse(NotificationKind.PRICE_DROP in filteredKinds)
         assertFalse(NotificationKind.FOLLOWED_SELLER in filteredKinds)
         assertTrue(NotificationKind.ORDER_UPDATE in filteredKinds)

@@ -164,6 +164,7 @@ fun SellerStudioScreen(
     onOpenAdminConsole: (AdminConsoleTab) -> Unit = {},
     onOpenSettings: () -> Unit = {},
     initialTab: Int = 0,
+    onConsumeInitialTab: () -> Unit = {},
     settingsSummary: String = "",
     onUnsaveListing: (SavedListing) -> Unit = {}
 ) {
@@ -180,8 +181,9 @@ fun SellerStudioScreen(
     var reviewFilter by remember { mutableStateOf<ReviewSentiment?>(null) }
 
     LaunchedEffect(initialTab) {
-        if (initialTab in 0..3) {
+        if (initialTab in 1..3) {
             selectedTab = initialTab
+            onConsumeInitialTab()
         }
     }
 

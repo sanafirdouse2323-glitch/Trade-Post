@@ -40,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -496,6 +499,7 @@ fun PostListingScreen(
     val seedListing = existingListing ?: duplicateFrom
     val editKey = Triple(existingListing?.id, duplicateFrom?.id, existingListing != null)
     var currentStep by remember(editKey) { mutableIntStateOf(if (seedListing != null) 2 else 0) }
+    var isQuickPost by remember(editKey) { mutableStateOf(!isEditing) }
     var draftDismissed by remember(editKey) { mutableStateOf(false) }
 
     var title by remember(editKey) { mutableStateOf(seedListing?.title ?: "") }
@@ -1278,6 +1282,7 @@ fun PostListingScreen(
                             currentStep = if (titleInvalid || descInvalid || priceInvalid) 2 else 3
                         } else if (hasUnconfirmedVisualMismatch) {
                             showValidationErrors = true
+                            isQuickPost = false
                             if (currentStep != 2 && currentStep != 4) {
                                 currentStep = 2
                             }
@@ -1324,11 +1329,44 @@ fun PostListingScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            PostListingStepBar(
-                currentStep = currentStep,
-                stepCompleted = stepCompleted,
-                onSelectStep = { currentStep = it }
-            )
+            if (!isEditing) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("post_mode_segmented_row")
+                ) {
+                    SegmentedButton(
+                        selected = isQuickPost,
+                        onClick = { isQuickPost = true },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.testTag("post_mode_quick")
+                    ) {
+                        Text("Quick Post")
+                    }
+                    SegmentedButton(
+                        selected = !isQuickPost,
+                        onClick = { isQuickPost = false },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.testTag("post_mode_wizard")
+                    ) {
+                        Text("Full Wizard")
+                    }
+                }
+            }
+
+            if (!isEditing && !isQuickPost) {
+                PostListingStepBar(
+                    currentStep = currentStep,
+                    stepCompleted = stepCompleted,
+                    onSelectStep = { currentStep = it }
+                )
+            } else if (isEditing) {
+                PostListingStepBar(
+                    currentStep = currentStep,
+                    stepCompleted = stepCompleted,
+                    onSelectStep = { currentStep = it }
+                )
+            }
 
             if (!isEditing && duplicateFrom == null && !draftDismissed && initialDraft != null && initialDraft.hasContent && title.isBlank() && description.isBlank() && photoUrls.isEmpty()) {
                 ListingDraftBanner(
@@ -1341,6 +1379,46 @@ fun PostListingScreen(
                 )
             }
 
+            if (isQuickPost && !isEditing) {
+                QuickPostExpressCard(
+                    photoUrls = photoUrls,
+                    isEncodingPhotos = isEncodingPhotos,
+                    photoPickerError = photoPickerError,
+                    onAddPhotosClick = {
+                        multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onRemovePhotoAt = { idx ->
+                        photoUrls.removeAt(idx)
+                        if (photoUrls.isEmpty()) {
+                            lastAutoInspectedPhotoKey = null
+                            onClearVisualCondition()
+                            onClearPhotoAssistance()
+                        }
+                    },
+                    category = category,
+                    onSelectCategory = { picked ->
+                        category = picked
+                        categorySelection = CategorySelection.defaultFor(picked)
+                    },
+                    title = title,
+                    onTitleChange = { title = it },
+                    titleInvalid = titleInvalid,
+                    description = description,
+                    onDescriptionChange = { description = it },
+                    descInvalid = descInvalid,
+                    priceType = priceType,
+                    onSelectPriceType = { priceType = it },
+                    priceText = priceText,
+                    onPriceTextChange = { priceText = it },
+                    priceInvalid = priceInvalid,
+                    currencySymbol = activeCurrencySymbol,
+                    locationName = locationName,
+                    onLocationNameChange = { locationName = it },
+                    locInvalid = locInvalid,
+                    showValidationErrors = showValidationErrors,
+                    onSwitchToFullWizard = { isQuickPost = false }
+                )
+            } else {
             when (currentStep) {
                 0 -> {
                     if (!isEditing && onBatchPublishSnapSplit != null) {
@@ -2071,6 +2149,7 @@ fun PostListingScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

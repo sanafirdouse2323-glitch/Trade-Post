@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Palette
@@ -306,6 +307,7 @@ fun InAppNotificationCenterSheet(
                     items(items, key = { it.id }) { item ->
                         val (icon, tint) = when (item.kind) {
                             NotificationKind.MESSAGE -> Icons.AutoMirrored.Filled.Chat to MaterialTheme.colorScheme.primary
+                            NotificationKind.OFFER -> Icons.Filled.LocalOffer to MaterialTheme.colorScheme.tertiary
                             NotificationKind.ORDER_UPDATE -> Icons.Filled.CheckCircle to MaterialTheme.colorScheme.secondary
                             NotificationKind.DISPUTE -> Icons.Filled.WarningAmber to MaterialTheme.colorScheme.error
                             NotificationKind.EXPIRING_LISTING -> Icons.Filled.Schedule to MaterialTheme.colorScheme.tertiary

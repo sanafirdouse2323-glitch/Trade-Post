@@ -52,6 +52,7 @@ data class NotificationPrefs(
 ) {
     fun allowsKind(kind: NotificationKind): Boolean = when (kind) {
         NotificationKind.MESSAGE -> messagesEnabled
+        NotificationKind.OFFER -> offersEnabled
         NotificationKind.ORDER_UPDATE, NotificationKind.DISPUTE -> meetupRemindersEnabled
         NotificationKind.PRICE_DROP -> priceDropsEnabled
         NotificationKind.FOLLOWED_SELLER -> followedSellersEnabled

@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -79,6 +81,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -216,7 +219,8 @@ fun DiscoverScreen(
     distanceUnit: DistanceUnit = DistanceUnit.AUTO,
     dataSaverEnabled: Boolean = false,
     isRefreshing: Boolean = false,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onFabExpandedChange: (Boolean) -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -224,6 +228,33 @@ fun DiscoverScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberAppHaptics()
+    val feedListState = rememberLazyListState()
+    val shouldExpandFab by remember {
+        derivedStateOf {
+            feedListState.firstVisibleItemIndex == 0 && feedListState.firstVisibleItemScrollOffset < 80
+        }
+    }
+    LaunchedEffect(shouldExpandFab) {
+        onFabExpandedChange(shouldExpandFab)
+    }
+
+    val activeListingsSearchIndex = remember(allActiveListings) {
+        allActiveListings.map { item ->
+            buildString {
+                append(item.title.lowercase())
+                append('\n')
+                append(item.description.lowercase())
+                append('\n')
+                append(item.locationName.lowercase())
+                append('\n')
+                append(item.categoryBreadcrumb.lowercase())
+                if (item.tags.isNotEmpty()) {
+                    append('\n')
+                    append(item.tags.joinToString(" ") { it.lowercase() })
+                }
+            }
+        }
+    }
 
     val currentlyLiveCampaigns = remember(advertisingCampaigns) {
         advertisingCampaigns.filter { it.isCurrentlyLive() }
@@ -373,7 +404,7 @@ fun DiscoverScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -388,7 +419,7 @@ fun DiscoverScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
                         onClick = onOpenNotifications,
@@ -589,17 +620,11 @@ fun DiscoverScreen(
                     }
                     items(savedSearches, key = { "saved_$it" }) { term ->
                         val isSelected = trimmedQuery.equals(term, ignoreCase = true)
-                        val matchCount = remember(term, allActiveListings) {
-                            if (allActiveListings.isEmpty()) -1
+                        val matchCount = remember(term, activeListingsSearchIndex) {
+                            if (activeListingsSearchIndex.isEmpty()) -1
                             else {
                                 val q = term.trim().lowercase()
-                                allActiveListings.count { item ->
-                                    item.title.lowercase().contains(q) ||
-                                        item.description.lowercase().contains(q) ||
-                                        item.locationName.lowercase().contains(q) ||
-                                        item.categoryBreadcrumb.lowercase().contains(q) ||
-                                        item.tags.any { tag -> tag.lowercase().contains(q) }
-                                }
+                                activeListingsSearchIndex.count { it.contains(q) }
                             }
                         }
                         Surface(
@@ -715,6 +740,7 @@ fun DiscoverScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             LazyColumn(
+                state = feedListState,
                 contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
@@ -1632,13 +1658,68 @@ private fun DiscoverFilterBars(
             countryCode = filterState.selectedCountryCode.orEmpty()
         )
 
-        // Pickup Size (Carryability) & Weekend Neighborhood Sales Quick Filter Strip
+        val activeQuickChipCount = (if (filterState.onlyGarageSale || !filterState.garageSaleTagFilter.isNullOrBlank()) 1 else 0) +
+            (if (filterState.maxPrice == 20.0) 1 else 0) +
+            (if (filterState.onlyWanted) 1 else 0) +
+            (if (filterState.exchangeModeFilter != null) 1 else 0) +
+            (if (!filterState.campusFilter.isNullOrBlank()) 1 else 0) +
+            (if (filterState.carryabilityFilter != null) 1 else 0)
+        var showQuickFilterChips by rememberSaveable { mutableStateOf(false) }
+        val expandQuickChips = showQuickFilterChips || activeQuickChipCount > 0
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+        ) {
+            FilterChip(
+                selected = expandQuickChips,
+                onClick = { showQuickFilterChips = !showQuickFilterChips },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.Tune,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = when {
+                            activeQuickChipCount > 0 -> "Quick filters ($activeQuickChipCount)"
+                            expandQuickChips -> "Hide quick filters"
+                            else -> "Quick filters"
+                        },
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.testTag("toggle_quick_filters_chip")
+            )
+            if (!expandQuickChips) {
+                Text(
+                    text = "Sales · Free/≤20 · Swap · Campus",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Collapsible Pickup Size (Carryability) & Weekend Neighborhood Sales Quick Filter Strip
+        AnimatedVisibility(visible = expandQuickChips) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp)
+                .padding(top = 4.dp)
                 .testTag("discover_transport_sales_row")
         ) {
             item(key = "garage_sale_all_chip") {
@@ -1796,6 +1877,7 @@ private fun DiscoverFilterBars(
                     modifier = Modifier.testTag("filter_carryability_${tier.name.lowercase()}")
                 )
             }
+        }
         }
 
         val category = filterState.selectedCategory

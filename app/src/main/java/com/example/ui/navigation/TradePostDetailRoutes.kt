@@ -73,6 +73,7 @@ internal fun SellerStudioRoute(
     onNavigateSingleTop: (String) -> Unit,
     onPopToDiscover: () -> Unit,
     initialTab: Int = 0,
+    onConsumeInitialTab: () -> Unit = {},
     onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> }
 ) {
     val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
@@ -325,6 +326,7 @@ internal fun SellerStudioRoute(
             onNavigateSingleTop(TradePostDestinations.SETTINGS)
         },
         initialTab = initialTab,
+        onConsumeInitialTab = onConsumeInitialTab,
         settingsSummary = listOfNotNull(
             themeMode.label,
             if (dynamicColorEnabled) "Material You" else null,
