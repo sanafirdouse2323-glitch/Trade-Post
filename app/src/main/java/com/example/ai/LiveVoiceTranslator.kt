@@ -30,6 +30,7 @@ class LiveVoiceTranslator(context: Context) {
     private var outputFile: File? = null
     private var recordingStartedAtMs: Long = 0L
 
+    private val ttsLock = Any()
     @Volatile
     private var ttsReady = false
     @Volatile
@@ -37,7 +38,11 @@ class LiveVoiceTranslator(context: Context) {
 
     init {
         tts = TextToSpeech(appContext) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
+            synchronized(ttsLock) {
+                if (tts != null) {
+                    ttsReady = (status == TextToSpeech.SUCCESS)
+                }
+            }
         }
     }
 
@@ -151,26 +156,36 @@ class LiveVoiceTranslator(context: Context) {
     }
 
     fun speakTranslation(text: String, targetLanguage: String) {
-        if (!ttsReady || text.isBlank()) return
-        val engine = tts ?: return
-        val locale = localeForLanguageLabel(targetLanguage)
-        val availability = engine.setLanguage(locale)
-        if (availability == TextToSpeech.LANG_MISSING_DATA || availability == TextToSpeech.LANG_NOT_SUPPORTED) {
-            engine.setLanguage(Locale.US)
+        if (text.isBlank()) return
+        synchronized(ttsLock) {
+            if (!ttsReady) return
+            val engine = tts ?: return
+            runCatching {
+                val locale = localeForLanguageLabel(targetLanguage)
+                val availability = engine.setLanguage(locale)
+                if (availability == TextToSpeech.LANG_MISSING_DATA || availability == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.US)
+                }
+                engine.speak(text.take(600), TextToSpeech.QUEUE_FLUSH, null, "lt_tts_${System.nanoTime()}")
+            }
         }
-        engine.speak(text.take(600), TextToSpeech.QUEUE_FLUSH, null, "lt_tts_${System.nanoTime()}")
     }
 
     fun stopSpeaking() {
-        tts?.stop()
+        synchronized(ttsLock) {
+            runCatching { tts?.stop() }
+        }
     }
 
     fun release() {
         cancelRecording()
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        ttsReady = false
+        synchronized(ttsLock) {
+            val engine = tts
+            tts = null
+            ttsReady = false
+            runCatching { engine?.stop() }
+            runCatching { engine?.shutdown() }
+        }
     }
 
     private fun localeForLanguageLabel(label: String): Locale {

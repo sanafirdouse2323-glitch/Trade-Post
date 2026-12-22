@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.ai.PhotoQualityAnalyzer
+import com.example.data.sanitizeListingInput
 import com.example.model.ComparablePriceCalculator
 import com.example.model.Listing
 import com.example.model.ListingCategory
@@ -220,5 +221,62 @@ class StressHardeningUnitTest {
         val popular = MarketplaceFeedPolicy.popularListings(listings)
         assertEquals(1000, popular.size)
         assertTrue(popular.zipWithNext().all { (a, b) -> a.verifiedInquiryCount >= b.verifiedInquiryCount })
+    }
+
+    @Test
+    fun qrCodeEncoder_version6LongUrlAndUtf8BoundaryProducesValidMatrix() {
+        val longUrl = "https://localtrust.app/listing/item-" + "a".repeat(90)
+        assertTrue("Expected payload > 106 bytes for Version 6-L", longUrl.toByteArray(Charsets.UTF_8).size in 107..134)
+        val matrix = QrCodeEncoder.encode(longUrl)
+        assertEquals(41, matrix.size)
+        assertTrue(matrix.all { it.size == 41 })
+
+        // Force UTF-8 continuation byte directly at the 134-byte truncation boundary (4-byte emoji)
+        val emojiBoundary = "x".repeat(133) + "🎉" + "end"
+        val emojiMatrix = QrCodeEncoder.encode(emojiBoundary)
+        assertEquals(41, emojiMatrix.size)
+        assertTrue(emojiMatrix.all { it.size == 41 })
+    }
+
+    @Test
+    fun sanitizeListingInput_rejectsNonFinitePricesAndAcceptsFree() {
+        val invalidPrices = listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -1.0)
+        for (bad in invalidPrices) {
+            var threw = false
+            try {
+                sanitizeListingInput(
+                    title = "Desk Lamp",
+                    description = "Warm LED desk lamp",
+                    price = bad,
+                    priceType = PriceType.FIXED,
+                    locationName = "Berlin",
+                    attributes = emptyMap(),
+                    tags = emptyList()
+                )
+            } catch (_: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("Expected sanitizeListingInput to reject price=$bad", threw)
+        }
+
+        val free = sanitizeListingInput(
+            title = "Free Chair",
+            description = "Pickup only this weekend",
+            price = Double.NaN,
+            priceType = PriceType.FREE,
+            locationName = "Berlin",
+            attributes = emptyMap(),
+            tags = emptyList()
+        )
+        assertEquals(0.0, free.price, 0.0)
+    }
+
+    @Test
+    fun comparablePriceCalculator_percentileHandlesNaNAndInfinity() {
+        val sorted = listOf(10.0, 20.0, 30.0)
+        assertEquals(10.0, ComparablePriceCalculator.percentile(sorted, Double.NaN), 0.0001)
+        assertEquals(10.0, ComparablePriceCalculator.percentile(sorted, Double.NEGATIVE_INFINITY), 0.0001)
+        assertEquals(10.0, ComparablePriceCalculator.percentile(sorted, Double.POSITIVE_INFINITY), 0.0001)
+        assertEquals(20.0, ComparablePriceCalculator.percentile(sorted, 0.5), 0.0001)
     }
 }

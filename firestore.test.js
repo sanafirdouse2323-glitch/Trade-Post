@@ -489,8 +489,8 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
     })
   );
 
-  // Seller CAN boost using PLAN_CREDIT because Alice has 3 promoCredits
-  await assertSucceeds(
+  // Cannot boost with PLAN_CREDIT without atomically deducting promoCredits
+  await assertFails(
     aliceDb.collection("listings").doc("listing_1").update({
       promotionTier: "FEATURED_TOP",
       promoted: true,
@@ -499,6 +499,21 @@ test("Listing: blocks paid boost forgery and sellerVerified tampering; allows PL
       updatedAt: pastDate(3000),
     })
   );
+
+  // Seller CAN boost using PLAN_CREDIT when paired with atomic credit deduction (3 -> 1)
+  const boostBatch = aliceDb.batch();
+  boostBatch.update(aliceDb.collection("listings").doc("listing_1"), {
+    promotionTier: "FEATURED_TOP",
+    promoted: true,
+    premiumPaymentMode: "PLAN_CREDIT",
+    oneTimePaidAmount: 0,
+    updatedAt: pastDate(3000),
+  });
+  boostBatch.update(aliceDb.collection("sellers").doc(ALICE_UID), {
+    promoCredits: 1,
+    updatedAt: pastDate(3000),
+  });
+  await assertSucceeds(boostBatch.commit());
 
   // Listing Comments / Q&A
   await assertSucceeds(
@@ -1903,6 +1918,17 @@ test("Conversations unread counts & mark-read; Listings condition/expiresAt/PEND
     })
   );
 
+  // Seller cannot overwrite cached listingTitle / listingPriceLabel on conversation update
+  await assertFails(
+    aliceDb.collection("conversations").doc(convId).update({
+      lastMessageText: "Changed title",
+      lastSenderId: ALICE_UID,
+      listingTitle: "Tampered Title",
+      listingPriceLabel: "$1",
+      updatedAt: pastDate(2100),
+    })
+  );
+
   // Seller replies -> buyerUnreadCount increments to 1
   await assertSucceeds(
     aliceDb.collection("conversations").doc(convId).update({
@@ -1911,6 +1937,17 @@ test("Conversations unread counts & mark-read; Listings condition/expiresAt/PEND
       buyerUnreadCount: 1,
       sellerUnreadCount: 0,
       updatedAt: pastDate(2000),
+    })
+  );
+
+  // Seller cannot clear buyer's unread count while sending a reply
+  await assertFails(
+    aliceDb.collection("conversations").doc(convId).update({
+      lastMessageText: "Clearing your unread",
+      lastSenderId: ALICE_UID,
+      buyerUnreadCount: 0,
+      sellerUnreadCount: 0,
+      updatedAt: pastDate(1900),
     })
   );
 
@@ -2823,44 +2860,48 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
     })
   );
 
-  // Multi-qty listing with carryability & garage sale fields succeeds
+  // Multi-qty listing with carryability, garage sale fields, and atomic credit deduction (2 -> 1) succeeds
   const multiRef = aliceDb.collection("listings").doc("listing_multi_qty");
-  await assertSucceeds(
-    multiRef.set({
-      sellerId: ALICE_UID,
-      sellerName: "Alice Shop",
-      sellerAccountType: "PERSONAL",
-      title: "Vintage Folding Chair",
-      description: "Refurbished beechwood folding chair, 3 units available.",
-      category: "PRODUCTS",
-      price: 45,
-      priceType: "FIXED",
-      currencyCode: "EUR",
-      locationName: "Mitte, Berlin",
-      attributes: { material: "Beechwood", color: "Natural" },
-      tags: ["chair", "garage-sale"],
-      buyerProtectionEnabled: true,
-      seoSlug: "vintage-folding-chair",
-      promotionTier: "SPOTLIGHT",
-      promoted: true,
-      premiumPaymentMode: "PLAN_CREDIT",
-      oneTimePaidAmount: 0,
-      boostGuaranteeCredits: 1,
-      boostGuaranteeExpiresAt: new Date(Date.now() + 7 * 86400 * 1000),
-      boostGuaranteeRefunded: false,
-      carryability: "CAR_TRUNK",
-      estimatedDimensions: "50 x 45 x 82 cm",
-      garageSaleTag: "Mitte Moving Sale",
-      garageSaleWindow: "Sat-Sun 9am-4pm",
-      availableCount: 3,
-      status: "ACTIVE",
-      inquiriesCount: 0,
-      verifiedInquiryCount: 0,
-      expiresAt: futureExpiry,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
+  const multiBoostBatch = aliceDb.batch();
+  multiBoostBatch.set(multiRef, {
+    sellerId: ALICE_UID,
+    sellerName: "Alice Shop",
+    sellerAccountType: "PERSONAL",
+    title: "Vintage Folding Chair",
+    description: "Refurbished beechwood folding chair, 3 units available.",
+    category: "PRODUCTS",
+    price: 45,
+    priceType: "FIXED",
+    currencyCode: "EUR",
+    locationName: "Mitte, Berlin",
+    attributes: { material: "Beechwood", color: "Natural" },
+    tags: ["chair", "garage-sale"],
+    buyerProtectionEnabled: true,
+    seoSlug: "vintage-folding-chair",
+    promotionTier: "SPOTLIGHT",
+    promoted: true,
+    premiumPaymentMode: "PLAN_CREDIT",
+    oneTimePaidAmount: 0,
+    boostGuaranteeCredits: 1,
+    boostGuaranteeExpiresAt: new Date(Date.now() + 7 * 86400 * 1000),
+    boostGuaranteeRefunded: false,
+    carryability: "CAR_TRUNK",
+    estimatedDimensions: "50 x 45 x 82 cm",
+    garageSaleTag: "Mitte Moving Sale",
+    garageSaleWindow: "Sat-Sun 9am-4pm",
+    availableCount: 3,
+    status: "ACTIVE",
+    inquiriesCount: 0,
+    verifiedInquiryCount: 0,
+    expiresAt: futureExpiry,
+    createdAt: ts,
+    updatedAt: ts,
+  });
+  multiBoostBatch.update(aliceDb.collection("sellers").doc(ALICE_UID), {
+    promoCredits: 1,
+    updatedAt: ts,
+  });
+  await assertSucceeds(multiBoostBatch.commit());
 
   // Buyer completes Safe-Meetup order on multi-qty listing: keeps listing ACTIVE and decrements availableCount 3 -> 2
   const orderRef = bobDb.collection("orders").doc(`listing_multi_qty_${BOB_UID}`);
@@ -2933,10 +2974,10 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
     });
   });
 
-  // Seller CANNOT mint +1 promoCredits on seller doc alone without paired listing refund
+  // Seller CANNOT mint +1 promoCredits on seller doc alone without paired listing refund (1 -> 2)
   await assertFails(
     aliceDb.collection("sellers").doc(ALICE_UID).update({
-      promoCredits: 3,
+      promoCredits: 2,
       lastGuaranteeRefundListingId: "listing_guarantee_expired",
       updatedAt: pastDate(2000),
     })
@@ -2953,13 +2994,13 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
     updatedAt: pastDate(1800),
   });
   activeGuaranteeBatch.update(aliceDb.collection("sellers").doc(ALICE_UID), {
-    promoCredits: 3,
+    promoCredits: 2,
     lastGuaranteeRefundListingId: "listing_multi_qty",
     updatedAt: pastDate(1800),
   });
   await assertFails(activeGuaranteeBatch.commit());
 
-  // Valid atomic claim: refunds +1 promoCredit and marks boostGuaranteeRefunded = true
+  // Valid atomic claim: refunds +1 promoCredit (1 -> 2) and marks boostGuaranteeRefunded = true
   const refundListingRef = aliceDb.collection("listings").doc("listing_guarantee_expired");
   const sellerRef = aliceDb.collection("sellers").doc(ALICE_UID);
   const validRefundBatch = aliceDb.batch();
@@ -2972,7 +3013,7 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
     updatedAt: pastDate(1500),
   });
   validRefundBatch.update(sellerRef, {
-    promoCredits: 3,
+    promoCredits: 2,
     lastGuaranteeRefundListingId: "listing_guarantee_expired",
     updatedAt: pastDate(1500),
   });
@@ -2989,7 +3030,7 @@ test("Listings: validates carryability, garageSale fields, multi-qty order relea
     updatedAt: pastDate(1000),
   });
   duplicateRefundBatch.update(sellerRef, {
-    promoCredits: 4,
+    promoCredits: 3,
     lastGuaranteeRefundListingId: "listing_guarantee_expired",
     updatedAt: pastDate(1000),
   });

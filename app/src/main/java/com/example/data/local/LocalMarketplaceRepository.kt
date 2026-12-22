@@ -2185,6 +2185,7 @@ class LocalMarketplaceRepository(
                 require(currentStatus !in listOf(ListingStatus.RESERVED, ListingStatus.SOLD, ListingStatus.EXPIRED)) {
                     "Reserved, sold or expired listings cannot have their price changed."
                 }
+                require(newPrice.isFinite() && newPrice >= 0.0) { "Please enter a valid price." }
                 val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
                 val nextPrev = when {
                     cleanPrice < existing.price && existing.price > 0.0 -> existing.price
@@ -2254,27 +2255,14 @@ class LocalMarketplaceRepository(
                 return@runCatching
             }
 
-            require(profile.promoCredits >= tier.creditCost) {
-                "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
-            }
-            dao.upsertListing(
-                existing.copy(
-                    promotionTier = tier.name,
-                    promoted = true,
-                    premiumPaymentMode = PremiumPaymentMode.PLAN_CREDIT.name,
-                    oneTimePaidAmount = 0.0,
-                    boostGuaranteeCredits = tier.creditCost,
-                    boostGuaranteeExpiresAtMillis = now + BoostGuaranteePolicy.GUARANTEE_WINDOW_MILLIS,
-                    boostGuaranteeRefunded = false,
-                    updatedAtMillis = now
-                )
-            )
-            dao.upsertSellerProfile(
-                profile.copy(
-                    promoCredits = (profile.promoCredits - tier.creditCost).coerceAtLeast(0L),
-                    lastSeenAtMillis = now,
-                    updatedAtMillis = now
-                )
+            dao.promoteListingWithCredits(
+                listingId = listingId,
+                sellerId = localUserId,
+                tierName = tier.name,
+                creditCost = tier.creditCost,
+                guaranteeExpiresAtMillis = now + BoostGuaranteePolicy.GUARANTEE_WINDOW_MILLIS,
+                now = now,
+                insufficientCreditsMessage = "Not enough plan boost credits. Choose Pay One-Time (${tier.localizedOneTimePriceLabel(resolvedCurrency, resolvedCountry)}) or request a plan upgrade."
             )
         }
     }
@@ -2354,33 +2342,13 @@ class LocalMarketplaceRepository(
     override suspend fun claimBoostGuaranteeRefund(listingId: String): Result<Long> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val existing = dao.getListingById(listingId) ?: error("Listing not found")
-                val model = existing.toModel()
+                getOrCreateLocalProfile()
                 val now = System.currentTimeMillis()
-                require(model.isEligibleForGuaranteeRefund(now)) {
-                    "This listing is not yet eligible for an Inquiry Guarantee credit refund."
-                }
-                val refundCredits = BoostGuaranteePolicy.refundCreditsFor(existing.boostGuaranteeCredits)
-                require(refundCredits > 0L) { "No guaranteed credit refund available." }
-                val profile = getOrCreateLocalProfile()
-                dao.upsertListing(
-                    existing.copy(
-                        boostGuaranteeRefunded = true,
-                        promoted = false,
-                        promotionTier = PromotionTier.NONE.name,
-                        premiumPaymentMode = PremiumPaymentMode.NONE.name,
-                        oneTimePaidAmount = 0.0,
-                        updatedAtMillis = now
-                    )
+                dao.refundBoostGuaranteeWithCredits(
+                    listingId = listingId,
+                    sellerId = localUserId,
+                    now = now
                 )
-                dao.upsertSellerProfile(
-                    profile.copy(
-                        promoCredits = (profile.promoCredits + refundCredits).coerceAtMost(1000L),
-                        lastGuaranteeRefundListingId = listingId,
-                        updatedAtMillis = now
-                    )
-                )
-                refundCredits
             }
         }
 

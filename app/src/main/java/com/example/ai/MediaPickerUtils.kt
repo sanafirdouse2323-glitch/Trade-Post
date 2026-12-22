@@ -226,11 +226,25 @@ object MediaPickerUtils {
 
     suspend fun decodeBitmapFromDataUri(photoRef: String): Bitmap? = withContext(Dispatchers.IO) {
         if (!photoRef.startsWith("data:image", ignoreCase = true)) return@withContext null
+        if (photoRef.length > 6 * 1024 * 1024) return@withContext null
         val commaIdx = photoRef.indexOf(',')
         if (commaIdx == -1 || commaIdx + 1 >= photoRef.length) return@withContext null
         runCatching {
             val bytes = Base64.decode(photoRef.substring(commaIdx + 1), Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sampleSize = 1
+            val maxSide = max(bounds.outWidth, bounds.outHeight)
+            while (maxSide / sampleSize > MAX_AI_VISION_DIM * 2) {
+                sampleSize *= 2
+            }
+            BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            )
         }.getOrNull()
     }
 

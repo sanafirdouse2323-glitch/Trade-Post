@@ -1558,8 +1558,8 @@ fun DiscoverScreen(
                                 if (usesKm) maxDistanceUnitInput.toDouble()
                                 else maxDistanceUnitInput.toDouble() * 1.60934
                             } else null
-                            val rawMin = minPriceText.toDoubleOrNull()?.takeIf { it >= 0.0 }
-                            val rawMax = maxPriceText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val rawMin = minPriceText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                            val rawMax = maxPriceText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                             val parsedMin = if (rawMin != null && rawMax != null && rawMin > rawMax) rawMax else rawMin
                             val parsedMax = if (rawMin != null && rawMax != null && rawMin > rawMax) rawMin else rawMax
                             onApplyFilterOptions(

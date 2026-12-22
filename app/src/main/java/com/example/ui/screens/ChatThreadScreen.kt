@@ -474,7 +474,7 @@ fun ChatThreadScreen(
                     val hasPhoto = draftPhotoUrl.isNotBlank()
                     if ((trimmed.isNotEmpty() || hasPhoto) && !isSending) {
                         val effectiveText = trimmed.ifBlank { "Attached photo" }
-                        val offer = if (showOfferInput) offerText.toDoubleOrNull()?.takeIf { it > 0.0 } else null
+                        val offer = if (showOfferInput) offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } else null
                         sendTextOrOffer(effectiveText, offer, photoUrl = draftPhotoUrl, clearAfter = true)
                     }
                 },

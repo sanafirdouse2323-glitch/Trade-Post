@@ -860,11 +860,11 @@ fun PostListingScreen(
     val parsedTags = remember(tagsText) {
         tagsText.split(",").map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
     }
-    val parsedPrice = if (priceType == PriceType.FREE) 0.0 else (priceText.toDoubleOrNull() ?: 0.0)
+    val parsedPrice = if (priceType == PriceType.FREE) 0.0 else (priceText.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0)
     val titleInvalid = title.trim().length < 3
     val descInvalid = description.trim().length < 5
     val locInvalid = locationName.trim().length < 2
-    val priceInvalid = priceType != PriceType.FREE && parsedPrice <= 0.0
+    val priceInvalid = priceType != PriceType.FREE && (parsedPrice <= 0.0 || parsedPrice > 10_000_000.0)
     val canSubmit = !titleInvalid && !descInvalid && !locInvalid && !priceInvalid
     val effectivePayOneTime = selectedTier != PromotionTier.NONE &&
         (payOneTimeExtra || availablePromoCredits < selectedTier.creditCost)

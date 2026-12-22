@@ -1613,7 +1613,7 @@ private fun StorefrontBundleOfferDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 } ?: (combinedTotal * 0.90)
+                    val offer = offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: (combinedTotal * 0.90)
                     val lines = selectedItems.joinToString("\n") { "• ${it.title} (${it.formattedPrice})" }
                     val message = buildString {
                         append("Storefront Bundle Pickup Offer (${selectedItems.size} items):\n")
@@ -1624,7 +1624,7 @@ private fun StorefrontBundleOfferDialog(
                     }.take(750)
                     onSendBundle(firstItem, message, offer)
                 },
-                enabled = selectedItems.size in 2..3 && (offerText.toDoubleOrNull() ?: 0.0) > 0.0,
+                enabled = selectedItems.size in 2..3 && (offerText.toDoubleOrNull()?.let { it.isFinite() && it > 0.0 } == true),
                 modifier = Modifier.testTag("confirm_storefront_bundle_button")
             ) {
                 Text("Send Bundle Offer")

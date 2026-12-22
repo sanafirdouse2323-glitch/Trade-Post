@@ -709,11 +709,14 @@ internal fun AdminCampaignCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (campaign.status == AdCampaignStatus.SUBMITTED.name) {
+                    val parsedQuote = quoteText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                     Button(
                         onClick = {
-                            onQuote(campaign.id, quoteText.toDoubleOrNull() ?: 0.0, campaignCurrency, adminNote.trim())
+                            if (parsedQuote != null) {
+                                onQuote(campaign.id, parsedQuote, campaignCurrency, adminNote.trim())
+                            }
                         },
-                        enabled = !isBusy && (quoteText.toDoubleOrNull() ?: 0.0) > 0.0
+                        enabled = !isBusy && parsedQuote != null
                     ) { Text("Send Quote") }
                 }
                 if (campaign.status == AdCampaignStatus.PAYMENT_PENDING.name &&

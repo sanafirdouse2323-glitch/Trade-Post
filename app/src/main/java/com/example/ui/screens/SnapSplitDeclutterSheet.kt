@@ -898,7 +898,9 @@ private fun EditableSnapDraft.toPublishRequest(
     garageSaleTag: String,
     garageSaleWindow: String
 ): SnapSplitPublishRequest {
-    val parsedPrice = priceText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: fairMarketPrice.coerceAtLeast(0.0)
+    val parsedPrice = priceText.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(10_000_000.0)
+        ?: fairMarketPrice.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(10_000_000.0)
+        ?: 0.0
     return SnapSplitPublishRequest(
         title = title.trim().take(100),
         description = description.trim().ifBlank { "${title.trim()} in $condition condition." }.take(1000),

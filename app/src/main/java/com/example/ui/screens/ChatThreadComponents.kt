@@ -1290,7 +1290,7 @@ internal fun ItemizedQuoteDialog(
     var showError by remember { mutableStateOf(false) }
 
     val parsedValidItems = lineItems.mapNotNull { item ->
-        val amount = item.priceText.toDoubleOrNull()?.takeIf { it > 0.0 }
+        val amount = item.priceText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
         val cleanLabel = item.label.trim()
         if (cleanLabel.isNotBlank() && amount != null) cleanLabel to amount else null
     }

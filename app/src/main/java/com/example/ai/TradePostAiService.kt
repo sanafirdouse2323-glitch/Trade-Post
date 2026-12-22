@@ -1671,10 +1671,11 @@ class TradePostAiService {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!isTransientAiFailure(e)) {
+                val msg = e.message.orEmpty().lowercase()
+                if ("app check" in msg || Regex("\\b(?:401|403)\\b").containsMatchIn(msg)) {
                     throw e
                 }
-                Log.w(TAG, "Search benchmark step skipped due to transient failure; continuing with multimodal valuation", e)
+                Log.w(TAG, "Search benchmark step skipped; continuing with multimodal valuation", e)
             }
         }
 

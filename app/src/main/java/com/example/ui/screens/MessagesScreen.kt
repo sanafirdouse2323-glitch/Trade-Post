@@ -834,7 +834,7 @@ private fun StartListingChatDialog(
             Button(
                 onClick = {
                     if (msg.isBlank()) showError = true
-                    else onSend(msg.trim(), offerText.toDoubleOrNull()?.takeIf { it > 0.0 })
+                    else onSend(msg.trim(), offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 })
                 },
                 modifier = Modifier.testTag("confirm_new_chat_send")
             ) {

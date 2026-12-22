@@ -28,17 +28,18 @@ object QrCodeEncoder {
         val totalCodewords: Int,
         val ecCodewordsPerBlock: Int,
         val dataCodewords: Int,
+        val numBlocks: Int,
         val alignCenters: IntArray
     )
 
-    // QR Code Level L specs for Versions 1..6 (all 1-block EC)
+    // QR Code Level L specs for Versions 1..6 (Version 6-L uses 2 interleaved EC blocks)
     private val specs = listOf(
-        VersionSpec(1, 21, 26, 7, 19, intArrayOf()),
-        VersionSpec(2, 25, 44, 10, 34, intArrayOf(6, 18)),
-        VersionSpec(3, 29, 70, 15, 55, intArrayOf(6, 22)),
-        VersionSpec(4, 33, 100, 20, 80, intArrayOf(6, 26)),
-        VersionSpec(5, 37, 134, 26, 108, intArrayOf(6, 30)),
-        VersionSpec(6, 41, 172, 36, 136, intArrayOf(6, 34))
+        VersionSpec(1, 21, 26, 7, 19, 1, intArrayOf()),
+        VersionSpec(2, 25, 44, 10, 34, 1, intArrayOf(6, 18)),
+        VersionSpec(3, 29, 70, 15, 55, 1, intArrayOf(6, 22)),
+        VersionSpec(4, 33, 100, 20, 80, 1, intArrayOf(6, 26)),
+        VersionSpec(5, 37, 134, 26, 108, 1, intArrayOf(6, 30)),
+        VersionSpec(6, 41, 172, 18, 136, 2, intArrayOf(6, 34))
     )
 
     private val gfExp = IntArray(512)
@@ -92,11 +93,21 @@ object QrCodeEncoder {
         return buffer.copyOfRange(data.size, buffer.size)
     }
 
+    private fun truncateUtf8Safely(text: String, maxBytes: Int): ByteArray {
+        val raw = text.toByteArray(Charsets.UTF_8)
+        if (raw.size <= maxBytes) return raw
+        var end = maxBytes
+        // Back up past any UTF-8 continuation bytes (10xxxxxx) at the cut boundary
+        while (end > 0 && (raw[end].toInt() and 0xC0) == 0x80) {
+            end--
+        }
+        return raw.copyOf(end)
+    }
+
     fun encode(text: String): Array<BooleanArray> {
-        val rawBytes = text.toByteArray(Charsets.UTF_8)
         // Byte-mode overhead = 4 bits mode + 8 bits length + 4 bits terminator = 16 bits (2 bytes)
         val maxPayload = specs.last().dataCodewords - 2
-        val payload = if (rawBytes.size > maxPayload) rawBytes.copyOf(maxPayload) else rawBytes
+        val payload = truncateUtf8Safely(text, maxPayload)
         val spec = specs.firstOrNull { payload.size + 2 <= it.dataCodewords } ?: specs.last()
 
         val bitStream = ArrayList<Int>(spec.dataCodewords * 8)
@@ -136,8 +147,25 @@ object QrCodeEncoder {
             padIdx++
         }
 
-        val ecCodewords = computeEcBytes(dataCodewords, spec.ecCodewordsPerBlock)
-        val fullCodewords = dataCodewords + ecCodewords
+        val dataPerBlock = spec.dataCodewords / spec.numBlocks
+        val dataBlocks = Array(spec.numBlocks) { b ->
+            dataCodewords.copyOfRange(b * dataPerBlock, (b + 1) * dataPerBlock)
+        }
+        val ecBlocks = Array(spec.numBlocks) { b ->
+            computeEcBytes(dataBlocks[b], spec.ecCodewordsPerBlock)
+        }
+        val fullCodewords = IntArray(spec.totalCodewords)
+        var outIdx = 0
+        for (i in 0 until dataPerBlock) {
+            for (b in 0 until spec.numBlocks) {
+                fullCodewords[outIdx++] = dataBlocks[b][i]
+            }
+        }
+        for (i in 0 until spec.ecCodewordsPerBlock) {
+            for (b in 0 until spec.numBlocks) {
+                fullCodewords[outIdx++] = ecBlocks[b][i]
+            }
+        }
         val allBits = ArrayList<Int>(fullCodewords.size * 8 + 7)
         for (cw in fullCodewords) {
             for (i in 7 downTo 0) allBits.add((cw ushr i) and 1)

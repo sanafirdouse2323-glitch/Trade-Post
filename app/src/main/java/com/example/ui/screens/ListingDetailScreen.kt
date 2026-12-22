@@ -1829,7 +1829,7 @@ fun ListingDetailScreen(
                                 onSendInquiry(composedQuoteRequest, null)
                             }
                         } else {
-                            val offer = offerText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                            val offer = offerText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                             showInquiryDialog = false
                             onSendInquiry(msg.trim(), offer)
                         }
@@ -1950,7 +1950,7 @@ fun ListingDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val offer = bundleOfferText.toDoubleOrNull()?.takeIf { it > 0.0 }
+                        val offer = bundleOfferText.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
                         val itemLines = selectedBundleItems.joinToString("\n") { "• ${it.title} (${it.formattedPrice})" }
                         val message = buildString {
                             append("Multi-Item Bundle Pickup Offer (${selectedBundleItems.size} items):\n")

@@ -532,16 +532,22 @@ private class MiniJsonObject(private val fields: Map<String, Any?>) {
     fun int(key: String, defaultValue: Int): Int {
         val raw = fields[key] ?: return defaultValue
         return when (raw) {
-            is Number -> raw.toInt()
-            is String -> raw.toDoubleOrNull()?.toInt() ?: defaultValue
+            is Number -> {
+                val d = raw.toDouble()
+                if (d.isFinite() && d >= Int.MIN_VALUE && d <= Int.MAX_VALUE) d.toInt() else defaultValue
+            }
+            is String -> {
+                val d = raw.toDoubleOrNull()
+                if (d != null && d.isFinite() && d >= Int.MIN_VALUE && d <= Int.MAX_VALUE) d.toInt() else defaultValue
+            }
             else -> defaultValue
         }
     }
     fun double(key: String, defaultValue: Double): Double {
         val raw = fields[key] ?: return defaultValue
         return when (raw) {
-            is Number -> raw.toDouble()
-            is String -> raw.toDoubleOrNull() ?: defaultValue
+            is Number -> raw.toDouble().takeIf { it.isFinite() } ?: defaultValue
+            is String -> raw.toDoubleOrNull()?.takeIf { it.isFinite() } ?: defaultValue
             else -> defaultValue
         }
     }

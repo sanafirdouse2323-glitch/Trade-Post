@@ -394,7 +394,12 @@ internal fun sanitizeListingInput(
     require(cleanDesc.length >= 5) { "Description must be at least 5 characters" }
     val cleanLoc = locationName.trim().take(80)
     require(cleanLoc.length >= 2) { "Location must be at least 2 characters" }
-    val cleanPrice = if (priceType == PriceType.FREE) 0.0 else price.coerceIn(0.0, 10_000_000.0)
+    val cleanPrice = if (priceType == PriceType.FREE) {
+        0.0
+    } else {
+        require(price.isFinite() && price >= 0.0) { "Please enter a valid price" }
+        price.coerceIn(0.0, 10_000_000.0)
+    }
     val validAttributes = attributes
         .entries
         .mapNotNull { (k, v) ->

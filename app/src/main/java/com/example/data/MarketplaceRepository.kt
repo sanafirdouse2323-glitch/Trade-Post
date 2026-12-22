@@ -1771,6 +1771,7 @@ class MarketplaceRepository(
         return try {
             requireUserId()
             require(listingId.isNotBlank()) { "Listing ID required" }
+            require(newPrice.isFinite() && newPrice >= 0.0) { "Please enter a valid price." }
             val cleanPrice = newPrice.coerceIn(0.0, 10_000_000.0)
             val docRef = db.collection("listings").document(listingId)
             val existingSnap = docRef.get().await()
@@ -2043,6 +2044,9 @@ class MarketplaceRepository(
                 val freshListingSnap = tx.get(listingRef)
                 val freshSellerSnap = tx.get(sellerRef)
                 require(freshListingSnap.exists()) { "Listing not found." }
+                require(freshListingSnap.getString("sellerId") == uid) {
+                    "Only the listing owner can promote this listing."
+                }
                 require(freshSellerSnap.exists()) { "Seller profile not found." }
                 val freshStatus = freshListingSnap.getString("status") ?: ListingStatus.ACTIVE.name
                 val freshExpiresAt = freshListingSnap.getTimestamp("expiresAt")
@@ -2509,7 +2513,7 @@ class MarketplaceRepository(
             val cleanText = text.trim().take(500)
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanSender = senderName.trim().take(60).ifBlank { "Member" }
-            val cleanOffer = offerPrice?.takeIf { it >= 0.0 }?.coerceAtMost(10_000_000.0)
+            val cleanOffer = offerPrice?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(10_000_000.0)
             val cleanPhotoUrl = photoUrl.trim()
                 .takeIf {
                     it.isNotEmpty() &&

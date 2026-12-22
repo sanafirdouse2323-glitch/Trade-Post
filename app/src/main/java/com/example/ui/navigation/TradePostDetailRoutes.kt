@@ -253,7 +253,7 @@ internal fun SellerStudioRoute(
                 scope.launch {
                     val user = Firebase.auth.currentUser
                     val ageMs = System.currentTimeMillis() - (user?.metadata?.lastSignInTimestamp ?: 0L)
-                    if (ageMs > 240_000L) {
+                    if (ageMs !in 0L..240_000L) {
                         val reauth = reauthenticateWithGoogle(context, credentialManager)
                         if (reauth.isFailure) {
                             viewModel.showStatusMessage(
@@ -1776,7 +1776,7 @@ internal fun SettingsRoute(
                 scope.launch {
                     val user = Firebase.auth.currentUser
                     val ageMs = System.currentTimeMillis() - (user?.metadata?.lastSignInTimestamp ?: 0L)
-                    if (ageMs > 240_000L) {
+                    if (ageMs !in 0L..240_000L) {
                         val reauth = reauthenticateWithGoogle(context, credentialManager)
                         if (reauth.isFailure) {
                             viewModel.showStatusMessage(

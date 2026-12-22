@@ -124,12 +124,18 @@ private class Base64DataUriFetcher(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult {
+        require(dataUri.length <= MAX_DATA_URI_CHARS) {
+            "Image data URI exceeds maximum supported size"
+        }
         val headerEnd = dataUri.indexOf(',')
         require(headerEnd != -1 && headerEnd + 1 < dataUri.length) {
             "Malformed image data URI"
         }
         val header = dataUri.substring(5, headerEnd) // after "data:"
-        val mimeType = header.substringBefore(';').ifBlank { "image/webp" }
+        val mimeType = header.substringBefore(';').lowercase(Locale.US).ifBlank { "image/webp" }
+        require(mimeType.startsWith("image/") && mimeType != "image/svg+xml") {
+            "Unsupported inline image MIME type: $mimeType"
+        }
         val encoded = dataUri.substring(headerEnd + 1)
         val decodedBytes = Base64.decode(encoded, Base64.DEFAULT)
 
@@ -139,6 +145,10 @@ private class Base64DataUriFetcher(
             mimeType = mimeType,
             dataSource = DataSource.MEMORY
         )
+    }
+
+    private companion object {
+        const val MAX_DATA_URI_CHARS = 6 * 1024 * 1024
     }
 
     class Factory : Fetcher.Factory<String> {

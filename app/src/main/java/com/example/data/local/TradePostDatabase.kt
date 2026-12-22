@@ -17,6 +17,7 @@ import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.model.BlockedUser
+import com.example.model.BoostGuaranteePolicy
 import com.example.model.BusinessPage
 import com.example.model.ChatMessage
 import com.example.model.CheckoutReceipt
@@ -25,7 +26,9 @@ import com.example.model.EscrowOrder
 import com.example.model.Listing
 import com.example.model.ListingStatus
 import com.example.model.ListingComment
+import com.example.model.PremiumPaymentMode
 import com.example.model.ProfileReview
+import com.example.model.PromotionTier
 import com.example.model.SafetyReport
 import com.example.model.SavedListing
 import com.example.model.SellerProfile
@@ -763,6 +766,77 @@ interface TradePostDao {
         deleteCommentsForListing(listingId)
         deleteSavedListingsByListingId(listingId)
         deleteListingById(listingId)
+    }
+
+    @Transaction
+    suspend fun promoteListingWithCredits(
+        listingId: String,
+        sellerId: String,
+        tierName: String,
+        creditCost: Long,
+        guaranteeExpiresAtMillis: Long,
+        now: Long,
+        insufficientCreditsMessage: String
+    ) {
+        val existing = getListingById(listingId) ?: error("Listing not found")
+        require(
+            existing.toModel().effectiveStatusEnum() in listOf(ListingStatus.ACTIVE, ListingStatus.PAUSED)
+        ) { "Only non-expired active or paused listings can be promoted." }
+        val profile = getSellerProfile(sellerId) ?: error("Seller profile not found")
+        require(profile.promoCredits >= creditCost) { insufficientCreditsMessage }
+        upsertListing(
+            existing.copy(
+                promotionTier = tierName,
+                promoted = true,
+                premiumPaymentMode = PremiumPaymentMode.PLAN_CREDIT.name,
+                oneTimePaidAmount = 0.0,
+                boostGuaranteeCredits = creditCost,
+                boostGuaranteeExpiresAtMillis = guaranteeExpiresAtMillis,
+                boostGuaranteeRefunded = false,
+                updatedAtMillis = now
+            )
+        )
+        upsertSellerProfile(
+            profile.copy(
+                promoCredits = (profile.promoCredits - creditCost).coerceAtLeast(0L),
+                lastSeenAtMillis = now,
+                updatedAtMillis = now
+            )
+        )
+    }
+
+    @Transaction
+    suspend fun refundBoostGuaranteeWithCredits(
+        listingId: String,
+        sellerId: String,
+        now: Long
+    ): Long {
+        val existing = getListingById(listingId) ?: error("Listing not found")
+        val model = existing.toModel()
+        require(model.isEligibleForGuaranteeRefund(now)) {
+            "This listing is not yet eligible for an Inquiry Guarantee credit refund."
+        }
+        val refundCredits = BoostGuaranteePolicy.refundCreditsFor(existing.boostGuaranteeCredits)
+        require(refundCredits > 0L) { "No guaranteed credit refund available." }
+        val profile = getSellerProfile(sellerId) ?: error("Seller profile not found")
+        upsertListing(
+            existing.copy(
+                boostGuaranteeRefunded = true,
+                promoted = false,
+                promotionTier = PromotionTier.NONE.name,
+                premiumPaymentMode = PremiumPaymentMode.NONE.name,
+                oneTimePaidAmount = 0.0,
+                updatedAtMillis = now
+            )
+        )
+        upsertSellerProfile(
+            profile.copy(
+                promoCredits = (profile.promoCredits + refundCredits).coerceAtMost(1000L),
+                lastGuaranteeRefundListingId = listingId,
+                updatedAtMillis = now
+            )
+        )
+        return refundCredits
     }
 
     @Query("SELECT * FROM listing_media WHERE listingId = :listingId LIMIT 1")

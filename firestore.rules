@@ -334,8 +334,13 @@ service cloud.firestore {
 
     function isValidSellerPromoCredits(data, uid) {
       return exists(/databases/$(database)/documents/sellers/$(uid)) &&
-             ((data.promotionTier == 'SPOTLIGHT' && get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 1) ||
-              (data.promotionTier == 'FEATURED_TOP' && get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 2));
+             existsAfter(/databases/$(database)/documents/sellers/$(uid)) &&
+             ((data.promotionTier == 'SPOTLIGHT' &&
+               get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 1 &&
+               getAfter(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits == get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits - 1) ||
+              (data.promotionTier == 'FEATURED_TOP' &&
+               get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 2 &&
+               getAfter(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits == get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits - 2));
     }
 
     function isValidClientListingPromotion(data, uid) {
@@ -857,7 +862,13 @@ service cloud.firestore {
                        incoming().listingId == existing().listingId &&
                        incoming().participantUids == existing().participantUids &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'listingTitle', 'listingPriceLabel', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
+                       (
+                         (request.auth.uid == existing().buyerId &&
+                          incoming().get('sellerUnreadCount', 0) >= existing().get('sellerUnreadCount', 0)) ||
+                         (request.auth.uid == existing().sellerId &&
+                          incoming().get('buyerUnreadCount', 0) >= existing().get('buyerUnreadCount', 0))
+                       ) &&
                        isNotBlockedPair(existing().buyerId, existing().sellerId);
 
       allow update: if isSignedIn() &&

@@ -1656,7 +1656,7 @@ object ComparablePriceCalculator {
     internal fun percentile(sorted: List<Double>, p: Double): Double {
         if (sorted.isEmpty()) return 0.0
         if (sorted.size == 1) return sorted.first()
-        val clamped = p.coerceIn(0.0, 1.0)
+        val clamped = if (p.isFinite()) p.coerceIn(0.0, 1.0) else 0.0
         val index = clamped * (sorted.size - 1)
         val lower = kotlin.math.floor(index).toInt()
         val upper = kotlin.math.ceil(index).toInt()
