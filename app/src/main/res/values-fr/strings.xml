@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">LocalTrust</string>
+    <string name="shortcut_post_short">Publier</string>
+    <string name="shortcut_post_long">Publier une nouvelle annonce</string>
+    <string name="shortcut_messages_short">Messages</string>
+    <string name="shortcut_messages_long">Ouvrir la messagerie</string>
+    <string name="shortcut_saved_short">Favoris</string>
+    <string name="shortcut_saved_long">Voir les annonces enregistrées</string>
+
+    <string name="nav_discover">Découvrir</string>
+    <string name="nav_businesses">Commerces</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_studio">Studio</string>
+
+    <string name="fab_post_listing">Publier</string>
+    <string name="hub_open_desc">Ouvrir le hub : Guide, Pass Campus, Carte &amp; Sponsoring</string>
+    <string name="hub_close_desc">Fermer le hub</string>
+    <string name="hub_how_it_works">Comment ça marche</string>
+    <string name="hub_campus_pass">Pass Campus</string>
+    <string name="hub_nearby_map">Carte locale</string>
+    <string name="hub_sponsor_ads">Annonces</string>
+
+    <string name="action_close">Fermer</string>
+    <string name="action_apply">Appliquer</string>
+    <string name="action_cancel">Annuler</string>
+    <string name="action_find">Chercher</string>
+    <string name="camera_sheet_title">Caméra guidée &amp; Scan</string>
+    <string name="campus_shortcut_wanted">Recherché</string>
+    <string name="campus_shortcut_wanted_sub">Demandes étudiantes</string>
+    <string name="settings_launch_readiness_title">État de lancement</string>
+    <string name="settings_launch_readiness_subtitle">Backend, sécurité et liste légale</string>
+</resources>

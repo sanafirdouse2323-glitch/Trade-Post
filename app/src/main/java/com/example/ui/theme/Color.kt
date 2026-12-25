@@ -73,3 +73,15 @@ val OnAiIndigoContainerLight = Color(0xFF1F235E)
 val AiIndigoDark = Color(0xFFB9BFFF)
 val AiIndigoContainerDark = Color(0xFF282C66)
 val OnAiIndigoContainerDark = Color(0xFFE4E6FF)
+
+// Classic University Campus Pass Crest Tokens
+val CrestIndigoStart = Color(0xFF1B2A4A)
+val CrestIndigoEnd = Color(0xFF2D3F6B)
+val CrestIvyStart = Color(0xFF163B30)
+val CrestIvyEnd = Color(0xFF265C4A)
+val CrestOxbloodStart = Color(0xFF4B1D24)
+val CrestOxbloodEnd = Color(0xFF6F2B34)
+val CrestGoldFoil = Color(0xFFE5C17B)
+val CrestParchmentText = Color(0xFFFBF6EB)
+val CrestMutedText = Color(0xFFD8D0C0)
+

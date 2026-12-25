@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">LocalTrust</string>
+    <string name="shortcut_post_short">Inserieren</string>
+    <string name="shortcut_post_long">Neues Inserat erstellen</string>
+    <string name="shortcut_messages_short">Nachrichten</string>
+    <string name="shortcut_messages_long">Posteingang öffnen</string>
+    <string name="shortcut_saved_short">Gespeichert</string>
+    <string name="shortcut_saved_long">Gespeicherte Inserate ansehen</string>
+
+    <string name="nav_discover">Entdecken</string>
+    <string name="nav_businesses">Geschäfte</string>
+    <string name="nav_messages">Nachrichten</string>
+    <string name="nav_studio">Studio</string>
+
+    <string name="fab_post_listing">Inserieren</string>
+    <string name="hub_open_desc">Explore-Hub öffnen: Guide, Campus-Pass, Karte &amp; Werbung</string>
+    <string name="hub_close_desc">Explore-Hub schließen</string>
+    <string name="hub_how_it_works">So funktioniert es</string>
+    <string name="hub_campus_pass">Campus-Pass</string>
+    <string name="hub_nearby_map">Umgebungskarte</string>
+    <string name="hub_sponsor_ads">Sponsoren-Ads</string>
+
+    <string name="action_close">Schließen</string>
+    <string name="action_apply">Übernehmen</string>
+    <string name="action_cancel">Abbrechen</string>
+    <string name="action_find">Suchen</string>
+    <string name="camera_sheet_title">Kamera-Assistent &amp; Tag-Scan</string>
+    <string name="campus_shortcut_wanted">Gesucht / ISO</string>
+    <string name="campus_shortcut_wanted_sub">Suchanfragen</string>
+    <string name="settings_launch_readiness_title">Startbereitschaft</string>
+    <string name="settings_launch_readiness_subtitle">Build-, Backend- &amp; Rechtsstatus live</string>
+</resources>

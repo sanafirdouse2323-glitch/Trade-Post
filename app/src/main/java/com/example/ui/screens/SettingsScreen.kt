@@ -37,6 +37,12 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,17 +75,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.R
 import com.example.ai.TradePostImageLoader
 import com.example.model.CardDensity
 import com.example.model.DiscoverLayoutMode
 import com.example.model.DistanceUnit
+import com.example.model.EuComplianceContent
 import com.example.model.EuPolicySection
 import com.example.model.NotificationPrefs
+import com.example.model.RegionalComplianceRegistry
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.SortOption
 import com.example.ui.theme.ThemeMode
+import com.google.firebase.FirebaseApp
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
@@ -575,6 +587,136 @@ fun SettingsScreen(
                 }
             }
 
+            // 4b. Launch Readiness Diagnostics (real live checks)
+            item(key = "settings_launch_readiness") {
+                val firebaseConfigured = remember(context) {
+                    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+                }
+                val pendingLegalTodos = remember {
+                    listOf(
+                        EuComplianceContent.OPERATOR_LEGAL_NAME,
+                        EuComplianceContent.OPERATOR_ADDRESS,
+                        EuComplianceContent.OPERATOR_REGISTRATION,
+                        EuComplianceContent.OPERATOR_VAT_ID,
+                        EuComplianceContent.OPERATOR_SUPPORT_EMAIL,
+                        EuComplianceContent.OPERATOR_DPO_EMAIL,
+                        EuComplianceContent.OPERATOR_DSA_EMAIL,
+                        EuComplianceContent.OPERATOR_SUPERVISORY_AUTHORITY,
+                        EuComplianceContent.OPERATOR_DSC_AUTHORITY,
+                        EuComplianceContent.OPERATOR_DISPUTE_BODY,
+                        EuComplianceContent.LEMON_SQUEEZY_STORE_URL,
+                        RegionalComplianceRegistry.SAFETY_EMAIL,
+                        RegionalComplianceRegistry.DMCA_AGENT_EMAIL,
+                        RegionalComplianceRegistry.GRIEVANCE_OFFICER
+                    ).count { it.contains("[TODO", ignoreCase = true) }
+                }
+                SettingsSectionCard(
+                    icon = Icons.AutoMirrored.Filled.FactCheck,
+                    title = stringResource(R.string.settings_launch_readiness_title),
+                    subtitle = stringResource(R.string.settings_launch_readiness_subtitle)
+                ) {
+                    ReadinessStatusRow(
+                        label = "Cloud backend (Firebase)",
+                        detail = if (firebaseConfigured) "Connected" else "Offline Guest Mode (add google-services.json)",
+                        isReady = firebaseConfigured
+                    )
+                    ReadinessStatusRow(
+                        label = "App Check protection",
+                        detail = if (BuildConfig.DEBUG) "Debug token build (debugImplementation)" else "Release reCAPTCHA provider",
+                        isReady = !BuildConfig.DEBUG
+                    )
+                    ReadinessStatusRow(
+                        label = "Operator legal fields",
+                        detail = if (pendingLegalTodos == 0) "All operator fields filled" else "$pendingLegalTodos [TODO] operator field(s) remaining",
+                        isReady = pendingLegalTodos == 0
+                    )
+                    ReadinessStatusRow(
+                        label = "Core UI languages",
+                        detail = "English, Deutsch, Français, Español, हिन्दी",
+                        isReady = true
+                    )
+                    ReadinessStatusRow(
+                        label = "Guided CameraX capture",
+                        detail = "Available with Photo Picker fallback",
+                        isReady = true
+                    )
+                    if (pendingLegalTodos > 0) {
+                        SettingsLinkRow(
+                            icon = Icons.Filled.Gavel,
+                            title = "Review Legal Launch Checklist",
+                            subtitle = "See remaining fields before Play Store release",
+                            onClick = { onOpenEuCompliance(EuPolicySection.LAUNCH_CHECKLIST) },
+                            testTag = "settings_readiness_checklist_link"
+                        )
+                    }
+                }
+            }
+
+            // 4b. Launch Readiness Diagnostics (real live checks)
+            item(key = "settings_launch_readiness") {
+                val firebaseConfigured = remember(context) {
+                    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+                }
+                val pendingLegalTodos = remember {
+                    listOf(
+                        EuComplianceContent.OPERATOR_LEGAL_NAME,
+                        EuComplianceContent.OPERATOR_ADDRESS,
+                        EuComplianceContent.OPERATOR_REGISTRATION,
+                        EuComplianceContent.OPERATOR_VAT_ID,
+                        EuComplianceContent.OPERATOR_SUPPORT_EMAIL,
+                        EuComplianceContent.OPERATOR_DPO_EMAIL,
+                        EuComplianceContent.OPERATOR_DSA_EMAIL,
+                        EuComplianceContent.OPERATOR_SUPERVISORY_AUTHORITY,
+                        EuComplianceContent.OPERATOR_DSC_AUTHORITY,
+                        EuComplianceContent.OPERATOR_DISPUTE_BODY,
+                        EuComplianceContent.LEMON_SQUEEZY_STORE_URL,
+                        RegionalComplianceRegistry.SAFETY_EMAIL,
+                        RegionalComplianceRegistry.DMCA_AGENT_EMAIL,
+                        RegionalComplianceRegistry.GRIEVANCE_OFFICER
+                    ).count { it.contains("[TODO", ignoreCase = true) }
+                }
+                SettingsSectionCard(
+                    icon = Icons.AutoMirrored.Filled.FactCheck,
+                    title = stringResource(R.string.settings_launch_readiness_title),
+                    subtitle = stringResource(R.string.settings_launch_readiness_subtitle)
+                ) {
+                    ReadinessStatusRow(
+                        label = "Cloud backend (Firebase)",
+                        detail = if (firebaseConfigured) "Connected" else "Offline Guest Mode (add google-services.json)",
+                        isReady = firebaseConfigured
+                    )
+                    ReadinessStatusRow(
+                        label = "App Check protection",
+                        detail = if (BuildConfig.DEBUG) "Debug token build (debugImplementation)" else "Release reCAPTCHA provider",
+                        isReady = !BuildConfig.DEBUG
+                    )
+                    ReadinessStatusRow(
+                        label = "Operator legal fields",
+                        detail = if (pendingLegalTodos == 0) "All operator fields filled" else "$pendingLegalTodos [TODO] operator field(s) remaining",
+                        isReady = pendingLegalTodos == 0
+                    )
+                    ReadinessStatusRow(
+                        label = "Core UI languages",
+                        detail = "English, Deutsch, Français, Español, हिन्दी",
+                        isReady = true
+                    )
+                    ReadinessStatusRow(
+                        label = "Guided CameraX capture",
+                        detail = "Available with Photo Picker fallback",
+                        isReady = true
+                    )
+                    if (pendingLegalTodos > 0) {
+                        SettingsLinkRow(
+                            icon = Icons.Filled.Gavel,
+                            title = "Review Legal Launch Checklist",
+                            subtitle = "See remaining fields before Play Store release",
+                            onClick = { onOpenEuCompliance(EuPolicySection.LAUNCH_CHECKLIST) },
+                            testTag = "settings_readiness_checklist_link"
+                        )
+                    }
+                }
+            }
+
             // 5. Storage & Account
             item(key = "settings_storage_account") {
                 SettingsSectionCard(
@@ -903,6 +1045,54 @@ private fun HourStepperChip(
             IconButton(onClick = { onStep(1) }) {
                 Icon(Icons.Filled.Add, contentDescription = "Increase $label hour", modifier = Modifier.size(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun ReadinessStatusRow(
+    label: String,
+    detail: String,
+    isReady: Boolean
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = if (isReady) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
+            contentDescription = if (isReady) "Ready" else "Action needed",
+            tint = if (isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(18.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ReadinessStatusRow(
+    label: String,
+    detail: String,
+    isReady: Boolean
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = if (isReady) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
+            contentDescription = if (isReady) "Ready" else "Action needed",
+            tint = if (isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(18.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -6,4 +6,30 @@
     <string name="shortcut_messages_long">Open inbox chats</string>
     <string name="shortcut_saved_short">Saved</string>
     <string name="shortcut_saved_long">View saved listings</string>
+
+    <!-- Core navigation -->
+    <string name="nav_discover">Discover</string>
+    <string name="nav_businesses">Businesses</string>
+    <string name="nav_messages">Messages</string>
+    <string name="nav_studio">Studio</string>
+
+    <!-- Primary floating hub & actions -->
+    <string name="fab_post_listing">Post Listing</string>
+    <string name="hub_open_desc">Open Explore Hub: Guide, Campus Pass, Nearby Map &amp; Sponsor Ads</string>
+    <string name="hub_close_desc">Close Explore Hub</string>
+    <string name="hub_how_it_works">How It Works</string>
+    <string name="hub_campus_pass">Campus Pass</string>
+    <string name="hub_nearby_map">Nearby Map</string>
+    <string name="hub_sponsor_ads">Sponsor Ads</string>
+
+    <!-- Common labels & guided camera -->
+    <string name="action_close">Close</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_find">Find</string>
+    <string name="camera_sheet_title">Guided Camera &amp; Tag Scan</string>
+    <string name="campus_shortcut_wanted">Wanted / ISO</string>
+    <string name="campus_shortcut_wanted_sub">Student requests</string>
+    <string name="settings_launch_readiness_title">Launch Readiness</string>
+    <string name="settings_launch_readiness_subtitle">Live build, backend &amp; legal checklist status</string>
 </resources>

@@ -333,14 +333,17 @@ service cloud.firestore {
     }
 
     function isValidSellerPromoCredits(data, uid) {
-      return exists(/databases/$(database)/documents/sellers/$(uid)) &&
-             existsAfter(/databases/$(database)/documents/sellers/$(uid)) &&
+      let sellerPath = /databases/$(database)/documents/sellers/$(uid);
+      let beforeCredits = get(sellerPath).data.promoCredits;
+      let afterCredits = getAfter(sellerPath).data.promoCredits;
+      return exists(sellerPath) &&
+             existsAfter(sellerPath) &&
              ((data.promotionTier == 'SPOTLIGHT' &&
-               get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 1 &&
-               getAfter(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits == get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits - 1) ||
+               beforeCredits >= 1 &&
+               afterCredits == beforeCredits - 1) ||
               (data.promotionTier == 'FEATURED_TOP' &&
-               get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits >= 2 &&
-               getAfter(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits == get(/databases/$(database)/documents/sellers/$(uid)).data.promoCredits - 2));
+               beforeCredits >= 2 &&
+               afterCredits == beforeCredits - 2));
     }
 
     function isValidClientListingPromotion(data, uid) {
@@ -526,161 +529,177 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['sellerId', 'sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'inquiriesCount', 'verifiedInquiryCount', 'latitude', 'longitude', 'sellerVerified', 'sellerRating', 'sellerReviewCount', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'postedFromCountryCode', 'sellerHomeCountryCode', 'originConfidence', 'createdAt', 'updatedAt']) &&
                        isValidListing(incoming());
 
+      function canSellerFullUpdateListing(listingId, changed) {
+        let inc = request.resource.data;
+        let ext = resource.data;
+        return inc.get('boostGuaranteeRefunded', false) == ext.get('boostGuaranteeRefunded', false) &&
+               !changed.hasOnly(['status', 'updatedAt']) &&
+               ext.status != 'SOLD' &&
+               ext.status != 'RESERVED' &&
+               inc.status != 'RESERVED' &&
+               inc.sellerId == ext.sellerId &&
+               inc.createdAt == ext.createdAt &&
+               changed.hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
+               (!changed.hasAny(['sellerAccountType', 'businessId']) ||
+                isValidListingSellerBusinessBinding(inc, request.auth.uid)) &&
+               (!('photoUrls' in inc) || !changed.hasAny(['photoUrls']) || isValidPhotoList(inc.photoUrls, 140000)) &&
+               (!changed.hasAny(['tags']) || isValidTagList(inc.tags)) &&
+               isValidListingUpdateCore(inc) &&
+               (
+                 (inc.status == 'SOLD' &&
+                  inc.promoted == false &&
+                  inc.promotionTier == 'NONE' &&
+                  inc.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+                  inc.get('oneTimePaidAmount', 0) == 0 &&
+                  !changed.hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
+                 (inc.status != 'SOLD' &&
+                  isListingUnexpired(inc) &&
+                  ((promotionFieldsUnchanged(inc, ext) &&
+                    !changed.hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
+                   (isListingUnexpired(ext) &&
+                    isValidClientListingPromotion(inc, request.auth.uid) &&
+                    (!('boostGuaranteeRefunded' in inc) || inc.boostGuaranteeRefunded == false) &&
+                    (!('boostGuaranteeCredits' in inc) ||
+                     (inc.promotionTier == 'SPOTLIGHT' && inc.boostGuaranteeCredits == 1) ||
+                     (inc.promotionTier == 'FEATURED_TOP' && inc.boostGuaranteeCredits == 2)))))
+               );
+      }
+
+      function canSellerClaimGuaranteeRefund(listingId, changed) {
+        let inc = request.resource.data;
+        let ext = resource.data;
+        return inc.get('boostGuaranteeRefunded', false) == true &&
+               ext.get('boostGuaranteeRefunded', false) == false &&
+               ext.status != 'SOLD' &&
+               ext.get('boostGuaranteeCredits', 0) in [1, 2] &&
+               ext.get('verifiedInquiryCount', 0) == 0 &&
+               (('boostGuaranteeExpiresAt' in ext && ext.boostGuaranteeExpiresAt <= request.time) ||
+                ('expiresAt' in ext && ext.expiresAt <= request.time)) &&
+               inc.promoted == false &&
+               inc.promotionTier == 'NONE' &&
+               inc.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+               inc.get('oneTimePaidAmount', 0) == 0 &&
+               inc.updatedAt is timestamp &&
+               inc.updatedAt <= request.time &&
+               changed.hasOnly(['boostGuaranteeRefunded', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
+               exists(/databases/$(database)/documents/sellers/$(request.auth.uid)) &&
+               getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits ==
+                 get(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits + 1 &&
+               getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.lastGuaranteeRefundListingId == listingId;
+      }
+
+      function canSellerUpdateStatusOnly(changed) {
+        let inc = request.resource.data;
+        let ext = resource.data;
+        return changed.hasOnly(['status', 'updatedAt']) &&
+               ((ext.status == 'ACTIVE' && inc.status == 'RESERVED' && isListingUnexpired(ext)) ||
+                (ext.status == 'RESERVED' && inc.status == 'ACTIVE') ||
+                (ext.status == 'ACTIVE' && inc.status == 'PAUSED') ||
+                (ext.status == 'PAUSED' && inc.status == 'ACTIVE' && isListingUnexpired(ext)) ||
+                (ext.status in ['ACTIVE', 'PAUSED'] && inc.status == 'EXPIRED') ||
+                (ext.status in ['ACTIVE', 'PAUSED', 'EXPIRED'] &&
+                 inc.status == 'SOLD' &&
+                 inc.promoted == false &&
+                 inc.promotionTier == 'NONE' &&
+                 inc.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+                 inc.get('oneTimePaidAmount', 0) == 0)) &&
+               inc.updatedAt is timestamp &&
+               inc.updatedAt <= request.time;
+      }
+
+      function canBuyerSyncOrderToListing(listingId, changed) {
+        let inc = request.resource.data;
+        let ext = resource.data;
+        let orderId = listingId + '_' + request.auth.uid;
+        let orderAfter = getAfter(/databases/$(database)/documents/orders/$(orderId)).data;
+        return !changed.hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
+               inc.updatedAt is timestamp &&
+               inc.updatedAt <= request.time &&
+               existsAfter(/databases/$(database)/documents/orders/$(orderId)) &&
+               orderAfter.listingId == listingId &&
+               orderAfter.buyerId == request.auth.uid &&
+               (
+                 (ext.status == 'ACTIVE' &&
+                  ext.get('availableCount', 1) <= 1 &&
+                  ext.get('buyerProtectionEnabled', true) == true &&
+                  inc.status == 'RESERVED' &&
+                  changed.hasOnly(['status', 'updatedAt']) &&
+                  orderAfter.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED']) ||
+                 (ext.status in ['ACTIVE', 'RESERVED'] &&
+                  ext.get('availableCount', 1) <= 1 &&
+                  inc.status == 'SOLD' &&
+                  (!('availableCount' in inc) || inc.availableCount == 0) &&
+                  inc.promoted == false &&
+                  inc.promotionTier == 'NONE' &&
+                  inc.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+                  inc.get('oneTimePaidAmount', 0) == 0 &&
+                  changed.hasOnly(['status', 'availableCount', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
+                  orderAfter.status == 'RELEASED') ||
+                 (ext.status in ['ACTIVE', 'RESERVED'] &&
+                  ext.get('availableCount', 1) > 1 &&
+                  inc.status == 'ACTIVE' &&
+                  inc.availableCount == ext.get('availableCount', 1) - 1 &&
+                  changed.hasOnly(['availableCount', 'status', 'updatedAt']) &&
+                  orderAfter.status == 'RELEASED') ||
+                 (ext.status == 'RESERVED' &&
+                  inc.status == 'ACTIVE' &&
+                  changed.hasOnly(['status', 'updatedAt']) &&
+                  exists(/databases/$(database)/documents/orders/$(orderId)) &&
+                  get(/databases/$(database)/documents/orders/$(orderId)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED'] &&
+                  orderAfter.status == 'CANCELLED')
+               );
+      }
+
+      function canBuyerIncrementInquiry(listingId, changed) {
+        let inc = request.resource.data;
+        let ext = resource.data;
+        let convId = listingId + '_' + request.auth.uid;
+        let convAfter = getAfter(/databases/$(database)/documents/conversations/$(convId)).data;
+        let msgAfter = getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/initial).data;
+        return changed.hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
+               isListingCurrentlyActive(ext) &&
+               inc.verifiedInquiryCount is int &&
+               inc.verifiedInquiryCount <= 1000000 &&
+               inc.verifiedInquiryCount == ext.get('verifiedInquiryCount', 0) + 1 &&
+               inc.updatedAt is timestamp &&
+               inc.updatedAt <= request.time &&
+               !exists(/databases/$(database)/documents/conversations/$(convId)) &&
+               existsAfter(/databases/$(database)/documents/conversations/$(convId)) &&
+               convAfter.listingId == listingId &&
+               convAfter.buyerId == request.auth.uid &&
+               convAfter.sellerId == ext.sellerId &&
+               existsAfter(/databases/$(database)/documents/conversations/$(convId)/messages/initial) &&
+               msgAfter.conversationId == convId &&
+               msgAfter.senderId == request.auth.uid;
+      }
+
+      function canAdminUpdateListing(changed) {
+        let inc = request.resource.data;
+        return changed.hasOnly(['sellerVerified', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'availableCount', 'updatedAt']) &&
+               (!changed.hasAny(['availableCount']) ||
+                (inc.availableCount is int && inc.availableCount >= 0 && inc.availableCount <= 9999)) &&
+               inc.updatedAt is timestamp &&
+               inc.updatedAt <= request.time;
+      }
+
+      // Split by actor role so Firestore stops/budgets each branch independently (avoids 1,000-expression limit).
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId == request.auth.uid &&
-                       request.resource.data.get('boostGuaranteeRefunded', false) == resource.data.get('boostGuaranteeRefunded', false) &&
-                       !request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                       resource.data.status != 'SOLD' &&
-                       resource.data.status != 'RESERVED' &&
-                       request.resource.data.status != 'RESERVED' &&
-                       request.resource.data.sellerId == resource.data.sellerId &&
-                       request.resource.data.createdAt == resource.data.createdAt &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerName', 'sellerAccountType', 'businessId', 'title', 'description', 'category', 'condition', 'price', 'previousPrice', 'priceType', 'currencyCode', 'locationName', 'countryCode', 'countryName', 'state', 'city', 'locality', 'attributes', 'tags', 'photoUrls', 'safeZoneName', 'buyerProtectionEnabled', 'seoSlug', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'latitude', 'longitude', 'expiresAt', 'carryability', 'estimatedDimensions', 'garageSaleTag', 'garageSaleWindow', 'availableCount', 'boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded', 'sellerShowLastSeen', 'sellerLastSeenAt', 'updatedAt']) &&
-                       (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['sellerAccountType', 'businessId']) ||
-                        isValidListingSellerBusinessBinding(request.resource.data, request.auth.uid)) &&
-                       (!('photoUrls' in request.resource.data) || isValidPhotoList(request.resource.data.photoUrls, 140000)) &&
-                       isValidTagList(request.resource.data.tags) &&
-                       isValidListingUpdateCore(request.resource.data) &&
-                       (
-                         (request.resource.data.status == 'SOLD' &&
-                          request.resource.data.promoted == false &&
-                          request.resource.data.promotionTier == 'NONE' &&
-                          request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
-                          request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
-                          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
-                         (request.resource.data.status != 'SOLD' &&
-                          isListingUnexpired(request.resource.data) &&
-                          ((promotionFieldsUnchanged(request.resource.data, resource.data) &&
-                            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['boostGuaranteeCredits', 'boostGuaranteeExpiresAt', 'boostGuaranteeRefunded'])) ||
-                           (isListingUnexpired(resource.data) &&
-                            isValidClientListingPromotion(request.resource.data, request.auth.uid) &&
-                            (!('boostGuaranteeRefunded' in request.resource.data) || request.resource.data.boostGuaranteeRefunded == false) &&
-                            (!('boostGuaranteeCredits' in request.resource.data) ||
-                             (request.resource.data.promotionTier == 'SPOTLIGHT' && request.resource.data.boostGuaranteeCredits == 1) ||
-                             (request.resource.data.promotionTier == 'FEATURED_TOP' && request.resource.data.boostGuaranteeCredits == 2)))))
-                       );
+                       (canSellerUpdateStatusOnly(request.resource.data.diff(resource.data).affectedKeys()) ||
+                        canSellerClaimGuaranteeRefund(listingId, request.resource.data.diff(resource.data).affectedKeys()) ||
+                        canSellerFullUpdateListing(listingId, request.resource.data.diff(resource.data).affectedKeys()));
 
-      // Seller claims +1 Inquiry Guarantee Credit refund after the 7-day boost window
-      // ends with 0 verified inquiries, paired atomically with /sellers/{uid}.
-      allow update: if isSignedIn() &&
-                       request.resource.data.get('boostGuaranteeRefunded', false) == true &&
-                       resource.data.get('boostGuaranteeRefunded', false) == false &&
-                       isValidId(listingId) &&
-                       resource.data.sellerId == request.auth.uid &&
-                       resource.data.status != 'SOLD' &&
-                       resource.data.get('boostGuaranteeCredits', 0) in [1, 2] &&
-                       resource.data.get('verifiedInquiryCount', 0) == 0 &&
-                       (('boostGuaranteeExpiresAt' in resource.data && resource.data.boostGuaranteeExpiresAt <= request.time) ||
-                        ('expiresAt' in resource.data && resource.data.expiresAt <= request.time)) &&
-                       request.resource.data.promoted == false &&
-                       request.resource.data.promotionTier == 'NONE' &&
-                       request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
-                       request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['boostGuaranteeRefunded', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
-                       exists(/databases/$(database)/documents/sellers/$(request.auth.uid)) &&
-                       getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits ==
-                         get(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.promoCredits + 1 &&
-                       getAfter(/databases/$(database)/documents/sellers/$(request.auth.uid)).data.lastGuaranteeRefundListingId == listingId;
-
-      // Seller may change listing availability status only (reserve/release, pause/resume,
-      // or manually expire). No content, price, photo, or promotion fields can be changed,
-      // and expired/sold listings cannot be reactivated without a full renewal update.
-      allow update: if isSignedIn() &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                       isValidId(listingId) &&
-                       resource.data.sellerId == request.auth.uid &&
-                       ((resource.data.status == 'ACTIVE' &&
-                         request.resource.data.status == 'RESERVED' &&
-                         isListingUnexpired(resource.data)) ||
-                        (resource.data.status == 'RESERVED' && request.resource.data.status == 'ACTIVE') ||
-                        (resource.data.status == 'ACTIVE' && request.resource.data.status == 'PAUSED') ||
-                        (resource.data.status == 'PAUSED' &&
-                         request.resource.data.status == 'ACTIVE' &&
-                         isListingUnexpired(resource.data)) ||
-                        (resource.data.status in ['ACTIVE', 'PAUSED'] &&
-                         request.resource.data.status == 'EXPIRED') ||
-                        (resource.data.status in ['ACTIVE', 'PAUSED', 'EXPIRED'] &&
-                         request.resource.data.status == 'SOLD' &&
-                         request.resource.data.promoted == false &&
-                         request.resource.data.promotionTier == 'NONE' &&
-                         request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
-                         request.resource.data.get('oneTimePaidAmount', 0) == 0)) &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time;
-
-      // Atomic buyer transaction sync paired with /orders/{listingId}_{buyerId}
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        resource.data.sellerId != request.auth.uid &&
-                       !request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time &&
-                       existsAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)) &&
-                       getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.listingId == listingId &&
-                       getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.buyerId == request.auth.uid &&
-                       (
-                         (resource.data.status == 'ACTIVE' &&
-                          resource.data.get('availableCount', 1) <= 1 &&
-                          resource.data.get('buyerProtectionEnabled', true) == true &&
-                          request.resource.data.status == 'RESERVED' &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED']) ||
-                         (resource.data.status in ['ACTIVE', 'RESERVED'] &&
-                          resource.data.get('availableCount', 1) <= 1 &&
-                          request.resource.data.status == 'SOLD' &&
-                          (!('availableCount' in request.resource.data) || request.resource.data.availableCount == 0) &&
-                          request.resource.data.promoted == false &&
-                          request.resource.data.promotionTier == 'NONE' &&
-                          request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
-                          request.resource.data.get('oneTimePaidAmount', 0) == 0 &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'availableCount', 'promoted', 'promotionTier', 'premiumPaymentMode', 'oneTimePaidAmount', 'updatedAt']) &&
-                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'RELEASED') ||
-                         (resource.data.status in ['ACTIVE', 'RESERVED'] &&
-                          resource.data.get('availableCount', 1) > 1 &&
-                          request.resource.data.status == 'ACTIVE' &&
-                          request.resource.data.availableCount == resource.data.get('availableCount', 1) - 1 &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['availableCount', 'status', 'updatedAt']) &&
-                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'RELEASED') ||
-                         (resource.data.status == 'RESERVED' &&
-                          request.resource.data.status == 'ACTIVE' &&
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                          exists(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)) &&
-                          get(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED'] &&
-                          getAfter(/databases/$(database)/documents/orders/$(listingId + '_' + request.auth.uid)).data.status == 'CANCELLED')
-                       );
-
-      // A count increment must be committed in the same atomic write as a new
-      // conversation for this buyer/listing pair. A buyer can count once per listing.
-      allow update: if isSignedIn() &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verifiedInquiryCount', 'updatedAt']) &&
-                       isValidId(listingId) &&
-                       isListingCurrentlyActive(resource.data) &&
-                       resource.data.sellerId != request.auth.uid &&
-                       request.resource.data.verifiedInquiryCount is int &&
-                       request.resource.data.verifiedInquiryCount <= 1000000 &&
-                       request.resource.data.verifiedInquiryCount == resource.data.get('verifiedInquiryCount', 0) + 1 &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time &&
-                       !exists(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
-                       existsAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)) &&
-                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.listingId == listingId &&
-                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.buyerId == request.auth.uid &&
-                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)).data.sellerId == resource.data.sellerId &&
-                       existsAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial) &&
-                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial).data.conversationId == listingId + '_' + request.auth.uid &&
-                       getAfter(/databases/$(database)/documents/conversations/$(listingId + '_' + request.auth.uid)/messages/initial).data.senderId == request.auth.uid;
+                       (canBuyerIncrementInquiry(listingId, request.resource.data.diff(resource.data).affectedKeys()) ||
+                        canBuyerSyncOrderToListing(listingId, request.resource.data.diff(resource.data).affectedKeys()));
 
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        isAdmin() &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerVerified', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'availableCount', 'updatedAt']) &&
-                       (!('availableCount' in request.resource.data.diff(resource.data).affectedKeys()) ||
-                        (request.resource.data.availableCount is int && request.resource.data.availableCount >= 0 && request.resource.data.availableCount <= 9999)) &&
-                       request.resource.data.updatedAt is timestamp &&
-                       request.resource.data.updatedAt <= request.time;
+                       canAdminUpdateListing(request.resource.data.diff(resource.data).affectedKeys());
 
       allow delete: if isSignedIn() &&
                        isValidId(listingId) &&
@@ -871,35 +890,30 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(conversationId) &&
                        request.auth.uid in existing().participantUids &&
-                       isValidConversation(incoming()) &&
-                       incoming().lastSenderId == request.auth.uid &&
-                       incoming().buyerId == existing().buyerId &&
-                       incoming().sellerId == existing().sellerId &&
-                       incoming().listingId == existing().listingId &&
-                       incoming().participantUids == existing().participantUids &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
-                       (
-                         (request.auth.uid == existing().buyerId &&
-                          incoming().get('sellerUnreadCount', 0) >= existing().get('sellerUnreadCount', 0) &&
-                          incoming().get('sellerUnreadCount', 0) <= existing().get('sellerUnreadCount', 0) + 1) ||
-                         (request.auth.uid == existing().sellerId &&
-                          incoming().get('buyerUnreadCount', 0) >= existing().get('buyerUnreadCount', 0) &&
-                          incoming().get('buyerUnreadCount', 0) <= existing().get('buyerUnreadCount', 0) + 1)
-                       ) &&
-                       isNotBlockedPair(existing().buyerId, existing().sellerId);
-
-      allow update: if isSignedIn() &&
-                       isValidId(conversationId) &&
-                       request.auth.uid in existing().participantUids &&
-                       isValidConversation(incoming()) &&
                        (
                          (request.auth.uid == existing().buyerId &&
                           incoming().buyerUnreadCount == 0 &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['buyerUnreadCount'])) ||
                          (request.auth.uid == existing().sellerId &&
                           incoming().sellerUnreadCount == 0 &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['sellerUnreadCount']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['sellerUnreadCount'])) ||
+                         (incoming().lastSenderId == request.auth.uid &&
+                          incoming().buyerId == existing().buyerId &&
+                          incoming().sellerId == existing().sellerId &&
+                          incoming().listingId == existing().listingId &&
+                          incoming().participantUids == existing().participantUids &&
+                          incoming().createdAt == existing().createdAt &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
+                          isValidConversation(incoming()) &&
+                          (
+                            (request.auth.uid == existing().buyerId &&
+                             incoming().get('sellerUnreadCount', 0) >= existing().get('sellerUnreadCount', 0) &&
+                             incoming().get('sellerUnreadCount', 0) <= existing().get('sellerUnreadCount', 0) + 1) ||
+                            (request.auth.uid == existing().sellerId &&
+                             incoming().get('buyerUnreadCount', 0) >= existing().get('buyerUnreadCount', 0) &&
+                             incoming().get('buyerUnreadCount', 0) <= existing().get('buyerUnreadCount', 0) + 1)
+                          ) &&
+                          isNotBlockedPair(existing().buyerId, existing().sellerId))
                        );
 
       allow delete: if false;

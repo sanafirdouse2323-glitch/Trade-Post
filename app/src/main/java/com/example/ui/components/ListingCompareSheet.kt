@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,7 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
@@ -89,6 +90,7 @@ fun ListingCompareSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
+                .testTag("compare_sheet_scroll_column")
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -100,7 +102,7 @@ fun ListingCompareSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CompareArrows,
+                        imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                         contentDescription = null,
                         tint = aiColors.accent,
                         modifier = Modifier.size(22.dp)
@@ -130,6 +132,7 @@ fun ListingCompareSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(IntrinsicSize.Max)
                     .horizontalScroll(rememberScrollState())
             ) {
                 listings.forEach { listing ->
@@ -149,7 +152,7 @@ fun ListingCompareSheet(
                         tonalElevation = 1.dp,
                         modifier = Modifier
                             .width(164.dp)
-                            .height(IntrinsicSize.Max)
+                            .fillMaxHeight()
                             .border(
                                 width = if (isLowest) 1.5.dp else 1.dp,
                                 color = if (isLowest) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
@@ -159,7 +162,9 @@ fun ListingCompareSheet(
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(10.dp)
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(10.dp)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -316,8 +321,8 @@ fun ListingCompareSheet(
 
                             Button(
                                 onClick = {
-                                    onDismiss()
                                     onOpenListing(listing)
+                                    onDismiss()
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()

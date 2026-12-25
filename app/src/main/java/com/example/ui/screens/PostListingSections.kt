@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
@@ -121,7 +122,8 @@ internal fun PostListingPhotosCard(
     onApplyDetectedCondition: (String) -> Unit = {},
     onDevicePhotoReports: List<OnDevicePhotoReport> = emptyList(),
     photoAssistanceState: AiTaskState<AiPhotoAssistanceResult> = AiTaskState.Idle,
-    onCheckPhotoQualityClick: () -> Unit = {}
+    onCheckPhotoQualityClick: () -> Unit = {},
+    onScanWithCameraClick: (() -> Unit)? = null
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -152,18 +154,34 @@ internal fun PostListingPhotosCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                OutlinedButton(
-                    onClick = onAddPhotosClick,
-                    enabled = !isEncodingPhotos && photoUrls.size < 5,
-                    modifier = Modifier.testTag("post_add_photos_button")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isEncodingPhotos) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                    if (onScanWithCameraClick != null) {
+                        OutlinedButton(
+                            onClick = onScanWithCameraClick,
+                            enabled = !isEncodingPhotos && photoUrls.size < 5,
+                            modifier = Modifier.testTag("post_camera_scan_button")
+                        ) {
+                            Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Camera")
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isEncodingPhotos) "Adding..." else "Add Photos")
+                    OutlinedButton(
+                        onClick = onAddPhotosClick,
+                        enabled = !isEncodingPhotos && photoUrls.size < 5,
+                        modifier = Modifier.testTag("post_add_photos_button")
+                    ) {
+                        if (isEncodingPhotos) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isEncodingPhotos) "Adding..." else "Photos")
+                    }
                 }
             }
 

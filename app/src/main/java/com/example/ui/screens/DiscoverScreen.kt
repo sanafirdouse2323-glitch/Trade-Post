@@ -228,7 +228,8 @@ fun DiscoverScreen(
     onFabExpandedChange: (Boolean) -> Unit = {},
     isAdmin: Boolean = false,
     onOpenAdminAds: () -> Unit = {},
-    onOpenAdvertise: () -> Unit = {}
+    onOpenAdvertise: () -> Unit = {},
+    onCompareModeActiveChange: (Boolean) -> Unit = {}
 ) {
     var showFilterSheet by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
@@ -237,6 +238,9 @@ fun DiscoverScreen(
     var compareModeActive by rememberSaveable { mutableStateOf(false) }
     var selectedCompareIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var showCompareSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(compareModeActive) {
+        onCompareModeActiveChange(compareModeActive)
+    }
     val aiColors = LocalAiAccentColors.current
     fun toggleCompareSelection(listingId: String) {
         selectedCompareIds = when {

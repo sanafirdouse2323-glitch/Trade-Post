@@ -1,25 +1,41 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Person
@@ -36,10 +52,12 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -51,10 +69,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -81,10 +102,15 @@ import com.example.data.local.LocalMarketplaceRepository
 import com.example.data.local.TradePostDatabase
 import com.example.data.local.UserPreferencesStore
 import com.example.location.LocationHelper
+import com.example.location.MapsLauncher
 import com.example.model.EuPolicySection
+import com.example.model.ExchangeMode
+import com.example.ui.components.AdvertiserShowcaseSheet
 import com.example.ui.components.InAppNotificationCenterSheet
+import com.example.ui.components.NearbyExplorerMapSheet
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.OnboardingTourDialog
+import com.example.ui.components.StudentCampusPassSheet
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.navigation.AdminConsoleRoute
 import com.example.ui.navigation.AiStudioRoute
@@ -104,6 +130,7 @@ import com.example.ui.screens.AiStudioTab
 import com.example.ui.state.AiViewModel
 import com.example.ui.state.MarketplaceViewModel
 import com.example.ui.state.UiState
+import com.example.ui.theme.LocalAiAccentColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.util.NetworkMonitor
 import com.google.firebase.firestore.FirebaseFirestore
@@ -127,7 +154,9 @@ fun TradePostApp(
     pendingDeepLinkBusinessSlug: String? = null,
     onConsumeBusinessDeepLink: () -> Unit = {},
     pendingShortcutAction: String? = null,
-    onConsumeShortcutAction: () -> Unit = {}
+    onConsumeShortcutAction: () -> Unit = {},
+    pendingSharedPhotoUris: List<String> = emptyList(),
+    onConsumeSharedPhotoUris: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -195,10 +224,24 @@ fun TradePostApp(
     }
 
     var showNotificationCenter by remember { mutableStateOf(false) }
+    var showGuidePopup by remember { mutableStateOf(false) }
+    var showStudentPassSheet by remember { mutableStateOf(false) }
+    var showAdvertiserShowcaseSheet by remember { mutableStateOf(false) }
+    var showNearbyMapSheet by remember { mutableStateOf(false) }
+    var forwardedSharedPhotoUris by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isFloatingHubExpanded by remember { mutableStateOf(false) }
+    var isDiscoverCompareActive by remember { mutableStateOf(false) }
     var openBusinessEditorTrigger by remember { mutableStateOf(false) }
     var pendingStudioInitialTab by remember { mutableIntStateOf(-1) }
     var isDiscoverFabExpanded by remember { mutableStateOf(true) }
     val reducedMotion = LocalReducedMotion.current
+    val aiColors = LocalAiAccentColors.current
+    val mySellerProfile by viewModel.mySellerProfile.collectAsStateWithLifecycle()
+    val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+    val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
+    val availableCampuses by viewModel.availableCampuses.collectAsStateWithLifecycle()
+    val liveAdvertisingState by viewModel.liveAdvertisingCampaignsState.collectAsStateWithLifecycle()
+    val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
 
@@ -343,12 +386,24 @@ fun TradePostApp(
         onConsumeShortcutAction()
     }
 
-    val destinations = remember {
+    // Handle zero-permission Share-to-Sell incoming photos
+    LaunchedEffect(pendingSharedPhotoUris) {
+        if (pendingSharedPhotoUris.isEmpty()) return@LaunchedEffect
+        forwardedSharedPhotoUris = pendingSharedPhotoUris
+        onConsumeSharedPhotoUris()
+        navigateSingleTop(TradePostDestinations.postListing())
+    }
+
+    val discoverLabel = stringResource(R.string.nav_discover)
+    val businessesLabel = stringResource(R.string.nav_businesses)
+    val messagesLabel = stringResource(R.string.nav_messages)
+    val studioLabel = stringResource(R.string.nav_studio)
+    val destinations = remember(discoverLabel, businessesLabel, messagesLabel, studioLabel) {
         listOf(
-            TopDestination(TradePostDestinations.DISCOVER, "Discover", Icons.Filled.Search, Icons.Outlined.Search),
-            TopDestination(TradePostDestinations.BUSINESSES, "Businesses", Icons.Filled.Storefront, Icons.Outlined.Storefront),
-            TopDestination(TradePostDestinations.MESSAGES, "Messages", Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
-            TopDestination(TradePostDestinations.STUDIO, "Studio", Icons.Filled.Person, Icons.Outlined.Person)
+            TopDestination(TradePostDestinations.DISCOVER, discoverLabel, Icons.Filled.Search, Icons.Outlined.Search),
+            TopDestination(TradePostDestinations.BUSINESSES, businessesLabel, Icons.Filled.Storefront, Icons.Outlined.Storefront),
+            TopDestination(TradePostDestinations.MESSAGES, messagesLabel, Icons.AutoMirrored.Filled.Chat, Icons.AutoMirrored.Outlined.Chat),
+            TopDestination(TradePostDestinations.STUDIO, studioLabel, Icons.Filled.Person, Icons.Outlined.Person)
         )
     }
     val topRoutes = remember(destinations) { destinations.map { it.route }.toSet() }
@@ -361,16 +416,103 @@ fun TradePostApp(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             contentWindowInsets = WindowInsets.navigationBars,
             floatingActionButton = {
-                if (currentRoute == TradePostDestinations.DISCOVER) {
-                    ExtendedFloatingActionButton(
-                        onClick = { navigateSingleTop(TradePostDestinations.postListing()) },
-                        expanded = isDiscoverFabExpanded,
-                        icon = { Icon(Icons.Filled.Add, contentDescription = "Post Listing") },
-                        text = { Text("Post Listing") },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag("fab_post_listing")
-                    )
+                if (currentRoute == TradePostDestinations.DISCOVER && !isDiscoverCompareActive) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AnimatedVisibility(
+                            visible = isFloatingHubExpanded,
+                            enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(160)) + expandVertically(tween(180)),
+                            exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(120)) + shrinkVertically(tween(150))
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FloatingSpeedDialPill(
+                                    icon = Icons.AutoMirrored.Filled.HelpOutline,
+                                    label = stringResource(R.string.hub_how_it_works),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    onClick = {
+                                        haptics.tick()
+                                        isFloatingHubExpanded = false
+                                        showGuidePopup = true
+                                    },
+                                    modifier = Modifier.testTag("floating_dock_guide")
+                                )
+                                FloatingSpeedDialPill(
+                                    icon = Icons.Filled.School,
+                                    label = stringResource(R.string.hub_campus_pass),
+                                    containerColor = aiColors.container,
+                                    contentColor = aiColors.onContainer,
+                                    onClick = {
+                                        haptics.tick()
+                                        isFloatingHubExpanded = false
+                                        showStudentPassSheet = true
+                                    },
+                                    modifier = Modifier.testTag("floating_dock_campus_pass")
+                                )
+                                FloatingSpeedDialPill(
+                                    icon = Icons.Filled.Map,
+                                    label = stringResource(R.string.hub_nearby_map),
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    onClick = {
+                                        haptics.tick()
+                                        isFloatingHubExpanded = false
+                                        showNearbyMapSheet = true
+                                    },
+                                    modifier = Modifier.testTag("floating_dock_nearby_map")
+                                )
+                                FloatingSpeedDialPill(
+                                    icon = Icons.Filled.Campaign,
+                                    label = stringResource(R.string.hub_sponsor_ads),
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    onClick = {
+                                        haptics.tick()
+                                        isFloatingHubExpanded = false
+                                        showAdvertiserShowcaseSheet = true
+                                    },
+                                    modifier = Modifier.testTag("floating_dock_ads")
+                                )
+                            }
+                        }
+
+                        SmallFloatingActionButton(
+                            onClick = {
+                                haptics.tick()
+                                isFloatingHubExpanded = !isFloatingHubExpanded
+                            },
+                            containerColor = if (isFloatingHubExpanded) MaterialTheme.colorScheme.surfaceContainerHighest else aiColors.container,
+                            contentColor = if (isFloatingHubExpanded) MaterialTheme.colorScheme.onSurface else aiColors.onContainer,
+                            modifier = Modifier.testTag("floating_hub_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isFloatingHubExpanded) Icons.Filled.Close else Icons.Filled.AutoAwesome,
+                                contentDescription = if (isFloatingHubExpanded) {
+                                    stringResource(R.string.hub_close_desc)
+                                } else {
+                                    stringResource(R.string.hub_open_desc)
+                                }
+                            )
+                        }
+
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                isFloatingHubExpanded = false
+                                navigateSingleTop(TradePostDestinations.postListing())
+                            },
+                            expanded = isDiscoverFabExpanded && !isFloatingHubExpanded,
+                            icon = { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.fab_post_listing)) },
+                            text = { Text(stringResource(R.string.fab_post_listing)) },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_post_listing")
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -445,6 +587,7 @@ fun TradePostApp(
                 }
 
                 Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -517,6 +660,7 @@ fun TradePostApp(
                         },
                         modifier = Modifier
                             .weight(1f)
+                            .widthIn(max = 1200.dp)
                             .fillMaxSize()
                     ) {
                         composable(TradePostDestinations.DISCOVER) {
@@ -533,6 +677,10 @@ fun TradePostApp(
                                 onOpenAdvertise = {
                                     pendingStudioInitialTab = 3
                                     navigateToTopTab(TradePostDestinations.STUDIO)
+                                },
+                                onCompareModeActiveChange = { active ->
+                                    isDiscoverCompareActive = active
+                                    if (active) isFloatingHubExpanded = false
                                 },
                                 onNavigateSingleTop = ::navigateSingleTop
                             )
@@ -622,7 +770,9 @@ fun TradePostApp(
                             duplicateId = entry.arguments?.getString("duplicateId"),
                             viewModel = viewModel,
                             aiViewModel = aiViewModel,
-                            onBack = { navController.popBackStack() }
+                            onBack = { navController.popBackStack() },
+                            initialSharedPhotoUris = forwardedSharedPhotoUris,
+                            onConsumeSharedPhotos = { forwardedSharedPhotoUris = emptyList() }
                         )
                     }
 
@@ -748,10 +898,103 @@ fun TradePostApp(
     }
     }
 
-    if (hasSeenOnboarding == false) {
+    if (hasSeenOnboarding == false || showGuidePopup) {
         OnboardingTourDialog(
-            onDismiss = { viewModel.completeOnboarding() },
-            reducedMotion = reducedMotion
+            onDismiss = {
+                showGuidePopup = false
+                if (hasSeenOnboarding == false) viewModel.completeOnboarding()
+            },
+            reducedMotion = reducedMotion,
+            onOpenStudentPass = { showStudentPassSheet = true },
+            onOpenAdvertiserShowcase = { showAdvertiserShowcaseSheet = true }
+        )
+    }
+
+    if (showStudentPassSheet) {
+        StudentCampusPassSheet(
+            profile = mySellerProfile,
+            currentCampusFilter = filterState.campusFilter,
+            availableCampuses = availableCampuses,
+            isCloudSignedIn = isCloudSignedIn,
+            onSelectCampus = { campus ->
+                viewModel.selectCampusFilter(campus)
+                navigateToTopTab(TradePostDestinations.DISCOVER)
+            },
+            onOpenVerification = {
+                pendingStudioInitialTab = 0
+                navigateToTopTab(TradePostDestinations.STUDIO)
+            },
+            onPostCampusListing = {
+                navigateSingleTop(TradePostDestinations.postListing())
+            },
+            onOpenStudentDeals = {
+                viewModel.toggleBudgetUnder20Filter()
+                navigateToTopTab(TradePostDestinations.DISCOVER)
+            },
+            onOpenSwapFilter = {
+                viewModel.selectExchangeModeFilter(ExchangeMode.SWAP)
+                navigateToTopTab(TradePostDestinations.DISCOVER)
+            },
+            onDismiss = { showStudentPassSheet = false },
+            onSearchCourseCode = { course ->
+                viewModel.updateSearchQuery(course)
+                navigateToTopTab(TradePostDestinations.DISCOVER)
+            },
+            onOpenNearbyMap = { showNearbyMapSheet = true },
+            onOpenWantedFilter = {
+                viewModel.toggleWantedFilter(true)
+                navigateToTopTab(TradePostDestinations.DISCOVER)
+            }
+        )
+    }
+
+    if (showNearbyMapSheet) {
+        val activeListings = (activeListingsState as? UiState.Success)?.data.orEmpty()
+        val areaLabel = filterState.selectedCity?.takeIf { it.isNotBlank() }
+            ?: mySellerProfile?.city?.takeIf { it.isNotBlank() }
+            ?: "your neighborhood"
+        val unitLabel = if (distanceUnit.usesKilometers(filterState.selectedCountryCode)) "km" else "mi"
+        NearbyExplorerMapSheet(
+            listings = activeListings,
+            areaLabel = areaLabel,
+            centerLat = filterState.userLatitude ?: mySellerProfile?.latitude,
+            centerLon = filterState.userLongitude ?: mySellerProfile?.longitude,
+            distanceUnit = unitLabel,
+            onOpenListing = { listing ->
+                navigateSingleTop(TradePostDestinations.listingDetail(listing.id))
+            },
+            onDismiss = { showNearbyMapSheet = false },
+            onMessage = { msg -> viewModel.showStatusMessage(msg) }
+        )
+    }
+
+    if (showAdvertiserShowcaseSheet) {
+        val liveAds = (liveAdvertisingState as? UiState.Success)?.data.orEmpty()
+        val activeCount = (activeListingsState as? UiState.Success)?.data?.size ?: 0
+        val areaLabel = filterState.selectedCity?.takeIf { it.isNotBlank() }
+            ?: mySellerProfile?.city?.takeIf { it.isNotBlank() }
+            ?: "your neighborhood"
+        AdvertiserShowcaseSheet(
+            liveCampaigns = liveAds,
+            activeAreaLabel = areaLabel,
+            isAdmin = isAdmin,
+            onOpenAdvertise = {
+                pendingStudioInitialTab = 3
+                navigateToTopTab(TradePostDestinations.STUDIO)
+            },
+            onOpenAdminAds = {
+                navigateSingleTop(TradePostDestinations.adminConsole(AdminConsoleTab.ADS))
+            },
+            onOpenTransparency = {
+                navigateSingleTop(TradePostDestinations.euCompliance(EuPolicySection.DSA_CENTER))
+            },
+            onOpenCampaign = { campaign ->
+                MapsLauncher.openUrl(context, campaign.destinationUrl) { err ->
+                    viewModel.showStatusMessage(err)
+                }
+            },
+            onDismiss = { showAdvertiserShowcaseSheet = false },
+            activeListingsInAreaCount = activeCount
         )
     }
 
@@ -800,5 +1043,45 @@ private fun DestinationIcon(
         }
     } else {
         Icon(icon, contentDescription = dest.label)
+    }
+}
+
+@Composable
+private fun FloatingSpeedDialPill(
+    icon: ImageVector,
+    label: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    contentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        color = containerColor,
+        shape = RoundedCornerShape(50),
+        shadowElevation = 4.dp,
+        tonalElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
     }
 }

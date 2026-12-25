@@ -625,7 +625,9 @@ internal fun PostListingRoute(
     duplicateId: String?,
     viewModel: MarketplaceViewModel,
     aiViewModel: AiViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    initialSharedPhotoUris: List<String> = emptyList(),
+    onConsumeSharedPhotos: () -> Unit = {}
 ) {
     LaunchedEffect(editId, duplicateId) {
         aiViewModel.clearListingAnalysis()
@@ -1159,7 +1161,9 @@ internal fun PostListingRoute(
                 unconfirmedVisualMismatch = unconfirmedMismatch
             )
         },
-        onRunSnapAndSplitFromRefs = aiViewModel::runSnapAndSplitFromRefs
+        onRunSnapAndSplitFromRefs = aiViewModel::runSnapAndSplitFromRefs,
+        initialSharedPhotoUris = initialSharedPhotoUris,
+        onConsumeSharedPhotos = onConsumeSharedPhotos
     )
 }
 

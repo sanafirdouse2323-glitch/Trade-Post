@@ -107,6 +107,8 @@ import com.example.ui.components.CategoryFormSelector
 import com.example.ui.components.PostListingAiDescriptionCard
 import com.example.ui.components.PostListingAiValuationCard
 import com.example.ui.components.RegionFormSelector
+import com.example.ui.components.GuidedCameraScannerSheet
+import com.example.ui.components.GuidedCameraScannerSheet
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.AiTaskState
@@ -499,7 +501,9 @@ fun PostListingScreen(
     ) -> Unit)? = null,
     isBusinessAccount: Boolean = false,
     businessAddress: String = "",
-    businessHours: String = ""
+    businessHours: String = "",
+    initialSharedPhotoUris: List<String> = emptyList(),
+    onConsumeSharedPhotos: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -583,6 +587,8 @@ fun PostListingScreen(
     }
     var isEncodingPhotos by remember { mutableStateOf(false) }
     var photoPickerError by remember { mutableStateOf<String?>(null) }
+    var showGuidedCamera by remember { mutableStateOf(false) }
+    var showGuidedCamera by remember { mutableStateOf(false) }
 
     val recommendedSafeZones = remember(
         regionSelection.countryCode,
@@ -804,6 +810,27 @@ fun PostListingScreen(
                     isEncodingPhotos = false
                 }
             }
+        }
+    }
+
+    LaunchedEffect(initialSharedPhotoUris) {
+        if (initialSharedPhotoUris.isEmpty() || isEditing) return@LaunchedEffect
+        isEncodingPhotos = true
+        photoPickerError = null
+        try {
+            for (raw in initialSharedPhotoUris) {
+                if (photoUrls.size >= 5) break
+                val parsedUri = runCatching { android.net.Uri.parse(raw) }.getOrNull() ?: continue
+                MediaPickerUtils.encodeCompressedPhotoDataUri(context, parsedUri)
+                    .onSuccess { encoded ->
+                        if (encoded !in photoUrls) photoUrls.add(encoded)
+                    }.onFailure { err ->
+                        photoPickerError = err.localizedMessage ?: "Could not load shared photo."
+                    }
+            }
+        } finally {
+            isEncodingPhotos = false
+            onConsumeSharedPhotos()
         }
     }
 
@@ -1464,7 +1491,8 @@ fun PostListingScreen(
                     showValidationErrors = showValidationErrors,
                     onSwitchToFullWizard = switchToFullWizardSmart,
                     isAiLoading = aiAnalysisState is AiTaskState.Loading,
-                    onAutoFillFromFirstPhoto = autoFillFromCoverPhoto
+                    onAutoFillFromFirstPhoto = autoFillFromCoverPhoto,
+                    onScanWithCameraClick = { showGuidedCamera = true }
                 )
             } else {
             val reducedMotion = LocalReducedMotion.current
@@ -1564,7 +1592,8 @@ fun PostListingScreen(
                         photoAssistanceState = photoAssistanceState,
                         onCheckPhotoQualityClick = {
                             onAnalyzeListingPhotos(photoUrls.toList(), category, title)
-                        }
+                        },
+                        onScanWithCameraClick = { showGuidedCamera = true }
                     )
 
                     PostListingAiCopilotCard(
@@ -2260,6 +2289,45 @@ fun PostListingScreen(
                     buyerProtectionEnabled
                 )
             }
+        )
+    }
+
+    if (showGuidedCamera) {
+        GuidedCameraScannerSheet(
+            remainingSlots = (5 - photoUrls.size).coerceAtLeast(0),
+            onCapturedPhoto = { capturedUri, autoAnalyzeTag ->
+                scope.launch {
+                    isEncodingPhotos = true
+                    photoPickerError = null
+                    try {
+                        if (photoUrls.size < 5) {
+                            MediaPickerUtils.encodeCompressedPhotoDataUri(context, capturedUri)
+                                .onSuccess { encoded ->
+                                    if (encoded !in photoUrls) {
+                                        if (autoAnalyzeTag && photoUrls.isEmpty()) {
+                                            photoUrls.add(0, encoded)
+                                        } else {
+                                            photoUrls.add(encoded)
+                                        }
+                                    }
+                                    if (autoAnalyzeTag) {
+                                        val bmp = MediaPickerUtils.decodeBitmapFromDataUri(encoded)
+                                        triggerAiAnalysis(bmp, null)
+                                    }
+                                }
+                                .onFailure { err ->
+                                    photoPickerError = err.localizedMessage ?: "Could not process captured photo."
+                                }
+                        }
+                    } finally {
+                        isEncodingPhotos = false
+                    }
+                }
+            },
+            onFallbackToPicker = {
+                multiPhotoLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onDismiss = { showGuidedCamera = false }
         )
     }
 }

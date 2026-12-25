@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -35,11 +37,12 @@ class MainActivity : ComponentActivity() {
     private val pendingDeepLinkListingKey = MutableStateFlow<String?>(null)
     private val pendingDeepLinkBusinessSlug = MutableStateFlow<String?>(null)
     private val pendingShortcutAction = MutableStateFlow<String?>(null)
+    private val pendingSharedPhotoUris = MutableStateFlow<List<String>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        handleDeepLinkIntent(intent)
+        handleIncomingIntent(intent)
         TradePostImageLoader.ensureInitialized(this)
         enableEdgeToEdge()
         setContent {
@@ -55,6 +58,7 @@ class MainActivity : ComponentActivity() {
             val deepLinkKey by pendingDeepLinkListingKey.collectAsStateWithLifecycle()
             val deepLinkBusinessSlug by pendingDeepLinkBusinessSlug.collectAsStateWithLifecycle()
             val shortcutAction by pendingShortcutAction.collectAsStateWithLifecycle()
+            val sharedPhotoUris by pendingSharedPhotoUris.collectAsStateWithLifecycle()
             val cardDensity = CardDensity.fromStored(prefs.cardDensityName)
             TradePostTheme(
                 darkTheme = useDark,
@@ -69,7 +73,9 @@ class MainActivity : ComponentActivity() {
                     pendingDeepLinkBusinessSlug = deepLinkBusinessSlug,
                     onConsumeBusinessDeepLink = { pendingDeepLinkBusinessSlug.value = null },
                     pendingShortcutAction = shortcutAction,
-                    onConsumeShortcutAction = { pendingShortcutAction.value = null }
+                    onConsumeShortcutAction = { pendingShortcutAction.value = null },
+                    pendingSharedPhotoUris = sharedPhotoUris,
+                    onConsumeSharedPhotoUris = { pendingSharedPhotoUris.value = emptyList() }
                 )
             }
         }
@@ -78,18 +84,42 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDeepLinkIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleDeepLinkIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action
+        if (action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE) {
+            val mime = intent.type.orEmpty()
+            if (mime.startsWith("image/", ignoreCase = true)) {
+                val rawUris = when (action) {
+                    Intent.ACTION_SEND -> listOfNotNull(
+                        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    )
+                    Intent.ACTION_SEND_MULTIPLE ->
+                        IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                    else -> emptyList()
+                }
+                val safeUris = rawUris
+                    .filter { it.scheme.equals("content", ignoreCase = true) || it.scheme.equals("android.resource", ignoreCase = true) }
+                    .distinctBy { it.toString() }
+                    .take(5)
+                    .map { it.toString() }
+                if (safeUris.isNotEmpty()) {
+                    pendingSharedPhotoUris.value = safeUris
+                }
+            }
+            return
+        }
+        if (action != Intent.ACTION_VIEW) return
         val uri = intent.data
         if (uri?.scheme.equals("localtrust", ignoreCase = true) &&
             uri?.host.equals("shortcut", ignoreCase = true)
         ) {
-            val action = uri?.pathSegments?.firstOrNull()?.lowercase()?.takeIf { it.isNotBlank() }
-            if (action != null) {
-                pendingShortcutAction.value = action
+            val shortcut = uri?.pathSegments?.firstOrNull()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (shortcut != null) {
+                pendingShortcutAction.value = shortcut
             }
             return
         }
@@ -112,7 +142,9 @@ fun AppContent(
     pendingDeepLinkBusinessSlug: String? = null,
     onConsumeBusinessDeepLink: () -> Unit = {},
     pendingShortcutAction: String? = null,
-    onConsumeShortcutAction: () -> Unit = {}
+    onConsumeShortcutAction: () -> Unit = {},
+    pendingSharedPhotoUris: List<String> = emptyList(),
+    onConsumeSharedPhotoUris: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val isFirebaseInitialized = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
@@ -152,7 +184,9 @@ fun AppContent(
             pendingDeepLinkBusinessSlug = pendingDeepLinkBusinessSlug,
             onConsumeBusinessDeepLink = onConsumeBusinessDeepLink,
             pendingShortcutAction = pendingShortcutAction,
-            onConsumeShortcutAction = onConsumeShortcutAction
+            onConsumeShortcutAction = onConsumeShortcutAction,
+            pendingSharedPhotoUris = pendingSharedPhotoUris,
+            onConsumeSharedPhotoUris = onConsumeSharedPhotoUris
         )
     }
 }

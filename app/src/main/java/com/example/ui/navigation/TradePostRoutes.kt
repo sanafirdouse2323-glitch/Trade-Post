@@ -63,6 +63,7 @@ internal fun DiscoverRoute(
     onShowUndoSnackbar: (message: String, actionLabel: String, onUndo: () -> Unit) -> Unit = { _, _, _ -> },
     onFabExpandedChange: (Boolean) -> Unit = {},
     onOpenAdvertise: () -> Unit = {},
+    onCompareModeActiveChange: (Boolean) -> Unit = {},
     onNavigateSingleTop: (String) -> Unit
 ) {
     val filteredListingsState by viewModel.filteredListingsState.collectAsStateWithLifecycle()
@@ -195,7 +196,8 @@ internal fun DiscoverRoute(
         onOpenAdminAds = {
             onNavigateSingleTop(TradePostDestinations.adminConsole(AdminConsoleTab.ADS))
         },
-        onOpenAdvertise = onOpenAdvertise
+        onOpenAdvertise = onOpenAdvertise,
+        onCompareModeActiveChange = onCompareModeActiveChange
     )
 }
 

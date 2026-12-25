@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -111,7 +113,9 @@ fun OfflineStatusBanner(
 
 private data class OnboardingPage(
     val icon: ImageVector,
+    val roleLabel: String,
     val title: String,
+    val whyUseful: String,
     val body: String,
     val highlights: List<String> = emptyList()
 )
@@ -120,44 +124,58 @@ private data class OnboardingPage(
 @Composable
 fun OnboardingTourDialog(
     onDismiss: () -> Unit,
-    reducedMotion: Boolean = false
+    reducedMotion: Boolean = false,
+    onOpenStudentPass: (() -> Unit)? = null,
+    onOpenAdvertiserShowcase: (() -> Unit)? = null
 ) {
     val pages = remember {
         listOf(
             OnboardingPage(
                 icon = Icons.Filled.Explore,
+                roleLabel = "Buyers",
                 title = "Welcome & Browse Nearby",
-                body = "Explore local listings by category, search, saved searches, distance radius, and collapsible Quick filters — switch smoothly between list and grid views.",
-                highlights = listOf("Discover", "Saved Searches", "Quick Filters")
+                whyUseful = "Find verified neighborhood deals without endless scrolling",
+                body = "Explore local listings by category, search, saved searches, distance radius, and Quick filters — switch smoothly between list and grid views or compare up to 3 listings side by side.",
+                highlights = listOf("Discover", "Compare 2–3", "Quick Filters")
             ),
             OnboardingPage(
                 icon = Icons.Filled.AddCircleOutline,
+                roleLabel = "Sellers",
                 title = "Post in Seconds",
-                body = "Start with Quick Listing for a fast one-screen post, or jump into Full Wizard for specs, safe-zone, carryability, drafts, Boost, and batch Snap & Split.",
-                highlights = listOf("Quick Listing", "Full Wizard", "Snap & Split")
+                whyUseful = "Turn clutter or dorm move-outs into cash in one flow",
+                body = "Start with Quick Listing for a fast one-screen post, or jump into Full Wizard for specs, safe-zone, carryability, drafts, Quality Score ring, and batch Snap & Split.",
+                highlights = listOf("Quick Listing", "Quality Ring", "Snap & Split")
             ),
             OnboardingPage(
                 icon = Icons.Filled.AutoAwesome,
+                roleLabel = "AI Studio",
                 title = "Quiet Smart Helpers",
-                body = "Helpful built-in assistance sits right inside your tools when you need it — photo auto-fill, condition checks, fair-price hints, and message translation — never popping out or getting in your way.",
+                whyUseful = "Price fairly, check photos, and translate chats with one tap",
+                body = "Helpful Gemini AI sits inside your tools when you need it — photo auto-fill, condition checks, fair-price hints, and inline message translation — never interrupting your flow.",
                 highlights = listOf("Photo Auto-Fill", "Price Hints", "Translation")
             ),
             OnboardingPage(
                 icon = Icons.AutoMirrored.Filled.Chat,
-                title = "Chat, Offers & Safe-Meetup",
-                body = "Message sellers, send offers or bundles, control message and offer alerts separately, and confirm in-person handovers with a 4-digit PIN at public Safe-Meetup Zones.",
-                highlights = listOf("Offers & Bundles", "Separate Alerts", "4-Digit PIN")
+                roleLabel = "Students",
+                title = "Campus Pass & Safe-Meetup",
+                whyUseful = "Built for university dorm moves, textbook swaps & safe handovers",
+                body = "Use the classic Campus Marketplace Pass to filter by university, request .edu email review, send offers or swaps, and confirm in-person pickups with a 4-digit PIN at Safe-Meetup Zones.",
+                highlights = listOf("Campus Pass", "Swap & Free", "4-Digit PIN")
             ),
             OnboardingPage(
                 icon = Icons.Filled.Storefront,
-                title = "Seller Studio & Storefronts",
-                body = "Manage My Listings with status filters, Away Mode, and one-tap 30-day Relist. Track Saved Listings, Reviews, Boost Credits, and your local Business Page.",
-                highlights = listOf("My Listings", "Relist (30d)", "Business Page")
+                roleLabel = "Sponsors",
+                title = "Storefronts & Local Ads",
+                whyUseful = "Give local shops and external sponsors transparent reach",
+                body = "Manage your Business Page, Reviews, and Boost Credits in Studio. External advertisers can book separate, clearly labeled Sponsored placements with DSA / FTC transparency.",
+                highlights = listOf("Business Page", "Sponsored Ads", "Ad Preview")
             ),
             OnboardingPage(
                 icon = Icons.Filled.Shield,
+                roleLabel = "Safety",
                 title = "Privacy, Safety & Controls",
-                body = "Exact addresses stay private, automatic scam alerts protect chats, and Settings lets you adjust region, currency, theme, legal/data export, and Replay Tour anytime.",
+                whyUseful = "Exact addresses stay private and scams get flagged early",
+                body = "Automatic scam alerts protect chats, ads stay transparently labeled, and Settings lets you adjust region, currency, theme, data export, and replay this guide anytime.",
                 highlights = listOf("Scam Shield", "Privacy", "Regional Controls")
             )
         )
@@ -165,9 +183,14 @@ fun OnboardingTourDialog(
     var pageIndex by remember { mutableIntStateOf(0) }
     val isFirst = pageIndex == 0
     val isLast = pageIndex == pages.lastIndex
+    val quickJumpRoles = remember {
+        listOf("Buyers" to 0, "Sellers" to 1, "Students" to 3, "Sponsors" to 4)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        tonalElevation = 6.dp,
         modifier = Modifier.testTag("onboarding_tour_dialog"),
         title = {
             Column(
@@ -180,12 +203,20 @@ fun OnboardingTourDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${pageIndex + 1} of ${pages.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("onboarding_step_label")
-                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "${pageIndex + 1} of ${pages.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("onboarding_step_label")
+                        )
+                    }
                     if (!isLast) {
                         TextButton(
                             onClick = onDismiss,
@@ -195,6 +226,30 @@ fun OnboardingTourDialog(
                         }
                     } else {
                         Spacer(modifier = Modifier.height(48.dp))
+                    }
+                }
+                // Role quick-jump pills for instant exploration
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    quickJumpRoles.forEach { (label, targetIdx) ->
+                        val active = pageIndex == targetIdx
+                        Surface(
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(50),
+                            onClick = { pageIndex = targetIdx },
+                            modifier = Modifier.testTag("onboarding_role_${label.lowercase()}")
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
                 AnimatedContent(
@@ -213,7 +268,7 @@ fun OnboardingTourDialog(
                     val current = pages[idx]
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Box(
@@ -243,8 +298,10 @@ fun OnboardingTourDialog(
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
             ) {
                 AnimatedContent(
                     targetState = pageIndex,
@@ -260,9 +317,24 @@ fun OnboardingTourDialog(
                     val current = pages[idx]
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = current.whyUseful,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
                         Text(
                             text = current.body,
                             style = MaterialTheme.typography.bodyMedium,
@@ -289,6 +361,27 @@ fun OnboardingTourDialog(
                                         )
                                     }
                                 }
+                            }
+                        }
+                        if (idx == 3 && onOpenStudentPass != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenStudentPass()
+                                },
+                                modifier = Modifier.testTag("onboarding_open_student_pass_button")
+                            ) {
+                                Text("Preview Campus Pass")
+                            }
+                        } else if (idx == 4 && onOpenAdvertiserShowcase != null) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAdvertiserShowcase()
+                                },
+                                modifier = Modifier.testTag("onboarding_open_ads_showcase_button")
+                            ) {
+                                Text("Preview Sponsor Ads")
                             }
                         }
                     }

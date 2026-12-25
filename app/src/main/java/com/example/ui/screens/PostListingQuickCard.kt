@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +81,7 @@ internal fun QuickPostExpressCard(
     onSwitchToFullWizard: () -> Unit,
     isAiLoading: Boolean = false,
     onAutoFillFromFirstPhoto: (() -> Unit)? = null,
+    onScanWithCameraClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -115,26 +117,45 @@ internal fun QuickPostExpressCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(
-                        onClick = onAddPhotosClick,
-                        enabled = !isEncodingPhotos && photoUrls.size < 5,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.testTag("quick_post_add_photo_button")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isEncodingPhotos) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.AddPhotoAlternate,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (onScanWithCameraClick != null) {
+                            OutlinedButton(
+                                onClick = onScanWithCameraClick,
+                                enabled = !isEncodingPhotos && photoUrls.size < 5,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("quick_post_camera_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CameraAlt,
+                                    contentDescription = "Open guided camera",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (photoUrls.isEmpty()) "Add Photo" else "Add (${photoUrls.size}/5)")
+                        OutlinedButton(
+                            onClick = onAddPhotosClick,
+                            enabled = !isEncodingPhotos && photoUrls.size < 5,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("quick_post_add_photo_button")
+                        ) {
+                            if (isEncodingPhotos) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (photoUrls.isEmpty()) "Add Photo" else "Add (${photoUrls.size}/5)")
+                        }
                     }
                 }
 

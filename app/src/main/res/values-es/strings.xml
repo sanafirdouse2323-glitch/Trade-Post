@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">LocalTrust</string>
+    <string name="shortcut_post_short">Publicar</string>
+    <string name="shortcut_post_long">Publicar un nuevo anuncio</string>
+    <string name="shortcut_messages_short">Mensajes</string>
+    <string name="shortcut_messages_long">Abrir bandeja de chats</string>
+    <string name="shortcut_saved_short">Guardados</string>
+    <string name="shortcut_saved_long">Ver anuncios guardados</string>
+
+    <string name="nav_discover">Explorar</string>
+    <string name="nav_businesses">Tiendas</string>
+    <string name="nav_messages">Mensajes</string>
+    <string name="nav_studio">Estudio</string>
+
+    <string name="fab_post_listing">Publicar</string>
+    <string name="hub_open_desc">Abrir centro: Guía, Pase Campus, Mapa y Anuncios</string>
+    <string name="hub_close_desc">Cerrar centro</string>
+    <string name="hub_how_it_works">Cómo funciona</string>
+    <string name="hub_campus_pass">Pase Campus</string>
+    <string name="hub_nearby_map">Mapa cercano</string>
+    <string name="hub_sponsor_ads">Patrocinados</string>
+
+    <string name="action_close">Cerrar</string>
+    <string name="action_apply">Aplicar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_find">Buscar</string>
+    <string name="camera_sheet_title">Cámara guiada y Escáner</string>
+    <string name="campus_shortcut_wanted">Busco / ISO</string>
+    <string name="campus_shortcut_wanted_sub">Solicitudes</string>
+    <string name="settings_launch_readiness_title">Preparación de lanzamiento</string>
+    <string name="settings_launch_readiness_subtitle">Estado del backend y requisitos legales</string>
+</resources>
