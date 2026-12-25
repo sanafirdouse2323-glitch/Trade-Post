@@ -6,6 +6,11 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,6 +115,8 @@ import com.example.model.MarketplaceRegions
 import com.example.ui.components.ItemValuationEstimatePanel
 import com.example.ui.state.AiChatBubble
 import com.example.ui.state.AiTaskState
+import com.example.ui.theme.LocalAiAccentColors
+import com.example.ui.theme.LocalReducedMotion
 import com.example.util.ParsedSvgDocument
 import com.example.util.SvgPreviewCanvas
 import com.example.util.SvgStudioUtils
@@ -117,14 +124,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class AiStudioTab(val label: String) {
-    CHAT("Advisor Chat"),
-    MATCH_GROUND("Match & Ground"),
-    DOCS_PHOTO("Docs & Studio"),
-    AUDIO_TRANSLATE("Audio & Translate"),
-    DEEP_RESEARCH("Deep Research"),
-    SEARCH_AGENT("Live Search"),
-    DECIDE_SCORE("Sort & Score")
+enum class AiStudioGroup(val label: String) {
+    ASK_FIND("Ask & Find"),
+    CREATE_PRICE("Create & Price"),
+    CHECK_DECIDE("Check & Decide")
+}
+
+enum class AiStudioTab(val label: String, val group: AiStudioGroup) {
+    CHAT("Advisor Chat", AiStudioGroup.ASK_FIND),
+    MATCH_GROUND("Match & Ground", AiStudioGroup.ASK_FIND),
+    DOCS_PHOTO("Docs & Studio", AiStudioGroup.CREATE_PRICE),
+    AUDIO_TRANSLATE("Audio & Translate", AiStudioGroup.CHECK_DECIDE),
+    DEEP_RESEARCH("Deep Research", AiStudioGroup.CHECK_DECIDE),
+    SEARCH_AGENT("Live Search", AiStudioGroup.ASK_FIND),
+    DECIDE_SCORE("Sort & Score", AiStudioGroup.CHECK_DECIDE)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -189,7 +202,18 @@ fun AiAssistantScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium) },
+                title = {
+                    Column {
+                        Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Uses Gemini AI · Avoid sensitive IDs or bank details",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("ai_back_button")) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -211,42 +235,106 @@ fun AiAssistantScreen(
                 .padding(innerPadding)
                 .navigationBarsPadding()
         ) {
+            val aiColors = LocalAiAccentColors.current
+            val reducedMotion = LocalReducedMotion.current
+            val activeGroup = selectedTab.group
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 14.dp)
+            ) {
+                AiStudioGroup.entries.forEach { group ->
+                    val isGroupSelected = activeGroup == group
+                    Surface(
+                        color = if (isGroupSelected) aiColors.container else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(10.dp),
+                        onClick = {
+                            val firstTab = AiStudioTab.entries.first { it.group == group }
+                            selectedTab = firstTab
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(
+                                width = 1.dp,
+                                color = if (isGroupSelected) aiColors.accent else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .testTag("ai_group_${group.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = group.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isGroupSelected) aiColors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
             ) {
                 items(AiStudioTab.entries) { tab ->
+                    val inActiveGroup = tab.group == activeGroup
                     FilterChip(
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
-                        label = { Text(tab.label) },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        },
+                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = aiColors.container,
+                            selectedLabelColor = aiColors.onContainer,
+                            containerColor = if (inActiveGroup) {
+                                aiColors.container.copy(alpha = 0.28f)
+                            } else {
+                                Color.Transparent
+                            }
+                        ),
+                        border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selectedTab == tab,
+                            selectedBorderColor = aiColors.accent,
+                            borderColor = if (inActiveGroup) {
+                                aiColors.accent.copy(alpha = 0.4f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        ),
                         modifier = Modifier.testTag("ai_tab_${tab.name.lowercase()}")
                     )
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp)
-                    .padding(bottom = 4.dp),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text(
-                    text = "AI Notice: Shared prompts & media use Gemini AI. Avoid sensitive IDs or bank details.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-
-            when (selectedTab) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    }
+                },
+                label = "ai_studio_tab_content",
+                modifier = Modifier.weight(1f)
+            ) { tab ->
+            when (tab) {
                 AiStudioTab.CHAT -> AiChatTab(
                     chatMessages = chatMessages,
                     chatState = chatState,
@@ -307,6 +395,7 @@ fun AiAssistantScreen(
                     translateState = translateState,
                     onTranscribeOrTranslate = onTranscribeOrTranslate
                 )
+            }
             }
         }
     }

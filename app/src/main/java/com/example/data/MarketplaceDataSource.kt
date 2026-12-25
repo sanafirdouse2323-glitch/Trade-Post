@@ -424,3 +424,26 @@ internal fun sanitizeListingInput(
         seoSlug = toSeoSlug(cleanTitle)
     )
 }
+
+private val SAFE_RASTER_DATA_IMAGE_REGEX =
+    Regex("^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$")
+
+internal const val MAX_INLINE_IMAGE_URL_LEN = 140_000
+
+internal fun isSafeImageUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty() || trimmed.length > MAX_INLINE_IMAGE_URL_LEN) return false
+    if (trimmed.any { it.isWhitespace() }) return false
+    return trimmed.startsWith("https://", ignoreCase = true) ||
+        SAFE_RASTER_DATA_IMAGE_REGEX.matches(trimmed)
+}
+
+internal fun sanitizeImageUrl(url: String): String {
+    val trimmed = url.trim()
+    return if (isSafeImageUrl(trimmed)) trimmed else ""
+}
+
+internal fun sanitizeImageUrls(urls: List<String>, maxCount: Int = 5): List<String> =
+    urls.map { it.trim() }
+        .filter { isSafeImageUrl(it) }
+        .take(maxCount)

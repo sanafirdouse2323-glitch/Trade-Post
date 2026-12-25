@@ -2,6 +2,8 @@ package com.example.data.local
 
 import com.example.data.ListingsPageResult
 import com.example.data.MarketplaceDataSource
+import com.example.data.sanitizeImageUrl
+import com.example.data.sanitizeImageUrls
 import com.example.data.sanitizeListingInput
 import com.example.model.AccountType
 import com.example.model.BlockedUser
@@ -1752,8 +1754,8 @@ class LocalMarketplaceRepository(
             val cleanHood = neighborhood.trim().take(80)
             require(cleanHood.isNotEmpty()) { "Location / Locality is required" }
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
-            val cleanBanner = bannerUrl.trim().take(140_000)
-            val cleanLogo = logoUrl.trim().take(140_000)
+            val cleanBanner = sanitizeImageUrl(bannerUrl)
+            val cleanLogo = sanitizeImageUrl(logoUrl)
             val cleanReturnPolicy = returnPolicy.trim().take(240)
             val cleanRegNumber = registrationDetails.registrationNumber.trim().take(64)
             val cleanYearEstablished = registrationDetails.yearEstablished.trim().take(8)
@@ -1886,7 +1888,7 @@ class LocalMarketplaceRepository(
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
-            val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
+            val cleanPhotos = sanitizeImageUrls(photoUrls)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
             val cleanDimensions = estimatedDimensions.trim().take(60)
@@ -1911,8 +1913,9 @@ class LocalMarketplaceRepository(
             val effectiveTier: PromotionTier
             val paymentMode: PremiumPaymentMode
             var pendingBoostAmount = 0.0
+            val isPendingModeration = initialStatus == ListingStatus.PENDING
             when {
-                promotionTier == PromotionTier.NONE -> {
+                isPendingModeration || promotionTier == PromotionTier.NONE -> {
                     effectiveTier = PromotionTier.NONE
                     paymentMode = PremiumPaymentMode.NONE
                 }
@@ -2073,7 +2076,7 @@ class LocalMarketplaceRepository(
                 "Reserved or sold listings cannot be edited."
             }
             val clean = sanitizeListingInput(title, description, price, priceType, locationName, attributes, tags)
-            val cleanPhotos = photoUrls.map { it.trim() }.filter { it.isNotEmpty() }.take(5)
+            val cleanPhotos = sanitizeImageUrls(photoUrls)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
                 .ifBlank { existing.condition }

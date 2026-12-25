@@ -1,45 +1,74 @@
 # Security Summary
 
-LocalTrust (`com.aistudio.tradepost.mrxkqp`) has been updated across Firestore rules, data models, repositories, Room storage, backup configuration, and Jetpack Compose screens to enforce server-authoritative trust boundaries, data integrity, and user privacy:
+LocalTrust (`com.aistudio.tradepost.mrxkqp`) underwent a line-by-line audit across Firestore security rules, cloud and local repositories, guest-to-cloud migration, AI prompts, Room migrations, backup configuration, and Compose navigation flows. All confirmed issues below have been fixed in code and verified by automated builds and tests.
 
-1. **Billing & Entitlement Integrity**
-   - Client code can no longer self-upgrade subscription tiers (`PRO_BUSINESS`, `LOCAL_PARTNER`), inflate `promoCredits`, self-grant `ONE_TIME_PAID` listing boosts, or mint `COMPLETED` billing receipts.
-   - Paid plan and listing promotion requests now record a `PENDING_PAYMENT_VERIFICATION` checkout intent in `/users/{userId}/checkouts/{checkoutId}` without mutating `plan`, `promoCredits`, `isVerified`, or `promoTier` fields client-side.
-   - `firestore.rules` explicitly blocks client-side increases to privileged entitlements, self-verification flags, and `COMPLETED` receipts, reserving entitlement settlement for a trusted server webhook or Google Play Billing backend.
+## Fixes Applied During This Audit
 
-2. **Safe-Meetup Order Integrity & Honest UX Copy**
-   - `firestore.rules` enforces listing parity on `/orders/{orderId}` creation (`status == 'ACTIVE'`, matching `sellerId`, `amount`, and `currencyCode`) and strictly blocks buyers or sellers from skipping directly to `RELEASED` prior to `DELIVERED_CONFIRMED`.
-   - Repository logic and UI flows (`MessagesScreen`, `ListingDetailSections`, `SellerProfileScreen`) clearly present the feature as **Safe-Meetup Order Tracker (Pay-on-Pickup Prototype)** rather than a live financial escrow processor.
+1. **Unpromoted Listing Mark-as-Sold Flow (`firestore.rules`)**
+   - Previously, sellers could not mark an already-unpromoted `ACTIVE`, `PAUSED`, or `EXPIRED` listing as `SOLD` because the status-only update rule excluded `SOLD`.
+   - Updated the status-only listing rule to allow `ACTIVE`, `PAUSED`, or `EXPIRED` -> `SOLD` when promotion fields remain cleared (`promoted == false`, `promotionTier == 'NONE'`, `premiumPaymentMode == 'NONE'`, `oneTimePaidAmount == 0`).
 
-3. **Transaction-Backed Reputation & Review Integrity**
-   - Public `/sellers/{userId}` and `/businesses/{businessId}` documents cannot have `ratingAverage` or `ratingCount` overwritten by arbitrary outsiders.
-   - Seller reviews under `/sellers/{userId}/reviews/{reviewId}` require a deterministic document ID (`${orderId}_${reviewerId}`), verify an existing `RELEASED` order between the buyer and seller, prevent self-reviews, and compute aggregate scores dynamically from observed review documents.
+2. **Moderator Disputed-Order Stock Resolution (`firestore.rules`)**
+   - Previously, resolving a disputed multi-quantity order as `RELEASED` failed because the moderator listing update allowlist omitted `availableCount`.
+   - Added `availableCount` to the moderator allowlist with integer bounds validation (`0..9999`).
 
-4. **Authorized Moderator Workflow**
-   - `/admins/{adminId}` grants read-only access strictly to the signed-in owner of that admin document (`request.auth.uid == adminId`) with all client writes denied.
-   - Reports (`/reports/{reportId}`) and verification requests (`/verificationRequests/{requestId}`) are readable and moderatable only by verified admins (`isAdmin()`), and the Moderator Queue UI in Seller Studio renders strictly when `isAdmin` is true.
-   - Note: Initial moderator documents (`/admins/{uid}`) must be provisioned out-of-band via Firebase Console or Admin SDK.
+3. **Settled Billing Record Protection & Account Deletion (`firestore.rules`, `MarketplaceRepository.kt`)**
+   - Previously, users could delete `VERIFIED` or `REJECTED` checkout records under `/users/{userId}/checkouts/{checkoutId}`.
+   - Restricted owner deletion to `PENDING_PAYMENT_VERIFICATION` intents only and updated `deleteMyAccount()` so settled billing records are preserved while pending intents are cleaned up.
 
-5. **Neighborhood Location Privacy**
-   - `LocationPrivacyHelper` rounds public coordinates on `Listing`, `SellerProfile`, and `BusinessPage` to 2 decimal places (~1.11 km neighborhood precision) and rejects out-of-range or non-finite values.
-   - Precise coordinates are isolated to owner-only `/users/{userId}/private/location` and never exposed on public marketplace cards or profiles.
+4. **Active Safe-Meetup PIN Protection (`firestore.rules`)**
+   - Previously, a buyer could delete `/users/{buyerId}/privatePins/{orderId}` while an order was active (`ESCROW_HELD` or `MEETUP_SCHEDULED`), blocking delivery confirmation until disputed.
+   - Added a rule guard preventing PIN deletion while the paired order is active (account deletion already requires active orders to be settled first).
 
-6. **Local Storage Migrations, Backup Exclusions & Guest Sync**
-   - Removed destructive database fallback; bumped `TradePostDatabase` to version `14` with explicit `MIGRATION_1_2` through `MIGRATION_13_14`.
-   - Updated `backup_rules.xml` and `data_extraction_rules.xml` to exclude `tradepost_local.db`, `tradepost_local.db-wal`, `tradepost_local.db-shm`, `localtrust_appcheck.xml`, and `guest_sync_prefs.xml` from cloud backups and device transfers.
-   - Added idempotent `GuestToCloudMigrator` to sync guest profile edits, guest listings, and saved bookmarks upon Google Sign-In.
+5. **Conversation Unread-Badge Abuse Prevention (`firestore.rules`)**
+   - Previously, a chat participant could set the other party's unread count to any arbitrarily high number in a single update.
+   - Capped each message update to at most a `+1` increment on the recipient's unread counter.
 
-7. **Honest AI & Safety Affordances**
-   - Clarified UI labels across AI and messaging tools (**Push-to-Talk Voice Translator**, **Keyword & link heuristic alert**, and regional currency guidance / non-binding valuation estimate disclaimers).
+6. **Promotion Hold & Ownership Integrity (`MarketplaceRepository.kt`, `LocalMarketplaceRepository.kt`)**
+   - Deferred boost credit deduction, guarantee expiry tracking, and one-time boost checkout receipts when a newly created listing is held in `PENDING` moderation review.
+   - Added an explicit seller ownership check on one-time promotion checkout creation (`promoteListing(payOneTime = true)`) before writing a checkout intent.
+
+7. **Media URL Validation (`MarketplaceDataSource.kt`, `MarketplaceRepository.kt`, `LocalMarketplaceRepository.kt`, `GuestToCloudMigrator.kt`)**
+   - Added a shared safe image URL check requiring `https://` or raster base64 data URIs (`jpeg`, `jpg`, `png`, `webp`) with no whitespace and a `140,000`-character limit (blocking `content://`, `file://`, `javascript:`, `http://`, and `svg+xml` payloads).
+   - Applied this check consistently across listing photos, business banners/logos, chat photo attachments, and guest-to-cloud migration.
+
+8. **Large-Catalog Profile Update Reliability (`MarketplaceRepository.kt`)**
+   - Chunked seller profile listing sync updates into batches of `400` documents so sellers with more than `500` active listings do not hit Firestore's per-batch limit.
+
+9. **Guest Profile Sync Completeness (`GuestToCloudMigrator.kt`)**
+   - Included region fields (`countryCode`, `state`, `city`, `locality`) and privacy visibility (`showLastSeen`) in customization detection and forwarded `showLastSeen` during cloud profile migration.
+
+10. **AI Prompt Boundary Hardening & Schema Consistency (`TradePostAiService.kt`)**
+    - Neutralized closing delimiter sequences (`</` -> `&lt;/`) across untrusted catalog, listing, seller, chat, submission, and web-note text inserted into prompts.
+    - Aligned `listingAnalysisSchema` descriptions for `verdict` (`Review Details`) and `suggestedPrice` (echo asking price if provided, otherwise `0.0`) with the prompt instructions.
+    - Ensured coroutine cancellation propagates cleanly in chat fraud analysis instead of being swallowed by fallback handling.
+
+## Existing Safeguards Verified
+
+- **Google Sign-In & Re-Authentication**: Account deletion checks `lastSignInTimestamp` and triggers Google re-authentication via Credential Manager when the session is older than 4 minutes (`TradePostDetailRoutes.kt`).
+- **Billing & Entitlement Separation**: Paid upgrades and one-time boosts create `PENDING_PAYMENT_VERIFICATION` intents rather than mutating privileges client-side.
+- **Privacy & Backups**: `LocationPrivacyHelper` rounds public coordinates to neighborhood precision; exact GPS stays in owner-only `/users/{userId}/private/location`; `backup_rules.xml` and `data_extraction_rules.xml` exclude local database, App Check, guest sync, and DataStore files.
+- **Local Database Continuity**: `TradePostDatabase` is at version `15` with sequential migrations `MIGRATION_1_2` through `MIGRATION_14_15` and no destructive fallback.
+- **UI & Code Hygiene**: Zero hardcoded hex colors outside theme files, zero `!!` non-null assertions in `app/src/main/`, and Navigation Compose manages screen routing and backstack cleanly.
+
+## Needs Follow-Up
+
+- **Firebase Client Config (`app/google-services.json`)**: Not included in the imported repository. Add it (or provision Firebase in AI Studio) to test live Google Sign-In, Firestore cloud sync, App Check, and Gemini AI Logic features. Until then, the app compiles and runs locally in offline guest mode via Room.
+- **Regional Legal Entity Details**: Replace intentional `[TODO: ...]` operator placeholders in `EuComplianceModels.kt` and `RegionalComplianceData.kt` with real legal entity, registration, tax, and support contact details prior to store publication.
+- **Legacy Order Field**: `firestore.rules` still accepts the optional legacy `handoffPin` field on orders to preserve compatibility with existing emulator test cases; current Android app code writes PINs only to owner-private `privatePins`.
 
 ## PoC Verification
 
-- **Firestore Security Rules (`node --test firestore.test.js` against local Firestore emulator)**:
-  - Verified 9 rule test suites covering billing tamper rejection, listing-order parity and `DELIVERED_CONFIRMED` -> `RELEASED` transition enforcement, transaction-backed review creation and outsider rating locks, owner-only `/admins/{uid}` reads, moderator report/verification handling, and private location isolation: **9/9 passed**.
-- **Deployed Rules**:
-  - Deployed updated `firestore.rules` to the configured Firebase project (`DeployRules` succeeded).
-- **JVM Unit & Robolectric Tests (`./gradlew :app:testDebugUnitTest`)**:
-  - `ExampleUnitTest`: **16/16 passed** (0 skipped, 0 failures, 0 errors), covering listing localization, scam heuristics, safe-meetup transitions, order/review integrity guards, `LocationPrivacyHelper`, and ViewModel state behaviors.
-  - `ExampleRobolectricTest`: **17/17 passed** (0 skipped, 0 failures, 0 errors), covering Room v1-to-v5 migrations, `GuestToCloudMigrator` idempotency, QR rendering, and Jetpack Compose screen flows across Discover, Listing Detail, Post Listing, Messages, Seller Studio, and AI Assistant.
-- **Full Android Build (`compile_applet`)**:
-  - Verified clean compilation of the complete debug application APK with zero errors.
+- **Firestore Security Rules (`firebase emulators:exec --project demo-tradepost --only firestore "node --test firestore.test.js"`)**:
+  - **25/25 tests passed** (0 failed, 0 skipped), including the new regression test covering:
+    - Rejection of owner deletion of `VERIFIED` checkout records.
+    - Rejection of active order `privatePins` deletion.
+    - Rejection of `sellerUnreadCount` jumps greater than `+1` and acceptance of `+1`.
+    - Rejection of negative `availableCount` updates and acceptance of valid moderator decrements (`3 -> 2`).
+    - Acceptance of unpromoted seller status-only `ACTIVE -> SOLD` updates.
+- **Android Unit & Robolectric Tests (`./gradlew :app:testDebugUnitTest --console=plain`)**:
+  - **159/159 tests passed** (0 failed, 0 skipped, 0 errors across 11 suites: `AdminConsoleTest` 6, `ExampleRobolectricTest` 50, `ExampleUnitTest` 49, `GlobalTaxonomyTest` 4, `MediaCompressionAndPlayReadinessTest` 3, `ProductionUpgradesTest` 8, `SettingsAndUxTest` 7, `StressHardeningRobolectricTest` 3, `StressHardeningUnitTest` 12, `StudentFeaturesTest` 7, `UxSmoothnessRobolectricTest` 10).
+- **Android Debug Compilation (`compile_applet`)**:
+  - **Build succeeded** with zero errors.
+- **Not Verified in This Environment**:
+  - Live cloud Firestore deployment, real Google Sign-In, and live Gemini API requests could not be exercised here because `app/google-services.json` is absent.

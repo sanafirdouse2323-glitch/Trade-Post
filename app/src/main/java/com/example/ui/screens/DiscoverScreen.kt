@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
@@ -131,6 +132,7 @@ import com.example.model.sanitizeDecimalInput
 import com.example.ui.components.CategoryFilterBar
 import com.example.ui.components.ListingCard
 import com.example.ui.components.ListingCardSkeleton
+import com.example.ui.components.ListingCompareSheet
 import com.example.ui.components.ListingGridCard
 import com.example.ui.components.PromotedSpotlightCard
 import com.example.ui.components.RegionFilterBar
@@ -138,6 +140,7 @@ import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.PostedWithin
+import com.example.ui.theme.LocalAiAccentColors
 import com.example.ui.theme.MediaScrimPill
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
@@ -231,6 +234,17 @@ fun DiscoverScreen(
     var isLocatingGps by remember { mutableStateOf(false) }
     var emptyAdSlotDismissed by rememberSaveable { mutableStateOf(false) }
     var activeFeedTab by rememberSaveable { mutableStateOf(HomeFeedTab.ALL) }
+    var compareModeActive by rememberSaveable { mutableStateOf(false) }
+    var selectedCompareIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var showCompareSheet by remember { mutableStateOf(false) }
+    val aiColors = LocalAiAccentColors.current
+    fun toggleCompareSelection(listingId: String) {
+        selectedCompareIds = when {
+            listingId in selectedCompareIds -> selectedCompareIds - listingId
+            selectedCompareIds.size >= 3 -> selectedCompareIds.drop(1) + listingId
+            else -> selectedCompareIds + listingId
+        }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = rememberAppHaptics()
@@ -602,12 +616,48 @@ fun DiscoverScreen(
             val trimmedQuery = filterState.query.trim()
             val canSaveCurrentQuery = trimmedQuery.length >= 2 &&
                 savedSearches.none { it.equals(trimmedQuery, ignoreCase = true) }
-            if (canSaveCurrentQuery || savedSearches.isNotEmpty()) {
+            val showAskAiQueryChip = trimmedQuery.length >= 6 || trimmedQuery.contains(" ")
+            if (canSaveCurrentQuery || showAskAiQueryChip || savedSearches.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (showAskAiQueryChip) {
+                        item(key = "ask_ai_query_chip") {
+                            Surface(
+                                color = aiColors.container,
+                                shape = RoundedCornerShape(10.dp),
+                                onClick = {
+                                    haptics.tick()
+                                    onOpenAiStudio(AiStudioTab.MATCH_GROUND, trimmedQuery)
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .border(1.dp, aiColors.accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                    .testTag("ask_ai_query_chip")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = aiColors.accent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Ask AI",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = aiColors.onContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (canSaveCurrentQuery) {
                         item(key = "save_query_chip") {
                             SuggestionChip(
@@ -738,6 +788,7 @@ fun DiscoverScreen(
         val displayedGridRows = remember(displayedListings) { displayedListings.chunked(2) }
 
         // Unified LazyColumn feed wrapped in PullToRefreshBox keeps index 0 = DiscoverFilterBars
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = {
@@ -748,7 +799,12 @@ fun DiscoverScreen(
         ) {
             LazyColumn(
                 state = feedListState,
-                contentPadding = PaddingValues(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 92.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 10.dp,
+                    end = 16.dp,
+                    bottom = if (compareModeActive) 118.dp else 92.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxSize()
@@ -1071,6 +1127,48 @@ fun DiscoverScreen(
                                             Text("Reset filters")
                                         }
                                     }
+                                    if (displayedListings.size >= 2) {
+                                        Surface(
+                                            color = if (compareModeActive) aiColors.container else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            onClick = {
+                                                haptics.tick()
+                                                if (compareModeActive) {
+                                                    compareModeActive = false
+                                                    selectedCompareIds = emptyList()
+                                                } else {
+                                                    compareModeActive = true
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = if (compareModeActive) aiColors.accent else MaterialTheme.colorScheme.outlineVariant,
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .testTag("toggle_compare_mode_button")
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CompareArrows,
+                                                    contentDescription = if (compareModeActive) "Exit compare mode" else "Compare listings",
+                                                    tint = if (compareModeActive) aiColors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = if (compareModeActive) "Done" else "Compare",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (compareModeActive) aiColors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontWeight = if (compareModeActive) FontWeight.Bold else FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
                                     IconButton(
                                         onClick = {
                                             haptics.tick()
@@ -1173,6 +1271,9 @@ fun DiscoverScreen(
                                                 sellerProfile = sellersById[listing.sellerId],
                                                 distanceLabel = itemDistance,
                                                 dataSaverEnabled = dataSaverEnabled,
+                                                compareModeActive = compareModeActive,
+                                                isSelectedForCompare = listing.id in selectedCompareIds,
+                                                onToggleCompare = { toggleCompareSelection(listing.id) },
                                                 onClick = { onListingClick(listing) },
                                                 onToggleSave = { onToggleSave(listing) },
                                                 modifier = Modifier
@@ -1220,6 +1321,9 @@ fun DiscoverScreen(
                                         distanceLabel = itemDistance,
                                         businessPage = businessesByOwnerId[listing.sellerId],
                                         dataSaverEnabled = dataSaverEnabled,
+                                        compareModeActive = compareModeActive,
+                                        isSelectedForCompare = listing.id in selectedCompareIds,
+                                        onToggleCompare = { toggleCompareSelection(listing.id) },
                                         onClick = { onListingClick(listing) },
                                         onToggleSave = { onToggleSave(listing) },
                                         modifier = Modifier.testTag("listing_card_" + listing.id)
@@ -1308,6 +1412,60 @@ fun DiscoverScreen(
                                 modifier = Modifier.testTag("footer_eu_billing_button")
                             ) { Text(jur.billingShortLink, style = MaterialTheme.typography.labelSmall) }
                         }
+                    }
+                }
+            }
+        }
+        }
+        if (compareModeActive) {
+            val selectedCount = selectedCompareIds.size
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .fillMaxWidth()
+                    .border(1.dp, aiColors.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .testTag("compare_floating_bar")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CompareArrows,
+                        contentDescription = null,
+                        tint = aiColors.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = when {
+                            selectedCount == 0 -> "Select 2–3 to compare"
+                            selectedCount == 1 -> "Pick 1 more (max 3)"
+                            else -> "$selectedCount selected"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selectedCount > 0) {
+                        TextButton(
+                            onClick = { selectedCompareIds = emptyList() },
+                            modifier = Modifier.testTag("compare_clear_button")
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                    Button(
+                        onClick = { showCompareSheet = true },
+                        enabled = selectedCount >= 2,
+                        modifier = Modifier.testTag("open_compare_sheet_button")
+                    ) {
+                        Text(if (selectedCount >= 2) "Compare ($selectedCount)" else "Compare")
                     }
                 }
             }
@@ -1584,6 +1742,31 @@ fun DiscoverScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showCompareSheet) {
+        val currentList = (listingsState as? UiState.Success)?.data.orEmpty()
+        val selectedListings = remember(selectedCompareIds, currentList, allActiveListings) {
+            val pool = (allActiveListings + currentList).associateBy { it.id }
+            selectedCompareIds.mapNotNull { pool[it] }
+        }
+        if (selectedListings.size >= 2) {
+            ListingCompareSheet(
+                listings = selectedListings,
+                sellersById = sellersById,
+                distanceProvider = { distanceLabelFor(it) },
+                onOpenListing = { listing ->
+                    showCompareSheet = false
+                    onListingClick(listing)
+                },
+                onRemoveListing = { listing ->
+                    selectedCompareIds = selectedCompareIds - listing.id
+                },
+                onDismiss = { showCompareSheet = false }
+            )
+        } else {
+            showCompareSheet = false
         }
     }
 }

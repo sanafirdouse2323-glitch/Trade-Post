@@ -62,3 +62,14 @@ val MediaScrimDeep = Color(0xD91C1917)
 val MediaScrimViewer = Color(0xF00B0B0B)
 val MediaTextMuted = Color(0xFFE7DFD3)
 
+// Dark Surface Elevated & Border Tokens
+val DarkElevatedHigh = Color(0xFF38312C)
+val DarkOutline = Color(0xFF473E38)
+
+// Editorial AI Accent Tokens (distinct from Terracotta commerce actions)
+val AiIndigoLight = Color(0xFF4349A8)
+val AiIndigoContainerLight = Color(0xFFEEF0FF)
+val OnAiIndigoContainerLight = Color(0xFF1F235E)
+val AiIndigoDark = Color(0xFFB9BFFF)
+val AiIndigoContainerDark = Color(0xFF282C66)
+val OnAiIndigoContainerDark = Color(0xFFE4E6FF)

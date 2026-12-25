@@ -4,6 +4,13 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +108,9 @@ import com.example.ui.components.PostListingAiDescriptionCard
 import com.example.ui.components.PostListingAiValuationCard
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.RegionSelection
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.AiTaskState
+import com.example.ui.theme.LocalReducedMotion
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1458,7 +1467,28 @@ fun PostListingScreen(
                     onAutoFillFromFirstPhoto = autoFillFromCoverPhoto
                 )
             } else {
-            when (currentStep) {
+            val reducedMotion = LocalReducedMotion.current
+            val wizardHaptics = rememberAppHaptics()
+            LaunchedEffect(currentStep) {
+                if (currentStep > 0) wizardHaptics.tick()
+            }
+            AnimatedContent(
+                targetState = currentStep,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+                    } else if (targetState > initialState) {
+                        (slideInHorizontally(animationSpec = tween(220)) { it / 6 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(animationSpec = tween(180)) { -it / 6 } + fadeOut(tween(140)))
+                    } else {
+                        (slideInHorizontally(animationSpec = tween(220)) { -it / 6 } + fadeIn(tween(180))) togetherWith
+                            (slideOutHorizontally(animationSpec = tween(180)) { it / 6 } + fadeOut(tween(140)))
+                    }
+                },
+                label = "post_listing_wizard_step"
+            ) { animatedStep ->
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            when (animatedStep) {
                 0 -> {
                     if (!isEditing && onBatchPublishSnapSplit != null) {
                         Surface(
@@ -2131,6 +2161,8 @@ fun PostListingScreen(
                         onSelectStatus = { status = it }
                     )
                 }
+            }
+            }
             }
 
             Row(

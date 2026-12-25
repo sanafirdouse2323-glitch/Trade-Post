@@ -93,3 +93,5 @@ val TradePostTypography = Typography(
         letterSpacing = 0.3.sp
     )
 )
+
+fun TextStyle.tabularNums(): TextStyle = copy(fontFeatureSettings = "tnum")

@@ -3213,3 +3213,141 @@ test("Account deletion collectionGroup queries only expose caller-authored comme
   await assertFails(charlieDb.collectionGroup("reviews").get());
 });
 
+test("Audit fixes: unpromoted mark-as-sold, admin dispute availableCount, settled checkout immutability, active PIN delete guard, unread +1 cap", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(ADMIN_UID).set({ role: "moderator" });
+    await db.collection("listings").doc("audit_unpromoted").set({
+      sellerId: BOB_UID,
+      sellerName: "Bob Seller",
+      sellerAccountType: "PERSONAL",
+      title: "Unpromoted Study Desk",
+      description: "Solid birch desk for campus apartments.",
+      category: "PRODUCTS",
+      price: 60,
+      priceType: "FIXED",
+      currencyCode: "EUR",
+      locationName: "Mitte",
+      attributes: {},
+      tags: [],
+      seoSlug: "unpromoted-study-desk",
+      promotionTier: "NONE",
+      promoted: false,
+      premiumPaymentMode: "NONE",
+      oneTimePaidAmount: 0,
+      status: "ACTIVE",
+      availableCount: 3,
+      inquiriesCount: 0,
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+    await db.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_verified_audit").set({
+      userId: ALICE_UID,
+      itemType: "PLAN_UPGRADE",
+      itemLabel: "Pro Storefront",
+      amount: 19.99,
+      currencyCode: "EUR",
+      formattedTotal: "€19.99",
+      paymentMethodLabel: "Card Verified",
+      status: "VERIFIED",
+      createdAt: pastDate(4000),
+    });
+    await db.collection("orders").doc("audit_unpromoted_" + ALICE_UID).set({
+      listingId: "audit_unpromoted",
+      listingTitle: "Unpromoted Study Desk",
+      buyerId: ALICE_UID,
+      buyerName: "Alice Buyer",
+      sellerId: BOB_UID,
+      sellerName: "Bob Seller",
+      participantUids: [ALICE_UID, BOB_UID],
+      amount: 60,
+      currencyCode: "EUR",
+      formattedAmount: "€60.00",
+      safeZoneName: "Central Library",
+      status: "ESCROW_HELD",
+      handoffPinRequired: true,
+      createdAt: pastDate(3000),
+      updatedAt: pastDate(3000),
+    });
+    await db.collection("users").doc(ALICE_UID).collection("privatePins").doc("audit_unpromoted_" + ALICE_UID).set({
+      buyerId: ALICE_UID,
+      orderId: "audit_unpromoted_" + ALICE_UID,
+      pin: "5824",
+      updatedAt: pastDate(3000),
+    });
+    await db.collection("conversations").doc("audit_unpromoted_" + ALICE_UID).set({
+      listingId: "audit_unpromoted",
+      listingTitle: "Unpromoted Study Desk",
+      listingPriceLabel: "€60",
+      listingCategory: "PRODUCTS",
+      sellerId: BOB_UID,
+      sellerName: "Bob Seller",
+      buyerId: ALICE_UID,
+      buyerName: "Alice Buyer",
+      participantUids: [ALICE_UID, BOB_UID],
+      lastMessageText: "Still available?",
+      lastSenderId: ALICE_UID,
+      buyerUnreadCount: 0,
+      sellerUnreadCount: 1,
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const now = new Date();
+
+  // 1. Settled checkout receipts cannot be deleted by the owner
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("checkouts").doc("chk_verified_audit").delete()
+  );
+
+  // 2. Active Safe-Meetup order handoff PIN cannot be deleted while order is active
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("privatePins").doc("audit_unpromoted_" + ALICE_UID).delete()
+  );
+
+  // 3. Buyer cannot jump sellerUnreadCount by > 1 in a single message update
+  await assertFails(
+    aliceDb.collection("conversations").doc("audit_unpromoted_" + ALICE_UID).update({
+      lastMessageText: "Hello again",
+      lastSenderId: ALICE_UID,
+      sellerUnreadCount: 50,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("audit_unpromoted_" + ALICE_UID).update({
+      lastMessageText: "Hello again",
+      lastSenderId: ALICE_UID,
+      sellerUnreadCount: 2,
+      updatedAt: now,
+    })
+  );
+
+  // 4. Admin can decrement availableCount on a disputed order resolution, but negative values fail
+  await assertFails(
+    adminDb.collection("listings").doc("audit_unpromoted").update({
+      availableCount: -1,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("listings").doc("audit_unpromoted").update({
+      availableCount: 2,
+      updatedAt: now,
+    })
+  );
+
+  // 5. Seller can mark an unpromoted ACTIVE listing as SOLD with a status-only update
+  await assertSucceeds(
+    bobDb.collection("listings").doc("audit_unpromoted").update({
+      status: "SOLD",
+      updatedAt: now,
+    })
+  );
+});
+
+

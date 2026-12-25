@@ -10,6 +10,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,13 +67,23 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.ui.theme.tabularNums
+import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -790,7 +801,10 @@ fun ListingCard(
     sellerProfile: SellerProfile? = null,
     distanceLabel: String? = null,
     businessPage: BusinessPage? = null,
-    dataSaverEnabled: Boolean = false
+    dataSaverEnabled: Boolean = false,
+    compareModeActive: Boolean = false,
+    isSelectedForCompare: Boolean = false,
+    onToggleCompare: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = rememberAppHaptics()
@@ -799,6 +813,27 @@ fun ListingCard(
     val isCompact = cardDensity == CardDensity.COMPACT
     val photoHeight = if (isCompact) 142.dp else 188.dp
     val contentPadVertical = if (isCompact) 9.dp else 12.dp
+    var showSaveBurst by remember(listing.id) { mutableStateOf(false) }
+    LaunchedEffect(showSaveBurst) {
+        if (showSaveBurst) {
+            delay(650L)
+            showSaveBurst = false
+        }
+    }
+    val burstScale by animateFloatAsState(
+        targetValue = if (showSaveBurst) 1.15f else 0.4f,
+        animationSpec = if (reducedMotion) {
+            tween(durationMillis = 0)
+        } else {
+            spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "listing_double_tap_burst_scale"
+    )
+    val burstAlpha by animateFloatAsState(
+        targetValue = if (showSaveBurst) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+        label = "listing_double_tap_burst_alpha"
+    )
     val bookmarkScale by animateFloatAsState(
         targetValue = if (isSaved) 1.18f else 1.0f,
         animationSpec = if (reducedMotion) {
@@ -808,10 +843,11 @@ fun ListingCard(
         },
         label = "listing_bookmark_pop"
     )
-    val borderColor = when (listing.promotionTierEnum) {
-        PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
-        PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-        PromotionTier.NONE -> MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        isSelectedForCompare -> MaterialTheme.colorScheme.primary
+        listing.promotionTierEnum == PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
+        listing.promotionTierEnum == PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
     }
     val effectiveVerified = sellerProfile?.verified ?: listing.sellerVerified
     val effectiveRating = sellerProfile?.ratingAverage ?: listing.sellerRating
@@ -873,15 +909,21 @@ fun ListingCard(
         }
     }
 
+    val effectiveCardClick = if (compareModeActive && onToggleCompare != null) onToggleCompare else onClick
+
     Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
+        onClick = effectiveCardClick,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(18.dp),
-        tonalElevation = if (listing.promoted) 2.dp else 0.dp,
+        tonalElevation = if (isSelectedForCompare) 3.dp else if (listing.promoted) 2.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .border(
-                width = if (listing.promotionTierEnum == PromotionTier.FEATURED_TOP) 1.5.dp else 1.dp,
+                width = when {
+                    isSelectedForCompare -> 2.dp
+                    listing.promotionTierEnum == PromotionTier.FEATURED_TOP -> 1.5.dp
+                    else -> 1.dp
+                },
                 color = borderColor,
                 shape = RoundedCornerShape(18.dp)
             )
@@ -893,6 +935,25 @@ fun ListingCard(
                         .fillMaxWidth()
                         .height(photoHeight)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .pointerInput(listing.id, isOwnListing, isSaved, compareModeActive) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (compareModeActive && onToggleCompare != null) {
+                                        haptics.tick()
+                                        onToggleCompare()
+                                    } else {
+                                        onClick()
+                                    }
+                                },
+                                onDoubleTap = if (!isOwnListing && !compareModeActive) {
+                                    {
+                                        haptics.tick()
+                                        if (!isSaved) onToggleSave()
+                                        showSaveBurst = true
+                                    }
+                                } else null
+                            )
+                        }
                 ) {
                     AsyncImage(
                         model = photoModel,
@@ -902,6 +963,25 @@ fun ListingCard(
                             .fillMaxWidth()
                             .height(photoHeight)
                     )
+                    if (burstAlpha > 0.01f) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(76.dp)
+                                .scale(burstScale)
+                                .alpha(burstAlpha)
+                                .clip(CircleShape)
+                                .background(MediaScrimMedium)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Favorite,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                    }
                     val effectiveStatus = listing.effectiveStatusEnum()
                     if (listing.promoted || effectiveStatus != ListingStatus.ACTIVE) {
                         Row(
@@ -932,7 +1012,36 @@ fun ListingCard(
                             }
                         }
                     }
-                    if (!isOwnListing) {
+                    if (compareModeActive && onToggleCompare != null) {
+                        IconButton(
+                            onClick = {
+                                haptics.tick()
+                                onToggleCompare()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .testTag("compare_toggle_${listing.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSelectedForCompare) MaterialTheme.colorScheme.primary
+                                        else MediaScrimMedium
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = if (isSelectedForCompare) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                    contentDescription = if (isSelectedForCompare) "Selected to compare" else "Select to compare",
+                                    tint = if (isSelectedForCompare) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else if (!isOwnListing) {
                         IconButton(
                             onClick = {
                                 haptics.tick()
@@ -1032,7 +1141,7 @@ fun ListingCard(
                     ) {
                         Text(
                             text = listing.formattedPrice,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.tabularNums(),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -1045,7 +1154,7 @@ fun ListingCard(
                                 currencyCode = listing.effectiveCurrencyCode,
                                 countryCode = listing.countryCode
                             ),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
                             textDecoration = TextDecoration.LineThrough,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
@@ -1056,7 +1165,7 @@ fun ListingCard(
                         ) {
                             Text(
                                 text = "PRICE DROP -${listing.priceDropPercent}%",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1410,7 +1519,10 @@ fun ListingGridCard(
     modifier: Modifier = Modifier,
     sellerProfile: SellerProfile? = null,
     distanceLabel: String? = null,
-    dataSaverEnabled: Boolean = false
+    dataSaverEnabled: Boolean = false,
+    compareModeActive: Boolean = false,
+    isSelectedForCompare: Boolean = false,
+    onToggleCompare: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptics = rememberAppHaptics()
@@ -1443,19 +1555,32 @@ fun ListingGridCard(
         },
         label = "grid_bookmark_pop"
     )
-    val borderColor = when (listing.promotionTierEnum) {
-        PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
-        PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
-        PromotionTier.NONE -> MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        isSelectedForCompare -> MaterialTheme.colorScheme.primary
+        listing.promotionTierEnum == PromotionTier.FEATURED_TOP -> MaterialTheme.colorScheme.tertiary
+        listing.promotionTierEnum == PromotionTier.SPOTLIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
     }
 
     Surface(
-        onClick = onClick,
-        color = MaterialTheme.colorScheme.surface,
+        onClick = {
+            if (compareModeActive && onToggleCompare != null) {
+                haptics.tick()
+                onToggleCompare()
+            } else {
+                onClick()
+            }
+        },
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shape = RoundedCornerShape(16.dp),
+        tonalElevation = if (listing.promoted || isSelectedForCompare) 2.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+            .border(
+                width = if (isSelectedForCompare) 2.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(16.dp)
+            )
     ) {
         Column {
             Box(
@@ -1501,7 +1626,35 @@ fun ListingGridCard(
                         )
                     }
                 }
-                if (!isOwnListing) {
+                if (compareModeActive && onToggleCompare != null) {
+                    IconButton(
+                        onClick = {
+                            haptics.tick()
+                            onToggleCompare()
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .testTag("compare_toggle_${listing.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelectedForCompare) MaterialTheme.colorScheme.primary
+                                    else MediaScrimMedium
+                                )
+                        ) {
+                            Icon(
+                                imageVector = if (isSelectedForCompare) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                contentDescription = if (isSelectedForCompare) "Selected to compare" else "Select to compare",
+                                tint = if (isSelectedForCompare) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                } else if (!isOwnListing) {
                     IconButton(
                         onClick = {
                             haptics.tick()
@@ -1535,7 +1688,7 @@ fun ListingGridCard(
                 ) {
                     Text(
                         text = listing.formattedPrice,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.tabularNums(),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,

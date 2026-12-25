@@ -53,7 +53,12 @@ class GuestToCloudMigrator(
                 localProfile.bio != DEFAULT_GUEST_BIO ||
                 (localProfile.neighborhood != DEFAULT_GUEST_HOOD &&
                     localProfile.neighborhood != "Mitte, Berlin" &&
-                    localProfile.neighborhood.isNotBlank())
+                    localProfile.neighborhood.isNotBlank()) ||
+                localProfile.countryCode.isNotBlank() ||
+                localProfile.state.isNotBlank() ||
+                localProfile.city.isNotBlank() ||
+                localProfile.locality.isNotBlank() ||
+                !localProfile.showLastSeen
             )
 
         val userCreatedListings = dao.getListingsBySeller(LocalMarketplaceRepository.LOCAL_GUEST_UID)
@@ -89,7 +94,12 @@ class GuestToCloudMigrator(
                     localProfileEntity.bio != DEFAULT_GUEST_BIO ||
                     (localProfileEntity.neighborhood != DEFAULT_GUEST_HOOD &&
                         localProfileEntity.neighborhood != "Mitte, Berlin" &&
-                        localProfileEntity.neighborhood.isNotBlank())
+                        localProfileEntity.neighborhood.isNotBlank()) ||
+                    localProfileEntity.countryCode.isNotBlank() ||
+                    localProfileEntity.state.isNotBlank() ||
+                    localProfileEntity.city.isNotBlank() ||
+                    localProfileEntity.locality.isNotBlank() ||
+                    !localProfileEntity.showLastSeen
                 if (customized) {
                     val res = target.updateSellerProfile(
                         displayName = localProfileEntity.displayName,
@@ -102,7 +112,8 @@ class GuestToCloudMigrator(
                         countryName = localProfileEntity.countryName,
                         state = localProfileEntity.state,
                         city = localProfileEntity.city,
-                        locality = localProfileEntity.locality
+                        locality = localProfileEntity.locality,
+                        showLastSeen = localProfileEntity.showLastSeen
                     )
                     if (res.isSuccess) {
                         prefs.edit().putBoolean(profileSyncedKey(cloudUserId), true).apply()
@@ -125,10 +136,12 @@ class GuestToCloudMigrator(
             for (entity in guestListings) {
                 val key = listingSyncedKey(cloudUserId, entity.id)
                 if (!prefs.getString(key, null).isNullOrBlank()) continue
-                val fullPhotoUrls = dao.getListingMedia(entity.id)?.photoUrls
-                    ?.filter { it.isNotBlank() }
-                    .orEmpty()
-                    .ifEmpty { entity.photoUrls }
+                val fullPhotoUrls = sanitizeImageUrls(
+                    dao.getListingMedia(entity.id)?.photoUrls
+                        ?.filter { it.isNotBlank() }
+                        .orEmpty()
+                        .ifEmpty { entity.photoUrls }
+                )
                 val res = target.createListing(
                     sellerProfile = cloudProfile,
                     businessPage = null,

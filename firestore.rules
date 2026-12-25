@@ -601,7 +601,13 @@ service cloud.firestore {
                          request.resource.data.status == 'ACTIVE' &&
                          isListingUnexpired(resource.data)) ||
                         (resource.data.status in ['ACTIVE', 'PAUSED'] &&
-                         request.resource.data.status == 'EXPIRED')) &&
+                         request.resource.data.status == 'EXPIRED') ||
+                        (resource.data.status in ['ACTIVE', 'PAUSED', 'EXPIRED'] &&
+                         request.resource.data.status == 'SOLD' &&
+                         request.resource.data.promoted == false &&
+                         request.resource.data.promotionTier == 'NONE' &&
+                         request.resource.data.get('premiumPaymentMode', 'NONE') == 'NONE' &&
+                         request.resource.data.get('oneTimePaidAmount', 0) == 0)) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time;
 
@@ -670,7 +676,9 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(listingId) &&
                        isAdmin() &&
-                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerVerified', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'updatedAt']) &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sellerVerified', 'promotionTier', 'promoted', 'premiumPaymentMode', 'oneTimePaidAmount', 'status', 'availableCount', 'updatedAt']) &&
+                       (!('availableCount' in request.resource.data.diff(resource.data).affectedKeys()) ||
+                        (request.resource.data.availableCount is int && request.resource.data.availableCount >= 0 && request.resource.data.availableCount <= 9999)) &&
                        request.resource.data.updatedAt is timestamp &&
                        request.resource.data.updatedAt <= request.time;
 
@@ -795,7 +803,10 @@ service cloud.firestore {
                        existing().status == 'PENDING_PAYMENT_VERIFICATION' &&
                        incoming().status in ['VERIFIED', 'REJECTED'] &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
-      allow delete: if isSignedIn() && isValidId(checkoutId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() &&
+                       isValidId(checkoutId) &&
+                       request.auth.uid == userId &&
+                       existing().status == 'PENDING_PAYMENT_VERIFICATION';
     }
 
     match /users/{userId}/private/{docId} {
@@ -828,7 +839,12 @@ service cloud.firestore {
                                incoming().updatedAt <= request.time &&
                                incoming().keys().hasAll(['buyerId', 'orderId', 'pin', 'updatedAt']) &&
                                incoming().keys().hasOnly(['buyerId', 'orderId', 'pin', 'updatedAt']);
-      allow delete: if isSignedIn() && isValidId(userId) && isValidId(orderId) && request.auth.uid == userId;
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidId(orderId) &&
+                       request.auth.uid == userId &&
+                       (!exists(/databases/$(database)/documents/orders/$(orderId)) ||
+                        !(get(/databases/$(database)/documents/orders/$(orderId)).data.status in ['ESCROW_HELD', 'MEETUP_SCHEDULED']));
     }
 
     match /conversations/{conversationId} {
@@ -865,9 +881,11 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastSenderId', 'offerAmount', 'buyerUnreadCount', 'sellerUnreadCount', 'updatedAt']) &&
                        (
                          (request.auth.uid == existing().buyerId &&
-                          incoming().get('sellerUnreadCount', 0) >= existing().get('sellerUnreadCount', 0)) ||
+                          incoming().get('sellerUnreadCount', 0) >= existing().get('sellerUnreadCount', 0) &&
+                          incoming().get('sellerUnreadCount', 0) <= existing().get('sellerUnreadCount', 0) + 1) ||
                          (request.auth.uid == existing().sellerId &&
-                          incoming().get('buyerUnreadCount', 0) >= existing().get('buyerUnreadCount', 0))
+                          incoming().get('buyerUnreadCount', 0) >= existing().get('buyerUnreadCount', 0) &&
+                          incoming().get('buyerUnreadCount', 0) <= existing().get('buyerUnreadCount', 0) + 1)
                        ) &&
                        isNotBlockedPair(existing().buyerId, existing().sellerId);
 

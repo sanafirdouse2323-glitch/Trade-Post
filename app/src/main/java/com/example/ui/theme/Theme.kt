@@ -14,7 +14,26 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.example.model.CardDensity
+
+data class AiAccentColors(
+    val accent: Color,
+    val container: Color,
+    val onContainer: Color
+)
+
+private val LightAiAccentColors = AiAccentColors(
+    accent = AiIndigoLight,
+    container = AiIndigoContainerLight,
+    onContainer = OnAiIndigoContainerLight
+)
+
+private val DarkAiAccentColors = AiAccentColors(
+    accent = AiIndigoDark,
+    container = AiIndigoContainerDark,
+    onContainer = OnAiIndigoContainerDark
+)
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System"),
@@ -30,6 +49,7 @@ enum class ThemeMode(val label: String) {
 val LocalReducedMotion = staticCompositionLocalOf { false }
 val LocalHapticsEnabled = staticCompositionLocalOf { true }
 val LocalCardDensity = staticCompositionLocalOf { CardDensity.COZY }
+val LocalAiAccentColors = staticCompositionLocalOf { LightAiAccentColors }
 
 private val LightColorScheme = lightColorScheme(
     primary = TerracottaPrimary,
@@ -84,19 +104,14 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerLowest = EspressoSurface,
     surfaceContainerLow = EspressoCard,
     surfaceContainer = EspressoElevated,
-    surfaceContainerHigh = ColorTokens.DarkElevatedHigh,
-    outline = ColorTokens.DarkOutline,
+    surfaceContainerHigh = DarkElevatedHigh,
+    outline = DarkOutline,
     outlineVariant = EspressoElevated,
     error = ErrorCrimsonDark,
     onError = OnErrorCrimsonDark,
     errorContainer = ErrorContainerDark,
     onErrorContainer = OnErrorContainerDark
 )
-
-private object ColorTokens {
-    val DarkElevatedHigh = androidx.compose.ui.graphics.Color(0xFF38312C)
-    val DarkOutline = androidx.compose.ui.graphics.Color(0xFF473E38)
-}
 
 val TradePostShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -124,10 +139,13 @@ fun TradePostTheme(
         else -> LightColorScheme
     }
 
+    val aiAccent = if (darkTheme) DarkAiAccentColors else LightAiAccentColors
+
     CompositionLocalProvider(
         LocalReducedMotion provides reducedMotion,
         LocalHapticsEnabled provides hapticsEnabled,
-        LocalCardDensity provides cardDensity
+        LocalCardDensity provides cardDensity,
+        LocalAiAccentColors provides aiAccent
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

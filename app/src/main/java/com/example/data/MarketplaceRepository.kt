@@ -1085,19 +1085,21 @@ class MarketplaceRepository(
             val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
             val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
             if (nonSold.isNotEmpty()) {
-                val batch = db.batch()
-                nonSold.forEach { doc ->
-                    val syncMap = mutableMapOf<String, Any>(
-                        "sellerShowLastSeen" to showLastSeen,
-                        "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (!isActiveBiz) {
-                        syncMap["sellerName"] = cleanName
+                for (chunk in nonSold.chunked(400)) {
+                    val batch = db.batch()
+                    chunk.forEach { doc ->
+                        val syncMap = mutableMapOf<String, Any>(
+                            "sellerShowLastSeen" to showLastSeen,
+                            "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (!isActiveBiz) {
+                            syncMap["sellerName"] = cleanName
+                        }
+                        batch.update(doc.reference, syncMap)
                     }
-                    batch.update(doc.reference, syncMap)
+                    batch.commit().await()
                 }
-                batch.commit().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1170,8 +1172,8 @@ class MarketplaceRepository(
             val cleanNeighborhood = neighborhood.trim().take(80)
             require(cleanNeighborhood.isNotEmpty()) { "Location / Locality is required" }
             val cleanTags = serviceTags.map { it.trim().take(40) }.filter { it.isNotEmpty() }.take(8)
-            val cleanBanner = bannerUrl.trim().take(140_000)
-            val cleanLogo = logoUrl.trim().take(140_000)
+            val cleanBanner = sanitizeImageUrl(bannerUrl)
+            val cleanLogo = sanitizeImageUrl(logoUrl)
             val cleanReturnPolicy = returnPolicy.trim().take(240)
             val cleanRegNumber = registrationDetails.registrationNumber.trim().take(64)
             val cleanYearEstablished = registrationDetails.yearEstablished.trim().take(8)
@@ -1371,10 +1373,7 @@ class MarketplaceRepository(
                 attributes = attributes,
                 tags = tags
             )
-            val cleanPhotos = photoUrls
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it.length <= 140_000 }
-                .take(5)
+            val cleanPhotos = sanitizeImageUrls(photoUrls)
             val cleanSafeZone = safeZoneName.trim().take(120)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
@@ -1411,12 +1410,13 @@ class MarketplaceRepository(
             val resolvedLocality = locality.trim().take(80).ifBlank { if (countryCode.isNotBlank()) clean.locationName else sellerProfile.locality }
 
             val wantsPremium = promotionTier != PromotionTier.NONE
+            val isPendingModeration = initialStatus == ListingStatus.PENDING
             val effectiveTier: PromotionTier
             val paymentMode: PremiumPaymentMode
             var pendingBoostAmount = 0.0
             var creditsToDeduct = 0L
 
-            if (!wantsPremium) {
+            if (isPendingModeration || !wantsPremium) {
                 effectiveTier = PromotionTier.NONE
                 paymentMode = PremiumPaymentMode.NONE
             } else if (payOneTime) {
@@ -1611,10 +1611,7 @@ class MarketplaceRepository(
                 attributes = attributes,
                 tags = tags
             )
-            val cleanPhotos = photoUrls
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && it.length <= 140_000 }
-                .take(5)
+            val cleanPhotos = sanitizeImageUrls(photoUrls)
             val cleanCondition = condition.trim().take(40)
                 .ifBlank { clean.attributes["condition"].orEmpty().trim().take(40) }
             val cleanQty = availableCount.coerceIn(1, 9999)
@@ -2006,6 +2003,9 @@ class MarketplaceRepository(
             require(tier != PromotionTier.NONE) { "Select a promotion tier" }
             val listingSnap = db.collection("listings").document(listingId).get().await()
             require(listingSnap.exists()) { "Listing not found." }
+            require(listingSnap.getString("sellerId") == uid) {
+                "Only the listing owner can promote this listing."
+            }
             val listingStatus = listingSnap.getString("status") ?: ListingStatus.ACTIVE.name
             val listingExpiresAt = listingSnap.getTimestamp("expiresAt")
             require(
@@ -2407,12 +2407,7 @@ class MarketplaceRepository(
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanBuyerName = buyerName.trim().take(60).ifBlank { "Local Buyer" }
             val participants = listOf(buyerId, listing.sellerId)
-            val cleanPhotoUrl = photoUrl.trim()
-                .takeIf {
-                    it.isNotEmpty() &&
-                        it.length <= 140_000 &&
-                        (it.startsWith("data:image/") || it.startsWith("https://"))
-                }
+            val cleanPhotoUrl = sanitizeImageUrl(photoUrl).takeIf { it.isNotEmpty() }
 
             val cleanOffer = offerAmount?.takeIf { it >= 0.0 }?.coerceAtMost(10_000_000.0)
             val convRef = db.collection("conversations").document(conversationId)
@@ -2514,12 +2509,7 @@ class MarketplaceRepository(
             require(cleanText.isNotEmpty()) { "Message cannot be empty" }
             val cleanSender = senderName.trim().take(60).ifBlank { "Member" }
             val cleanOffer = offerPrice?.takeIf { it.isFinite() && it >= 0.0 }?.coerceAtMost(10_000_000.0)
-            val cleanPhotoUrl = photoUrl.trim()
-                .takeIf {
-                    it.isNotEmpty() &&
-                        it.length <= 140_000 &&
-                        (it.startsWith("data:image/") || it.startsWith("https://"))
-                }
+            val cleanPhotoUrl = sanitizeImageUrl(photoUrl).takeIf { it.isNotEmpty() }
             val convRef = db.collection("conversations").document(conversation.id)
             val msgRef = convRef.collection("messages").document()
 
@@ -3401,9 +3391,16 @@ class MarketplaceRepository(
                     .documents.forEach { otherRefs += it.reference }
             }
 
-            listOf("saved", "blocked", "private", "privatePins", "checkouts").forEach { subCol ->
+            listOf("saved", "blocked", "private", "privatePins").forEach { subCol ->
                 val snap = db.collection("users").document(uid).collection(subCol).get().await()
                 snap.documents.forEach { otherRefs += it.reference }
+            }
+            // Only pending checkout intents are user-deletable; settled billing records remain immutable.
+            val checkoutsSnap = db.collection("users").document(uid).collection("checkouts").get().await()
+            checkoutsSnap.documents.forEach { checkoutDoc ->
+                if (checkoutDoc.getString("status") == "PENDING_PAYMENT_VERIFICATION") {
+                    otherRefs += checkoutDoc.reference
+                }
             }
 
             // Clean up advertiser-deletable draft/rejected ad requests (rules restrict live/paid records).
