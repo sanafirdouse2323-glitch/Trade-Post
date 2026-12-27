@@ -166,7 +166,7 @@ fun StudentCampusPassSheet(
                     )
                     Column {
                         Text(
-                            text = "Campus Marketplace Pass",
+                            text = stringResource(R.string.campus_pass_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -516,22 +516,6 @@ fun StudentCampusPassSheet(
                     modifier = Modifier
                         .weight(1f)
                         .testTag("campus_shortcut_swap")
-                )
-            }
-
-            if (onOpenWantedFilter != null) {
-                StudentShortcutTile(
-                    icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
-                    title = stringResource(R.string.campus_shortcut_wanted),
-                    subtitle = stringResource(R.string.campus_shortcut_wanted_sub),
-                    onClick = {
-                        haptics.tick()
-                        onOpenWantedFilter()
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("campus_shortcut_wanted")
                 )
             }
 

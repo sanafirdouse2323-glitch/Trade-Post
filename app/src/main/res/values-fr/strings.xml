@@ -21,12 +21,30 @@
     <string name="hub_sponsor_ads">Annonces</string>
 
     <string name="action_close">Fermer</string>
-    <string name="action_apply">Appliquer</string>
-    <string name="action_cancel">Annuler</string>
-    <string name="action_find">Chercher</string>
     <string name="camera_sheet_title">Caméra guidée &amp; Scan</string>
+    <string name="campus_pass_title">Pass Campus LocalTrust</string>
     <string name="campus_shortcut_wanted">Recherché</string>
     <string name="campus_shortcut_wanted_sub">Demandes étudiantes</string>
+    <string name="nearby_map_title">Carte de proximité</string>
+
+    <string name="settings_title">Paramètres</string>
+    <string name="settings_appearance_title">Apparence &amp; Accessibilité</string>
+    <string name="settings_notifications_title">Notifications &amp; Mode silencieux</string>
+    <string name="settings_browsing_title">Navigation &amp; Économiseur</string>
+    <string name="settings_privacy_title">Confidentialité, Sécurité &amp; Légal</string>
+    <string name="settings_storage_title">Stockage &amp; Compte</string>
+    <string name="settings_app_language">Langue de l’application</string>
+    <string name="settings_lang_system">Système</string>
     <string name="settings_launch_readiness_title">État de lancement</string>
     <string name="settings_launch_readiness_subtitle">Backend, sécurité et liste légale</string>
+
+    <string name="widget_description">Suivez vos favoris, messages non lus et publiez rapidement.</string>
+    <string name="widget_count_zero">0</string>
+    <string name="widget_saved_label">Favoris</string>
+    <string name="widget_unread_label">Non lus</string>
+    <string name="widget_action_post">Publier</string>
+    <string name="widget_action_inbox">Messages</string>
+    <string name="widget_action_browse">Explorer</string>
+    <string name="messages_tablet_empty_title">Sélectionnez une conversation</string>
+    <string name="messages_tablet_empty_body">Choisissez une discussion à gauche pour lire les messages, comparer les offres ou planifier une remise sécurisée.</string>
 </resources>

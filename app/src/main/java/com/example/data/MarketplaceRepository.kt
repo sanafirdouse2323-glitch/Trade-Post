@@ -1029,7 +1029,7 @@ class MarketplaceRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-        }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
 
     override suspend fun updateSellerProfile(

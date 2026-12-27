@@ -91,6 +91,13 @@ data class CategorySelection(
     fun formatBreadcrumb(separator: String = " › ", countryCode: String? = null): String =
         MarketplaceCategories.formatBreadcrumb(level1, level2, level3, level4, separator, countryCode)
 
+    fun segments(countryCode: String? = null): List<String> = buildList {
+        if (level1.isNotBlank()) add(MarketplaceCategories.displayNameForLevel1(level1, countryCode))
+        if (level1.isNotBlank() && level2.isNotBlank()) add(MarketplaceCategories.displayNameForLevel2(level1, level2, countryCode))
+        if (level1.isNotBlank() && level2.isNotBlank() && level3.isNotBlank()) add(MarketplaceCategories.displayNameForLevel3(level1, level2, level3, countryCode))
+        if (level1.isNotBlank() && level2.isNotBlank() && level3.isNotBlank() && level4.isNotBlank()) add(MarketplaceCategories.displayNameForLevel4(level1, level2, level3, level4, countryCode))
+    }
+
     companion object {
         fun fromAttributes(attributes: Map<String, String>): CategorySelection =
             MarketplaceCategories.fromAttributes(attributes)

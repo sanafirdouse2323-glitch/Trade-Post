@@ -188,7 +188,8 @@ fun ListingDetailScreen(
     onToggleFollowSeller: (() -> Unit)? = null,
     onSendMeetupCheckIn: ((order: EscrowOrder, message: String) -> Unit)? = null,
     onRenewListing: (() -> Unit)? = null,
-    sellerReviews: List<com.example.model.ProfileReview> = emptyList()
+    sellerReviews: List<com.example.model.ProfileReview> = emptyList(),
+    onCategoryPathJump: ((l1: String, l2: String?, l3: String?, l4: String?) -> Unit)? = null
 ) {
     var showInquiryDialog by remember { mutableStateOf(false) }
     var includeOfferInitially by remember { mutableStateOf(false) }
@@ -813,11 +814,16 @@ fun ListingDetailScreen(
                     }
 
                     if (!listing.categorySelection.isEmpty) {
-                        Text(
-                            text = listing.categoryBreadcrumb,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
+                        com.example.ui.components.CategoryBreadcrumbTrail(
+                            selection = listing.categorySelection,
+                            countryCode = listing.countryCode,
+                            onSegmentClick = { l1, l2, l3, l4 ->
+                                if (onCategoryPathJump != null) {
+                                    onCategoryPathJump(l1, l2, l3, l4)
+                                } else {
+                                    onSelectCategoryJump(listing.categoryEnum)
+                                }
+                            }
                         )
                     }
 

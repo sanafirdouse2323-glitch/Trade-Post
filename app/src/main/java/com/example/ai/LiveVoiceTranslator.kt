@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.speech.tts.TextToSpeech
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -131,7 +132,7 @@ class LiveVoiceTranslator(context: Context) {
             } finally {
                 runCatching { file?.delete() }
             }
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     fun cancelRecording() {

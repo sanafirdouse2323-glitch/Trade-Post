@@ -1,0 +1,50 @@
+<resources>
+    <string name="app_name">LocalTrust</string>
+    <string name="shortcut_post_short">نشر إعلان</string>
+    <string name="shortcut_post_long">نشر إعلان جديد</string>
+    <string name="shortcut_messages_short">الرسائل</string>
+    <string name="shortcut_messages_long">فتح محادثات البريد</string>
+    <string name="shortcut_saved_short">المحفوظة</string>
+    <string name="shortcut_saved_long">عرض الإعلانات المحفوظة</string>
+
+    <string name="nav_discover">استكشاف</string>
+    <string name="nav_businesses">المتاجر</string>
+    <string name="nav_messages">الرسائل</string>
+    <string name="nav_studio">الاستوديو</string>
+
+    <string name="fab_post_listing">نشر إعلان</string>
+    <string name="hub_open_desc">فتح المركز: الدليل، بطاقة الجامعة، الخريطة والإعلانات</string>
+    <string name="hub_close_desc">إغلاق المركز</string>
+    <string name="hub_how_it_works">كيف يعمل</string>
+    <string name="hub_campus_pass">بطاقة الجامعة</string>
+    <string name="hub_nearby_map">الخريطة القريبة</string>
+    <string name="hub_sponsor_ads">إعلانات الرعاة</string>
+
+    <string name="action_close">إغلاق</string>
+    <string name="camera_sheet_title">الكاميرا الموجهة ومسح البطاقات</string>
+    <string name="campus_pass_title">بطاقة سوق الجامعة</string>
+    <string name="campus_shortcut_wanted">مطلوب / بحث</string>
+    <string name="campus_shortcut_wanted_sub">طلبات الطلاب</string>
+    <string name="nearby_map_title">مستكشف الخريطة القريبة</string>
+
+    <string name="settings_title">الإعدادات</string>
+    <string name="settings_appearance_title">المظهر وإمكانية الوصول</string>
+    <string name="settings_notifications_title">الإشعارات وساعات الهدوء</string>
+    <string name="settings_browsing_title">التصفح وتوفير البيانات</string>
+    <string name="settings_privacy_title">الخصوصية والأمان والقانونية</string>
+    <string name="settings_storage_title">التخزين والحساب</string>
+    <string name="settings_app_language">لغة التطبيق</string>
+    <string name="settings_lang_system">النظام</string>
+    <string name="settings_launch_readiness_title">جاهزية الإطلاق</string>
+    <string name="settings_launch_readiness_subtitle">حالة الخادم والأمان والمتطلبات القانونية</string>
+
+    <string name="widget_description">تابع الإعلانات المحفوظة والرسائل غير المقروءة وانشر بسرعة.</string>
+    <string name="widget_count_zero">0</string>
+    <string name="widget_saved_label">محفوظة</string>
+    <string name="widget_unread_label">غير مقروءة</string>
+    <string name="widget_action_post">نشر</string>
+    <string name="widget_action_inbox">الرسائل</string>
+    <string name="widget_action_browse">تصفح</string>
+    <string name="messages_tablet_empty_title">اختر محادثة</string>
+    <string name="messages_tablet_empty_body">اختر أي محادثة لعرض الرسائل ومراجعة العروض أو تحديد نقطة لقاء آمنة.</string>
+</resources>

@@ -26,8 +26,11 @@
 # Keep @Keep-annotated classes & members intact
 -keep @androidx.annotation.Keep class * { *; }
 
-# Keep Room database entities/DAOs safe under R8 minification
--keep class com.example.data.local.** { *; }
+# Keep Room database entities/DAOs/converters safe while letting R8 shrink LocalMarketplaceRepository & helpers
+-keep class com.example.data.local.TradePostDatabase { *; }
+-keep class com.example.data.local.TradePostDao { *; }
+-keep class com.example.data.local.RoomTypeConverters { *; }
+-keep class com.example.data.local.*Entity { *; }
 -keep class * extends androidx.room.RoomDatabase
 
 # Preserve line numbers for clean release stack traces

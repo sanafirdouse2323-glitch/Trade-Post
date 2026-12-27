@@ -541,6 +541,10 @@ internal fun ListingDetailRoute(
             viewModel.selectCategory(category)
             onJumpToCategory(category)
         },
+        onCategoryPathJump = { l1, l2, l3, l4 ->
+            viewModel.jumpToCategoryPath(l1, l2, l3, l4)
+            onJumpToCategory(listing.categoryEnum)
+        },
         onSearchJump = { query ->
             viewModel.updateSearchQuery(query)
             onJumpToSearch(query)

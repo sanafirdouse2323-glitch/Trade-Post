@@ -1196,6 +1196,49 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun viewModel_jumpToCategoryPath_preservesRegionGpsAndSort_whileClearingTransientFilters() = runTest(testDispatcher) {
+        val repo = FakeMarketplaceDataSource()
+        val vm = MarketplaceViewModel(repo, "local_member", "Local Neighbor", computeDispatcher = testDispatcher, searchDebounceMs = 0L)
+
+        vm.selectCountry("DE")
+        vm.selectCity("Berlin")
+        vm.setGpsLocation(52.52, 13.405, "Mitte")
+        vm.updateFilterOptions(
+            maxPrice = 500.0,
+            onlyBusinessSellers = true,
+            onlySaved = true,
+            sortOption = SortOption.PRICE_LOW,
+            maxDistanceKm = 15.0,
+            minPrice = 10.0,
+            conditionFilter = "Good",
+            postedWithin = com.example.ui.state.PostedWithin.LAST_24H
+        )
+        vm.updateSearchQuery("espresso")
+        vm.toggleAttributeFilter("Brand", "Bosch")
+
+        vm.jumpToCategoryPath("Property", "Properties for Sale", "Houses", "Terrace / Link House")
+
+        val state = vm.filterState.value
+        assertEquals("Property", state.selectedCategoryL1)
+        assertEquals("Properties for Sale", state.selectedCategoryL2)
+        assertEquals("Houses", state.selectedCategoryL3)
+        assertEquals("Terrace / Link House", state.selectedCategoryL4)
+        assertEquals("", state.query)
+        assertTrue(state.attributeFilters.isEmpty())
+        assertEquals(null, state.minPrice)
+        assertEquals(null, state.maxPrice)
+        assertEquals(false, state.onlySaved)
+        assertEquals(false, state.onlyBusinessSellers)
+        // Region, GPS, distance, and sort stay intact
+        assertEquals("DE", state.selectedCountryCode)
+        assertEquals("Berlin", state.selectedCity)
+        assertEquals(52.52, state.userLatitude!!, 0.0001)
+        assertEquals(13.405, state.userLongitude!!, 0.0001)
+        assertEquals(15.0, state.maxDistanceKm!!, 0.0001)
+        assertEquals(SortOption.PRICE_LOW, state.sortOption)
+    }
+
+    @Test
     fun aiCapabilitiesJsonParser_parsesDeepResearchPlanAndDeduplicatesSources() {
         val planRaw = """
             ```json

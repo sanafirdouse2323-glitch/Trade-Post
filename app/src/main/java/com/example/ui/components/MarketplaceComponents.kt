@@ -857,15 +857,11 @@ fun ListingCard(
         if (!hasPhoto) null
         else {
             val raw = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first())
-            if (dataSaverEnabled) {
-                ImageRequest.Builder(context)
-                    .data(raw)
-                    .size(360)
-                    .allowRgb565(true)
-                    .build()
-            } else {
-                raw
-            }
+            ImageRequest.Builder(context)
+                .data(raw)
+                .size(if (dataSaverEnabled) 360 else 540)
+                .allowRgb565(dataSaverEnabled)
+                .build()
         }
     }
 
@@ -1126,6 +1122,31 @@ fun ListingCard(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Line 0: Crisp Category › Subcategory › Sub-subcategory path (compact, single line)
+                if (!listing.categorySelection.isEmpty) {
+                    val catTint = categoryTint(listing.categoryEnum)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("listing_card_category_path_${listing.id}")
+                    ) {
+                        Icon(
+                            imageVector = categoryIcon(listing.categoryEnum),
+                            contentDescription = null,
+                            tint = catTint,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = listing.categoryBreadcrumb,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = catTint,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -1535,15 +1556,11 @@ fun ListingGridCard(
         if (!hasPhoto) null
         else {
             val raw = MediaPickerUtils.decodeDisplayModel(listing.photoUrls.first())
-            if (dataSaverEnabled) {
-                ImageRequest.Builder(context)
-                    .data(raw)
-                    .size(300)
-                    .allowRgb565(true)
-                    .build()
-            } else {
-                raw
-            }
+            ImageRequest.Builder(context)
+                .data(raw)
+                .size(if (dataSaverEnabled) 300 else 420)
+                .allowRgb565(dataSaverEnabled)
+                .build()
         }
     }
     val bookmarkScale by animateFloatAsState(
@@ -1700,6 +1717,24 @@ fun ListingGridCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isCompact) 7.dp else 9.dp)
             ) {
+                if (!listing.categorySelection.isEmpty) {
+                    val compactPath = remember(listing.categorySelection, listing.countryCode) {
+                        val parts = listing.categorySelection.segments(listing.countryCode.takeIf { it.isNotBlank() })
+                        if (parts.size >= 2) parts.takeLast(2).joinToString(" › ")
+                        else parts.joinToString(" › ")
+                    }
+                    if (compactPath.isNotBlank()) {
+                        Text(
+                            text = compactPath,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = categoryTint(listing.categoryEnum),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("listing_grid_category_path_${listing.id}")
+                        )
+                    }
+                }
                 Text(
                     text = listing.title,
                     style = MaterialTheme.typography.titleSmall,

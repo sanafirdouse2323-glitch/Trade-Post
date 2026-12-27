@@ -40,9 +40,6 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.automirrored.filled.FactCheck
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.automirrored.filled.FactCheck
-import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,20 +75,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.R
 import com.example.ai.TradePostImageLoader
 import com.example.model.CardDensity
 import com.example.model.DiscoverLayoutMode
 import com.example.model.DistanceUnit
-import com.example.model.EuComplianceContent
 import com.example.model.EuPolicySection
+import com.example.model.LaunchReadinessInspector
 import com.example.model.NotificationPrefs
-import com.example.model.RegionalComplianceRegistry
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.SortOption
 import com.example.ui.theme.ThemeMode
-import com.google.firebase.FirebaseApp
+import android.app.LocaleManager
+import android.os.LocaleList
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
@@ -155,7 +151,7 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings", fontWeight = FontWeight.Bold) },
+                title = { Text(stringResource(R.string.settings_title), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -190,7 +186,7 @@ fun SettingsScreen(
             item(key = "settings_appearance") {
                 SettingsSectionCard(
                     icon = Icons.Filled.Palette,
-                    title = "Appearance & Accessibility",
+                    title = stringResource(R.string.settings_appearance_title),
                     subtitle = "Theme, wallpaper colors, spacing & tactile feedback"
                 ) {
                     Text(
@@ -281,6 +277,66 @@ fun SettingsScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                    val supportsPerAppLocale = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    val currentAppLangTag = remember(context) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            context.getSystemService(LocaleManager::class.java)
+                                ?.applicationLocales
+                                ?.takeIf { !it.isEmpty }
+                                ?.get(0)
+                                ?.language
+                                .orEmpty()
+                        } else {
+                            ""
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_app_language),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (supportsPerAppLocale) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = currentAppLangTag.isBlank(),
+                                onClick = {
+                                    haptics.tick()
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        context.getSystemService(LocaleManager::class.java)?.applicationLocales =
+                                            LocaleList.getEmptyLocaleList()
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.settings_lang_system)) },
+                                modifier = Modifier.testTag("settings_lang_system")
+                            )
+                            LaunchReadinessInspector.SUPPORTED_LOCALES.forEach { (code, label) ->
+                                FilterChip(
+                                    selected = currentAppLangTag.equals(code, ignoreCase = true),
+                                    onClick = {
+                                        haptics.tick()
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            context.getSystemService(LocaleManager::class.java)?.applicationLocales =
+                                                LocaleList.forLanguageTags(code)
+                                        }
+                                    },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("settings_lang_$code")
+                                )
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Follows device language (per-app language switcher requires Android 13+). Supports ${LaunchReadinessInspector.SUPPORTED_LOCALES.joinToString(", ") { it.first.uppercase(Locale.US) }}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                     SettingsSwitchRow(
                         title = "Haptic Feedback",
                         subtitle = "Subtle tactile ticks when saving, filtering, or verifying PINs.",
@@ -315,7 +371,7 @@ fun SettingsScreen(
             item(key = "settings_notifications") {
                 SettingsSectionCard(
                     icon = Icons.Filled.NotificationsActive,
-                    title = "Notifications & Quiet Hours",
+                    title = stringResource(R.string.settings_notifications_title),
                     subtitle = "${notificationPrefs.enabledTopicsCount} of 6 alert topics enabled"
                 ) {
                     SettingsSwitchRow(
@@ -457,7 +513,7 @@ fun SettingsScreen(
             item(key = "settings_browsing") {
                 SettingsSectionCard(
                     icon = Icons.Filled.Tune,
-                    title = "Browsing & Data Saver",
+                    title = stringResource(R.string.settings_browsing_title),
                     subtitle = "Default feed sort, distance units & image bandwidth"
                 ) {
                     Text(
@@ -529,7 +585,7 @@ fun SettingsScreen(
                             )
                         }
                         Slider(
-                            value = defaultRadiusKm.toFloat(),
+                            value = defaultRadiusKm.toFloat().coerceIn(0f, 80f),
                             onValueChange = { onChangeDefaultRadiusKm(it.roundToInt().toLong()) },
                             valueRange = 0f..80f,
                             steps = 15,
@@ -557,7 +613,7 @@ fun SettingsScreen(
             item(key = "settings_privacy_legal") {
                 SettingsSectionCard(
                     icon = Icons.Filled.Shield,
-                    title = "Privacy, Safety & Legal",
+                    title = stringResource(R.string.settings_privacy_title),
                     subtitle = if (blockedUsersCount > 0) "$blockedUsersCount blocked account(s)" else "Data controls, policies & billing terms"
                 ) {
                     SettingsLinkRow(
@@ -587,28 +643,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 4b. Launch Readiness Diagnostics (real live checks)
+            // 4b. Launch Readiness Diagnostics (single source of truth via LaunchReadinessInspector)
             item(key = "settings_launch_readiness") {
-                val firebaseConfigured = remember(context) {
-                    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
-                }
-                val pendingLegalTodos = remember {
-                    listOf(
-                        EuComplianceContent.OPERATOR_LEGAL_NAME,
-                        EuComplianceContent.OPERATOR_ADDRESS,
-                        EuComplianceContent.OPERATOR_REGISTRATION,
-                        EuComplianceContent.OPERATOR_VAT_ID,
-                        EuComplianceContent.OPERATOR_SUPPORT_EMAIL,
-                        EuComplianceContent.OPERATOR_DPO_EMAIL,
-                        EuComplianceContent.OPERATOR_DSA_EMAIL,
-                        EuComplianceContent.OPERATOR_SUPERVISORY_AUTHORITY,
-                        EuComplianceContent.OPERATOR_DSC_AUTHORITY,
-                        EuComplianceContent.OPERATOR_DISPUTE_BODY,
-                        EuComplianceContent.LEMON_SQUEEZY_STORE_URL,
-                        RegionalComplianceRegistry.SAFETY_EMAIL,
-                        RegionalComplianceRegistry.DMCA_AGENT_EMAIL,
-                        RegionalComplianceRegistry.GRIEVANCE_OFFICER
-                    ).count { it.contains("[TODO", ignoreCase = true) }
+                val snapshot = remember(context) {
+                    LaunchReadinessInspector.inspect(context)
                 }
                 SettingsSectionCard(
                     icon = Icons.AutoMirrored.Filled.FactCheck,
@@ -617,95 +655,38 @@ fun SettingsScreen(
                 ) {
                     ReadinessStatusRow(
                         label = "Cloud backend (Firebase)",
-                        detail = if (firebaseConfigured) "Connected" else "Offline Guest Mode (add google-services.json)",
-                        isReady = firebaseConfigured
+                        detail = if (snapshot.firebaseConfigured) "Connected" else "Offline Guest Mode (add google-services.json)",
+                        isReady = snapshot.firebaseConfigured
                     )
                     ReadinessStatusRow(
                         label = "App Check protection",
-                        detail = if (BuildConfig.DEBUG) "Debug token build (debugImplementation)" else "Release reCAPTCHA provider",
-                        isReady = !BuildConfig.DEBUG
+                        detail = if (snapshot.isDebugBuild) "Debug token build (debugImplementation)" else "Release reCAPTCHA provider",
+                        isReady = !snapshot.isDebugBuild
                     )
                     ReadinessStatusRow(
                         label = "Operator legal fields",
-                        detail = if (pendingLegalTodos == 0) "All operator fields filled" else "$pendingLegalTodos [TODO] operator field(s) remaining",
-                        isReady = pendingLegalTodos == 0
+                        detail = if (snapshot.pendingOperatorTodos == 0) {
+                            "All operator fields filled"
+                        } else {
+                            "${snapshot.pendingOperatorTodos} [TODO] operator field(s) remaining"
+                        },
+                        isReady = snapshot.pendingOperatorTodos == 0
                     )
                     ReadinessStatusRow(
                         label = "Core UI languages",
-                        detail = "English, Deutsch, Français, Español, हिन्दी",
-                        isReady = true
+                        detail = LaunchReadinessInspector.SUPPORTED_LOCALES.joinToString(", ") { it.second },
+                        isReady = snapshot.supportedLanguageCodes.size >= 6
                     )
                     ReadinessStatusRow(
                         label = "Guided CameraX capture",
-                        detail = "Available with Photo Picker fallback",
+                        detail = if (snapshot.hasDeviceCamera) {
+                            "Camera detected · Photo Picker fallback ready"
+                        } else {
+                            "No camera detected · using zero-permission Photo Picker"
+                        },
                         isReady = true
                     )
-                    if (pendingLegalTodos > 0) {
-                        SettingsLinkRow(
-                            icon = Icons.Filled.Gavel,
-                            title = "Review Legal Launch Checklist",
-                            subtitle = "See remaining fields before Play Store release",
-                            onClick = { onOpenEuCompliance(EuPolicySection.LAUNCH_CHECKLIST) },
-                            testTag = "settings_readiness_checklist_link"
-                        )
-                    }
-                }
-            }
-
-            // 4b. Launch Readiness Diagnostics (real live checks)
-            item(key = "settings_launch_readiness") {
-                val firebaseConfigured = remember(context) {
-                    runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
-                }
-                val pendingLegalTodos = remember {
-                    listOf(
-                        EuComplianceContent.OPERATOR_LEGAL_NAME,
-                        EuComplianceContent.OPERATOR_ADDRESS,
-                        EuComplianceContent.OPERATOR_REGISTRATION,
-                        EuComplianceContent.OPERATOR_VAT_ID,
-                        EuComplianceContent.OPERATOR_SUPPORT_EMAIL,
-                        EuComplianceContent.OPERATOR_DPO_EMAIL,
-                        EuComplianceContent.OPERATOR_DSA_EMAIL,
-                        EuComplianceContent.OPERATOR_SUPERVISORY_AUTHORITY,
-                        EuComplianceContent.OPERATOR_DSC_AUTHORITY,
-                        EuComplianceContent.OPERATOR_DISPUTE_BODY,
-                        EuComplianceContent.LEMON_SQUEEZY_STORE_URL,
-                        RegionalComplianceRegistry.SAFETY_EMAIL,
-                        RegionalComplianceRegistry.DMCA_AGENT_EMAIL,
-                        RegionalComplianceRegistry.GRIEVANCE_OFFICER
-                    ).count { it.contains("[TODO", ignoreCase = true) }
-                }
-                SettingsSectionCard(
-                    icon = Icons.AutoMirrored.Filled.FactCheck,
-                    title = stringResource(R.string.settings_launch_readiness_title),
-                    subtitle = stringResource(R.string.settings_launch_readiness_subtitle)
-                ) {
-                    ReadinessStatusRow(
-                        label = "Cloud backend (Firebase)",
-                        detail = if (firebaseConfigured) "Connected" else "Offline Guest Mode (add google-services.json)",
-                        isReady = firebaseConfigured
-                    )
-                    ReadinessStatusRow(
-                        label = "App Check protection",
-                        detail = if (BuildConfig.DEBUG) "Debug token build (debugImplementation)" else "Release reCAPTCHA provider",
-                        isReady = !BuildConfig.DEBUG
-                    )
-                    ReadinessStatusRow(
-                        label = "Operator legal fields",
-                        detail = if (pendingLegalTodos == 0) "All operator fields filled" else "$pendingLegalTodos [TODO] operator field(s) remaining",
-                        isReady = pendingLegalTodos == 0
-                    )
-                    ReadinessStatusRow(
-                        label = "Core UI languages",
-                        detail = "English, Deutsch, Français, Español, हिन्दी",
-                        isReady = true
-                    )
-                    ReadinessStatusRow(
-                        label = "Guided CameraX capture",
-                        detail = "Available with Photo Picker fallback",
-                        isReady = true
-                    )
-                    if (pendingLegalTodos > 0) {
+                    if (snapshot.pendingOperatorTodos > 0) {
                         SettingsLinkRow(
                             icon = Icons.Filled.Gavel,
                             title = "Review Legal Launch Checklist",
@@ -721,7 +702,7 @@ fun SettingsScreen(
             item(key = "settings_storage_account") {
                 SettingsSectionCard(
                     icon = Icons.Filled.Storage,
-                    title = "Storage & Account",
+                    title = stringResource(R.string.settings_storage_title),
                     subtitle = "Image cache & account sync controls"
                 ) {
                     Row(
@@ -1045,30 +1026,6 @@ private fun HourStepperChip(
             IconButton(onClick = { onStep(1) }) {
                 Icon(Icons.Filled.Add, contentDescription = "Increase $label hour", modifier = Modifier.size(16.dp))
             }
-        }
-    }
-}
-
-@Composable
-private fun ReadinessStatusRow(
-    label: String,
-    detail: String,
-    isReady: Boolean
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(
-            imageVector = if (isReady) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber,
-            contentDescription = if (isReady) "Ready" else "Action needed",
-            tint = if (isReady) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.size(18.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

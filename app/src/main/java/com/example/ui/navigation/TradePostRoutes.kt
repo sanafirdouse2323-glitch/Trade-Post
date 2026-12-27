@@ -254,7 +254,8 @@ internal fun MessagesRoute(
     cloudAuthError: String?,
     onSignInWithGoogleClick: () -> Unit,
     onNavigateSingleTop: (String) -> Unit,
-    onNavigateDiscover: () -> Unit
+    onNavigateDiscover: () -> Unit,
+    onSelectConversation: ((String) -> Unit)? = null
 ) {
     val conversationsState by viewModel.conversationsState.collectAsStateWithLifecycle()
     val activeListingsState by viewModel.activeListingsState.collectAsStateWithLifecycle()
@@ -272,7 +273,11 @@ internal fun MessagesRoute(
         conversationsState = conversationsState,
         currentUserId = currentUserId,
         onConversationClick = { conv ->
-            onNavigateSingleTop(TradePostDestinations.chat(conv.id))
+            if (onSelectConversation != null) {
+                onSelectConversation(conv.id)
+            } else {
+                onNavigateSingleTop(TradePostDestinations.chat(conv.id))
+            }
         },
         sellersById = allSellersMap,
         availableListings = allActive,
@@ -283,7 +288,11 @@ internal fun MessagesRoute(
         onSignInWithGoogleClick = onSignInWithGoogleClick,
         onStartListingChat = { listing, msg, offer ->
             viewModel.startInquiry(listing, msg, offer) { convId ->
-                onNavigateSingleTop(TradePostDestinations.chat(convId))
+                if (onSelectConversation != null) {
+                    onSelectConversation(convId)
+                } else {
+                    onNavigateSingleTop(TradePostDestinations.chat(convId))
+                }
             }
         },
         onBrowseDiscoverClick = onNavigateDiscover,

@@ -63,10 +63,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.ai.MediaPickerUtils
 import com.example.location.MapsLauncher
 import com.example.model.Listing
@@ -137,7 +139,50 @@ internal fun computeNearbyMapPins(
             )
         }
     }
-    return computed.take(48)
+    val capped = computed.take(48).toMutableList()
+    // Deterministic 2-pass overlap repulsion so co-located pins stay individually tappable
+    val minSeparation = 0.11f
+    val maxPlotRadius = 0.88f
+    repeat(2) {
+        for (i in capped.indices) {
+            for (j in i + 1 until capped.size) {
+                val a = capped[i]
+                val b = capped[j]
+                var dx = b.relX - a.relX
+                var dy = b.relY - a.relY
+                val dist = hypot2(dx, dy)
+                if (dist < minSeparation) {
+                    if (dist < 0.001f) {
+                        val angle = ((i * 53 + j * 97) % 360) * (PI / 180.0)
+                        dx = cos(angle).toFloat()
+                        dy = sin(angle).toFloat()
+                    } else {
+                        dx /= dist
+                        dy /= dist
+                    }
+                    val push = (minSeparation - dist) * 0.55f
+                    var ax = a.relX - dx * push
+                    var ay = a.relY - dy * push
+                    var bx = b.relX + dx * push
+                    var by = b.relY + dy * push
+
+                    val ra = hypot2(ax, ay)
+                    if (ra > maxPlotRadius) {
+                        ax = ax / ra * maxPlotRadius
+                        ay = ay / ra * maxPlotRadius
+                    }
+                    val rb = hypot2(bx, by)
+                    if (rb > maxPlotRadius) {
+                        bx = bx / rb * maxPlotRadius
+                        by = by / rb * maxPlotRadius
+                    }
+                    capped[i] = a.copy(relX = ax, relY = ay)
+                    capped[j] = b.copy(relX = bx, relY = by)
+                }
+            }
+        }
+    }
+    return capped
 }
 
 private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -171,10 +216,24 @@ fun NearbyExplorerMapSheet(
     val useMiles = distanceUnit.equals("mi", ignoreCase = true)
     val radiusChoices = remember { listOf<Int?>(2, 5, 10, null) }
     var selectedRadiusKm by rememberSaveable { mutableStateOf<Int?>(null) }
+    var selectedSafeZone by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val pins = remember(listings, centerLat, centerLon, selectedRadiusKm) {
+    val safeZones = remember(listings) {
+        listings.mapNotNull { it.safeZoneName.trim().takeIf(String::isNotBlank) }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .take(5)
+    }
+    val filteredListings = remember(listings, selectedSafeZone) {
+        val zone = selectedSafeZone
+        if (zone.isNullOrBlank()) listings
+        else listings.filter { it.safeZoneName.trim().equals(zone, ignoreCase = true) }
+    }
+    val pins = remember(filteredListings, centerLat, centerLon, selectedRadiusKm) {
         computeNearbyMapPins(
-            listings = listings,
+            listings = filteredListings,
             centerLat = centerLat,
             centerLon = centerLon,
             maxRadiusKm = selectedRadiusKm?.toDouble()
@@ -187,14 +246,6 @@ fun NearbyExplorerMapSheet(
         pins.firstOrNull { it.listing.id == selectedPinId } ?: pins.firstOrNull()
     }
     val hasAnyRealCoords = remember(pins) { pins.any { !it.isApproximateFallback } }
-    val safeZones = remember(listings) {
-        listings.mapNotNull { it.safeZoneName.trim().takeIf(String::isNotBlank) }
-            .groupingBy { it }
-            .eachCount()
-            .entries
-            .sortedByDescending { it.value }
-            .take(5)
-    }
 
     val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLow
     val ringStroke = MaterialTheme.colorScheme.outlineVariant
@@ -241,7 +292,7 @@ fun NearbyExplorerMapSheet(
                     }
                     Column {
                         Text(
-                            text = "Nearby Map Explorer",
+                            text = stringResource(R.string.nearby_map_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -582,28 +633,28 @@ fun NearbyExplorerMapSheet(
                 }
             }
 
-            // Quick switch list of pins + Safe-Meetup Zones
+            // Quick switch list of pins + interactive Safe-Meetup Zone filter
             if (safeZones.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Popular Safe-Meetup Zones",
+                        text = "Filter by Safe-Meetup Zone",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         safeZones.forEach { (zone, count) ->
+                            val isSelected = selectedSafeZone.equals(zone, ignoreCase = true)
                             FilterChip(
-                                selected = selectedPin?.listing?.safeZoneName == zone,
+                                selected = isSelected,
                                 onClick = {
                                     haptics.tick()
-                                    pins.firstOrNull { it.listing.safeZoneName == zone }?.let {
-                                        selectedPinId = it.listing.id
-                                    }
+                                    selectedSafeZone = if (isSelected) null else zone
                                 },
                                 leadingIcon = {
                                     Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(14.dp))
                                 },
-                                label = { Text("$zone ($count)", style = MaterialTheme.typography.labelSmall) }
+                                label = { Text("$zone ($count)", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("nearby_map_zone_${zone.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}")
                             )
                         }
                     }

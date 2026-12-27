@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.CharcoalInk
 
 /**
  * Lightweight pure-Kotlin Byte-mode QR Code encoder (Versions 1..6, Error Correction Level L, Mask 0)
@@ -278,7 +279,7 @@ object QrCodeEncoder {
 fun QrCodeImage(
     content: String,
     modifier: Modifier = Modifier,
-    darkColor: Color = Color(0xFF1C1917),
+    darkColor: Color = CharcoalInk,
     lightColor: Color = Color.White,
     description: String = "Scannable listing QR code"
 ) {

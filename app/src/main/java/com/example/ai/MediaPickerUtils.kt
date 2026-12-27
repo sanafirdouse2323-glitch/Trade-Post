@@ -245,7 +245,7 @@ object MediaPickerUtils {
                 bytes.size,
                 BitmapFactory.Options().apply { inSampleSize = sampleSize }
             )
-        }.getOrNull()
+        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
     }
 
     /**

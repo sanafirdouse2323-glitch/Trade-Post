@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -133,6 +134,7 @@ import com.example.ui.state.UiState
 import com.example.ui.theme.LocalAiAccentColors
 import com.example.ui.theme.LocalReducedMotion
 import com.example.util.NetworkMonitor
+import com.example.widget.LocalTrustWidgetProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import java.util.Calendar
 import kotlinx.coroutines.launch
@@ -193,7 +195,7 @@ fun TradePostApp(
                     currentUserId = currentUserId,
                     currentUserDisplayName = currentUserDisplayName,
                     guestMigrator = migrator,
-                    preferencesStore = UserPreferencesStore(app),
+                    preferencesStore = UserPreferencesStore.getInstance(app),
                     publicAdvertisingRepository = cloudAdvertisingRepository,
                     deviceCountryDetector = { LocationHelper.detectCurrentCountry(app) }
                 )
@@ -241,9 +243,26 @@ fun TradePostApp(
     val distanceUnit by viewModel.distanceUnit.collectAsStateWithLifecycle()
     val availableCampuses by viewModel.availableCampuses.collectAsStateWithLifecycle()
     val liveAdvertisingState by viewModel.liveAdvertisingCampaignsState.collectAsStateWithLifecycle()
+    val savedListingsState by viewModel.savedListingsState.collectAsStateWithLifecycle()
+    val savedListingIds by viewModel.savedListingIds.collectAsStateWithLifecycle()
     val isAdmin by viewModel.isAdmin.collectAsStateWithLifecycle()
+    var selectedTabletConversationId by remember(currentUserId, isCloudSignedIn) { mutableStateOf<String?>(null) }
     var isSigningInToCloud by remember(isCloudSignedIn) { mutableStateOf(false) }
     var cloudAuthError by remember(isCloudSignedIn) { mutableStateOf<String?>(null) }
+
+    val widgetAreaLabel = filterState.selectedCity?.takeIf { it.isNotBlank() }
+        ?: mySellerProfile?.city?.takeIf { it.isNotBlank() }
+        ?: ""
+    val widgetDataReady = savedListingsState is UiState.Success && conversationsState is UiState.Success
+    LaunchedEffect(widgetDataReady, savedListingIds.size, totalUnreadMessagesCount, widgetAreaLabel) {
+        if (!widgetDataReady) return@LaunchedEffect
+        LocalTrustWidgetProvider.updateSnapshot(
+            context = context,
+            savedCount = savedListingIds.size,
+            unreadCount = totalUnreadMessagesCount,
+            areaLabel = widgetAreaLabel
+        )
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -411,6 +430,7 @@ fun TradePostApp(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 600.dp
+        val useSplitPane = maxWidth >= 840.dp
 
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -698,16 +718,86 @@ fun TradePostApp(
                     }
 
                     composable(TradePostDestinations.MESSAGES) {
-                        MessagesRoute(
-                            viewModel = viewModel,
-                            currentUserId = currentUserId,
-                            isCloudSignedIn = isCloudSignedIn,
-                            isSigningInToCloud = isSigningInToCloud,
-                            cloudAuthError = cloudAuthError,
-                            onSignInWithGoogleClick = ::triggerGoogleSignIn,
-                            onNavigateSingleTop = ::navigateSingleTop,
-                            onNavigateDiscover = { navigateToTopTab(TradePostDestinations.DISCOVER) }
-                        )
+                        if (useSplitPane) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(380.dp)
+                                        .fillMaxHeight()
+                                ) {
+                                    MessagesRoute(
+                                        viewModel = viewModel,
+                                        currentUserId = currentUserId,
+                                        isCloudSignedIn = isCloudSignedIn,
+                                        isSigningInToCloud = isSigningInToCloud,
+                                        cloudAuthError = cloudAuthError,
+                                        onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                                        onNavigateSingleTop = ::navigateSingleTop,
+                                        onNavigateDiscover = { navigateToTopTab(TradePostDestinations.DISCOVER) },
+                                        onSelectConversation = { convId -> selectedTabletConversationId = convId }
+                                    )
+                                }
+                                VerticalDivider(
+                                    thickness = 0.5.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
+                                    val activeConvId = selectedTabletConversationId
+                                    if (activeConvId != null) {
+                                        ChatRoute(
+                                            conversationId = activeConvId,
+                                            viewModel = viewModel,
+                                            aiViewModel = aiViewModel,
+                                            currentUserId = currentUserId,
+                                            isCloudSignedIn = isCloudSignedIn,
+                                            isSigningInToCloud = isSigningInToCloud,
+                                            onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                                            onBack = { selectedTabletConversationId = null },
+                                            onNavigateSingleTop = ::navigateSingleTop
+                                        )
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Chat,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(44.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.messages_tablet_empty_title),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.messages_tablet_empty_body),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            MessagesRoute(
+                                viewModel = viewModel,
+                                currentUserId = currentUserId,
+                                isCloudSignedIn = isCloudSignedIn,
+                                isSigningInToCloud = isSigningInToCloud,
+                                cloudAuthError = cloudAuthError,
+                                onSignInWithGoogleClick = ::triggerGoogleSignIn,
+                                onNavigateSingleTop = ::navigateSingleTop,
+                                onNavigateDiscover = { navigateToTopTab(TradePostDestinations.DISCOVER) }
+                            )
+                        }
                     }
 
                     composable(TradePostDestinations.STUDIO) {

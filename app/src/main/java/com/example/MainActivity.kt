@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
-            val prefsStore = remember(context) { UserPreferencesStore(context) }
+            val prefsStore = remember(context) { UserPreferencesStore.getInstance(context) }
             val prefs by prefsStore.preferencesFlow.collectAsStateWithLifecycle(initialValue = PersistedUserPrefs())
             val themeMode = ThemeMode.fromStored(prefs.themeModeName)
             val useDark = when (themeMode) {
@@ -85,6 +85,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        TradePostImageLoader.trimMemory(this, level)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

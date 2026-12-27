@@ -24,12 +24,32 @@
 
     <!-- Common labels & guided camera -->
     <string name="action_close">Close</string>
-    <string name="action_apply">Apply</string>
-    <string name="action_cancel">Cancel</string>
-    <string name="action_find">Find</string>
     <string name="camera_sheet_title">Guided Camera &amp; Tag Scan</string>
+    <string name="campus_pass_title">Campus Marketplace Pass</string>
     <string name="campus_shortcut_wanted">Wanted / ISO</string>
     <string name="campus_shortcut_wanted_sub">Student requests</string>
+    <string name="nearby_map_title">Nearby Map Explorer</string>
+
+    <!-- Settings sections -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_appearance_title">Appearance &amp; Accessibility</string>
+    <string name="settings_notifications_title">Notifications &amp; Quiet Hours</string>
+    <string name="settings_browsing_title">Browsing &amp; Data Saver</string>
+    <string name="settings_privacy_title">Privacy, Safety &amp; Legal</string>
+    <string name="settings_storage_title">Storage &amp; Account</string>
+    <string name="settings_app_language">App language</string>
+    <string name="settings_lang_system">System</string>
     <string name="settings_launch_readiness_title">Launch Readiness</string>
     <string name="settings_launch_readiness_subtitle">Live build, backend &amp; legal checklist status</string>
+
+    <!-- Home-screen widget -->
+    <string name="widget_description">Track saved listings, unread chats, and jump straight to posting.</string>
+    <string name="widget_count_zero">0</string>
+    <string name="widget_saved_label">Saved</string>
+    <string name="widget_unread_label">Unread</string>
+    <string name="widget_action_post">Post</string>
+    <string name="widget_action_inbox">Inbox</string>
+    <string name="widget_action_browse">Browse</string>
+    <string name="messages_tablet_empty_title">Select a conversation</string>
+    <string name="messages_tablet_empty_body">Choose any chat on the left to read messages, compare offers, or schedule a Safe Meetup.</string>
 </resources>

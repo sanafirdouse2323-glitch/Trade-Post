@@ -800,7 +800,6 @@ internal fun ChatMessageBubbleItem(
                 )
             }
         } else if (isBuyer && !isMine && offerVal != null && isServiceListing &&
-            listing != null &&
             listing.effectiveStatusEnum() == ListingStatus.ACTIVE
         ) {
             val formattedQuoteAction = MarketplaceRegions.formatCurrencyAmount(

@@ -38,7 +38,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
@@ -1159,7 +1159,7 @@ fun DiscoverScreen(
                                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.Filled.CompareArrows,
+                                                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                                                     contentDescription = if (compareModeActive) "Exit compare mode" else "Compare listings",
                                                     tint = if (compareModeActive) aiColors.accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(16.dp)
@@ -1441,7 +1441,7 @@ fun DiscoverScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.CompareArrows,
+                        imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                         contentDescription = null,
                         tint = aiColors.accent,
                         modifier = Modifier.size(20.dp)

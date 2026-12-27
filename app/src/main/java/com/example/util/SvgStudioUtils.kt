@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.ui.theme.SvgCanvasSlate
+import com.example.ui.theme.SvgFallbackTeal
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.File
@@ -376,7 +378,7 @@ object SvgStudioUtils {
             .replace("'", "&apos;")
 }
 
-private fun parseColorSafe(hex: String, fallback: Color = Color(0xFF0F766E)): Color =
+private fun parseColorSafe(hex: String, fallback: Color = SvgFallbackTeal): Color =
     runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(fallback)
 
 @Composable
@@ -403,7 +405,7 @@ fun SvgPreviewCanvas(
             .fillMaxWidth()
             .height(190.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1E293B))
+            .background(SvgCanvasSlate)
     ) {
         val scaleX = size.width / parsedSvg.viewBoxWidth.coerceAtLeast(1f)
         val scaleY = size.height / parsedSvg.viewBoxHeight.coerceAtLeast(1f)

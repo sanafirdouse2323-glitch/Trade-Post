@@ -21,12 +21,30 @@
     <string name="hub_sponsor_ads">प्रायोजित विज्ञापन</string>
 
     <string name="action_close">बंद करें</string>
-    <string name="action_apply">लागू करें</string>
-    <string name="action_cancel">रद्द करें</string>
-    <string name="action_find">खोजें</string>
     <string name="camera_sheet_title">गाइडेड कैमरा और टैग स्कैन</string>
+    <string name="campus_pass_title">कैंपस मार्केटप्लेस पास</string>
     <string name="campus_shortcut_wanted">चाहिए / ISO</string>
     <string name="campus_shortcut_wanted_sub">छात्र अनुरोध</string>
+    <string name="nearby_map_title">पास का मैप एक्सप्लोरर</string>
+
+    <string name="settings_title">सेटिंग्स</string>
+    <string name="settings_appearance_title">दिखावट और सुलभता</string>
+    <string name="settings_notifications_title">सूचनाएं और शांत समय</string>
+    <string name="settings_browsing_title">ब्राउज़िंग और डेटा सेवर</string>
+    <string name="settings_privacy_title">गोपनीयता, सुरक्षा और कानूनी</string>
+    <string name="settings_storage_title">स्टोरेज और खाता</string>
+    <string name="settings_app_language">ऐप भाषा</string>
+    <string name="settings_lang_system">सिस्टम</string>
     <string name="settings_launch_readiness_title">लॉन्च तैयारी</string>
     <string name="settings_launch_readiness_subtitle">बैकएंड, सुरक्षा और कानूनी स्थिति</string>
+
+    <string name="widget_description">सहेजी गई लिस्टिंग, अपठित संदेश और त्वरित पोस्टिंग।</string>
+    <string name="widget_count_zero">0</string>
+    <string name="widget_saved_label">सहेजे गए</string>
+    <string name="widget_unread_label">अपठित</string>
+    <string name="widget_action_post">पोस्ट</string>
+    <string name="widget_action_inbox">इनबॉक्स</string>
+    <string name="widget_action_browse">खोजें</string>
+    <string name="messages_tablet_empty_title">कोई चैट चुनें</string>
+    <string name="messages_tablet_empty_body">संदेश पढ़ने, ऑफ़र देखने या सुरक्षित मीटअप तय करने के लिए बाईं ओर से चैट चुनें।</string>
 </resources>

@@ -5,7 +5,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Category
@@ -65,6 +68,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -165,7 +170,11 @@ private fun <T> CategoryDropdownField(
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .clickable(enabled = enabled) { expanded = true }
+                    .clickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClickLabel = "Open $label picker"
+                    ) { expanded = true }
                     .then(if (fieldTestTag.isNotBlank()) Modifier.testTag(fieldTestTag) else Modifier)
             )
         }
@@ -414,16 +423,6 @@ fun CategoryFilterBar(
         else MarketplaceCategories.level4For(activeL1.name, selectedL2, selectedL3, countryCode)
     }
 
-    val summaryText = remember(activeL1, selectedL2, selectedL3, selectedL4, countryCode) {
-        if (activeL1 == null) "" else MarketplaceCategories.formatBreadcrumb(
-            level1 = activeL1.name,
-            level2 = selectedL2,
-            level3 = selectedL3,
-            level4 = selectedL4,
-            countryCode = countryCode.takeIf { it.isNotBlank() }
-        )
-    }
-
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -494,46 +493,101 @@ fun CategoryFilterBar(
             }
         }
 
-        // Active Category Path Pill (only shown after user selects a category)
+        // Interactive Tappable Category › Subcategory › Sub-subcategory › Type Path Bar
         AnimatedVisibility(
             visible = activeL1 != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
+            val l1Display = activeL1?.let {
+                MarketplaceCategories.displayNameForLevel1(it.name, countryCode)
+            }.orEmpty()
+            val l2Display = selectedL2?.takeIf { it.isNotBlank() }?.let {
+                MarketplaceCategories.displayNameForLevel2(activeL1?.name, it, countryCode)
+            }
+            val l3Display = selectedL3?.takeIf { it.isNotBlank() }?.let {
+                MarketplaceCategories.displayNameForLevel3(activeL1?.name, selectedL2, it, countryCode)
+            }
+            val l4Display = selectedL4?.takeIf { it.isNotBlank() }?.let {
+                MarketplaceCategories.displayNameForLevel4(activeL1?.name, selectedL2, selectedL3, it, countryCode)
+            }
+            val breadcrumbScroll = rememberScrollState()
+            LaunchedEffect(l1Display, l2Display, l3Display, l4Display) {
+                breadcrumbScroll.animateScrollTo(breadcrumbScroll.maxValue)
+            }
             Surface(
-                onClick = { showCategorySheet = true },
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .testTag("active_category_breadcrumb_bar")
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(breadcrumbScroll)
+                            .padding(vertical = 2.dp)
                     ) {
                         Icon(
                             imageVector = activeL1?.let { categoryLevel1Icon(it.id) } ?: Icons.Filled.Category,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .size(15.dp)
                         )
-                        Text(
-                            text = summaryText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                        BreadcrumbSegmentChip(
+                            label = l1Display,
+                            isCurrent = l2Display == null,
+                            onClick = {
+                                if (l2Display == null) showCategorySheet = true
+                                else onSelectPath(activeL1?.name, null, null, null)
+                            },
+                            testTag = "breadcrumb_segment_l1"
                         )
+                        if (l2Display != null) {
+                            BreadcrumbSeparator()
+                            BreadcrumbSegmentChip(
+                                label = l2Display,
+                                isCurrent = l3Display == null,
+                                onClick = {
+                                    if (l3Display == null) showCategorySheet = true
+                                    else onSelectPath(activeL1?.name, selectedL2, null, null)
+                                },
+                                testTag = "breadcrumb_segment_l2"
+                            )
+                        }
+                        if (l3Display != null) {
+                            BreadcrumbSeparator()
+                            BreadcrumbSegmentChip(
+                                label = l3Display,
+                                isCurrent = l4Display == null,
+                                onClick = {
+                                    if (l4Display == null) showCategorySheet = true
+                                    else onSelectPath(activeL1?.name, selectedL2, selectedL3, null)
+                                },
+                                testTag = "breadcrumb_segment_l3"
+                            )
+                        }
+                        if (l4Display != null) {
+                            BreadcrumbSeparator()
+                            BreadcrumbSegmentChip(
+                                label = l4Display,
+                                isCurrent = true,
+                                onClick = { showCategorySheet = true },
+                                testTag = "breadcrumb_segment_l4"
+                            )
+                        }
                     }
                     IconButton(
                         onClick = onClearCategory,
@@ -545,6 +599,81 @@ fun CategoryFilterBar(
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(16.dp)
                         )
+                    }
+                }
+            }
+        }
+
+        // Sleek 1-Row Quick Subcategory / Sub-Subcategory Drill-Down Strip
+        val nextLevelItems: List<Pair<String, String>> = remember(
+            activeL1?.name,
+            selectedL2,
+            selectedL3,
+            selectedL4,
+            level2Options,
+            level3Options,
+            level4Options,
+            countryCode
+        ) {
+            when {
+                activeL1 == null -> emptyList()
+                selectedL2.isNullOrBlank() -> level2Options.map { it.name to it.displayName(countryCode) }
+                selectedL3.isNullOrBlank() -> level3Options.map { it.name to it.displayName(countryCode) }
+                selectedL4.isNullOrBlank() -> {
+                    val l3Node = MarketplaceCategories.findLevel3(activeL1.name, selectedL2, selectedL3)
+                    level4Options.map { raw -> raw to (l3Node?.displayLevel4Name(raw, countryCode) ?: raw) }
+                }
+                else -> emptyList()
+            }
+        }
+        val nextLevelTag = when {
+            selectedL2.isNullOrBlank() -> "l2"
+            selectedL3.isNullOrBlank() -> "l3"
+            else -> "l4"
+        }
+        AnimatedVisibility(
+            visible = nextLevelItems.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(end = 8.dp),
+                modifier = Modifier.testTag("category_quick_sub_row")
+            ) {
+                items(nextLevelItems, key = { "${nextLevelTag}_${it.first}" }) { (rawName, displayLabel) ->
+                    Surface(
+                        onClick = {
+                            when (nextLevelTag) {
+                                "l2" -> onSelectL2(rawName)
+                                "l3" -> onSelectL3(rawName)
+                                else -> onSelectL4(rawName)
+                            }
+                        },
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.testTag("quick_sub_${nextLevelTag}_${rawName.toCatTagSlug()}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = displayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1176,9 +1305,9 @@ fun CategoryFormSelector(
             onClick = { showSheet = true },
             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
             shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
                 .testTag("form_category_picker_button")
         ) {
             Row(
@@ -1219,10 +1348,22 @@ fun CategoryFormSelector(
                         )
                     }
                 }
-                TextButton(onClick = { showSheet = true }) {
-                    Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Search")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Search",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -1392,3 +1533,124 @@ fun CategoryFormSelector(
         )
     }
 }
+
+@Composable
+internal fun BreadcrumbSeparator() {
+    Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        modifier = Modifier.size(14.dp)
+    )
+}
+
+@Composable
+internal fun BreadcrumbSegmentChip(
+    label: String,
+    isCurrent: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        color = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+/**
+ * Interactive Category › Subcategory › Sub-subcategory › Specific Type breadcrumb trail.
+ * Each level is individually tappable to jump straight to Discover filtered to that depth.
+ */
+@Composable
+fun CategoryBreadcrumbTrail(
+    selection: CategorySelection,
+    countryCode: String = "",
+    onSegmentClick: (l1: String, l2: String?, l3: String?, l4: String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (selection.isEmpty) return
+    val code = countryCode.takeIf { it.isNotBlank() }
+    val l1Label = MarketplaceCategories.displayNameForLevel1(selection.level1, code)
+    val l2Label = selection.level2.takeIf { it.isNotBlank() }?.let {
+        MarketplaceCategories.displayNameForLevel2(selection.level1, it, code)
+    }
+    val l3Label = selection.level3.takeIf { it.isNotBlank() }?.let {
+        MarketplaceCategories.displayNameForLevel3(selection.level1, selection.level2, it, code)
+    }
+    val l4Label = selection.level4.takeIf { it.isNotBlank() }?.let {
+        MarketplaceCategories.displayNameForLevel4(selection.level1, selection.level2, selection.level3, it, code)
+    }
+    val l1Node = MarketplaceCategories.findLevel1(selection.level1)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("detail_category_breadcrumb_trail")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                imageVector = l1Node?.let { categoryLevel1Icon(it.id) } ?: Icons.Filled.Category,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(15.dp)
+            )
+            BreadcrumbSegmentChip(
+                label = l1Label,
+                isCurrent = l2Label == null,
+                onClick = { onSegmentClick(selection.level1, null, null, null) },
+                testTag = "detail_breadcrumb_l1"
+            )
+            if (l2Label != null) {
+                BreadcrumbSeparator()
+                BreadcrumbSegmentChip(
+                    label = l2Label,
+                    isCurrent = l3Label == null,
+                    onClick = { onSegmentClick(selection.level1, selection.level2, null, null) },
+                    testTag = "detail_breadcrumb_l2"
+                )
+            }
+            if (l3Label != null) {
+                BreadcrumbSeparator()
+                BreadcrumbSegmentChip(
+                    label = l3Label,
+                    isCurrent = l4Label == null,
+                    onClick = { onSegmentClick(selection.level1, selection.level2, selection.level3, null) },
+                    testTag = "detail_breadcrumb_l3"
+                )
+            }
+            if (l4Label != null) {
+                BreadcrumbSeparator()
+                BreadcrumbSegmentChip(
+                    label = l4Label,
+                    isCurrent = true,
+                    onClick = { onSegmentClick(selection.level1, selection.level2, selection.level3, selection.level4) },
+                    testTag = "detail_breadcrumb_l4"
+                )
+            }
+        }
+    }
+}
+

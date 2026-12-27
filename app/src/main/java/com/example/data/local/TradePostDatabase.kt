@@ -247,7 +247,7 @@ data class ListingEntity(
     val price: Double,
     val previousPrice: Double? = null,
     val priceType: String,
-    val currencyCode: String = "USD",
+    val currencyCode: String = "EUR",
     val locationName: String,
     val countryCode: String = "",
     val countryName: String = "",

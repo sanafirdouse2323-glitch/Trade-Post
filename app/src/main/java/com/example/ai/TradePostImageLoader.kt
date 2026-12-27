@@ -1,5 +1,6 @@
 package com.example.ai
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.util.Base64
 import coil.Coil
@@ -17,7 +18,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.Buffer
 import java.io.File
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -38,18 +38,29 @@ object TradePostImageLoader {
             }
             .memoryCache {
                 MemoryCache.Builder(appContext)
-                    .maxSizePercent(0.22)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(appContext.cacheDir.resolve("coil_media_cache"))
-                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .maxSizeBytes(24L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
+            .crossfade(120)
             .build()
         Coil.setImageLoader(loader)
+    }
+
+    /** Releases Coil in-memory bitmaps under OS memory pressure without evicting disk cache. */
+    fun trimMemory(context: Context, level: Int) {
+        if (!initialized.get()) return
+        val appContext = context.applicationContext
+        val memoryCache = runCatching { Coil.imageLoader(appContext).memoryCache }.getOrNull() ?: return
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> memoryCache.clear()
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> memoryCache.trimMemory(level)
+        }
     }
 
     private const val DISK_CACHE_DIR_NAME = "coil_media_cache"
@@ -107,14 +118,26 @@ object TradePostImageLoader {
 private class Base64DataUriKeyer : Keyer<String> {
     override fun key(data: String, options: Options): String? {
         if (!data.startsWith("data:image", ignoreCase = true)) return null
-        val digest = MessageDigest.getInstance("SHA-256").digest(data.toByteArray(Charsets.UTF_8))
-        return buildString(digest.size * 2 + 10) {
-            append("duri_")
-            for (b in digest) {
-                append(((b.toInt() ushr 4) and 0xF).toString(16))
-                append((b.toInt() and 0xF).toString(16))
-            }
+        // O(1) zero-allocation 64-bit FNV-1a fingerprint sampled across head, middle, and tail
+        // so Coil never allocates megabytes or runs SHA-256 on the main thread during scroll.
+        val len = data.length
+        var hash = -0x340d631b7bdddcdbL
+        val prime = 0x100000001b3L
+        val headEnd = minOf(len, 64)
+        for (i in 0 until headEnd) {
+            hash = (hash xor data[i].code.toLong()) * prime
         }
+        val stride = maxOf(1, len / 64)
+        var i = headEnd
+        while (i < len) {
+            hash = (hash xor data[i].code.toLong()) * prime
+            i += stride
+        }
+        val tailStart = maxOf(0, len - 32)
+        for (j in tailStart until len) {
+            hash = (hash xor data[j].code.toLong()) * prime
+        }
+        return "duri_${len}_${java.lang.Long.toUnsignedString(hash, 16)}"
     }
 }
 

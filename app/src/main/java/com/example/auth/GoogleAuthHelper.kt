@@ -9,6 +9,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -30,6 +31,8 @@ private tailrec fun Context?.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+// Intentional dynamic lookup paired with res/raw/keep.xml so builds succeed even when
+// google-services.json does not define default_web_client_id.
 private fun resolveDefaultWebClientId(context: Context): String? =
     runCatching {
         val resId = context.resources.getIdentifier(
@@ -91,6 +94,9 @@ fun onGoogleSignInClicked(
             } else {
                 onAuthCancelled()
             }
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google credential available on device: ${e.message}")
+            onAuthError("No Google account found on this device. Add a Google account in device Settings or continue using LocalTrust locally.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -131,6 +137,13 @@ suspend fun reauthenticateWithGoogle(
         }
     } catch (e: GetCredentialCancellationException) {
         Result.failure(IllegalStateException("Google confirmation was cancelled. Account was not deleted.", e))
+    } catch (e: NoCredentialException) {
+        Result.failure(
+            IllegalStateException(
+                "No Google account found on this device. Add a Google account in device Settings and try again.",
+                e
+            )
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

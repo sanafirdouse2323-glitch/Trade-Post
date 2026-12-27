@@ -73,6 +73,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.ui.theme.ScannerLaserAmber
 import java.io.File
 
 enum class CameraGuideMode(
@@ -284,13 +285,24 @@ fun GuidedCameraScannerSheet(
                             {
                                 runCatching {
                                     val cameraProvider = providerFuture.get()
+                                    val selector = when {
+                                        cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
+                                            CameraSelector.DEFAULT_BACK_CAMERA
+                                        cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
+                                            CameraSelector.DEFAULT_FRONT_CAMERA
+                                        else -> null
+                                    }
+                                    if (selector == null) {
+                                        cameraError = "No camera found on this device. Use Gallery instead."
+                                        return@runCatching
+                                    }
                                     val preview = Preview.Builder().build().also {
                                         it.surfaceProvider = view.surfaceProvider
                                     }
                                     cameraProvider.unbindAll()
                                     cameraProvider.bindToLifecycle(
                                         lifecycleOwner,
-                                        CameraSelector.DEFAULT_BACK_CAMERA,
+                                        selector,
                                         preview,
                                         imageCapture
                                     )
@@ -302,6 +314,7 @@ fun GuidedCameraScannerSheet(
                         )
                     }
                     onDispose {
+                        isCapturing = false
                         runCatching {
                             if (providerFuture.isDone) {
                                 providerFuture.get().unbindAll()
@@ -366,7 +379,7 @@ fun GuidedCameraScannerSheet(
                         } else {
                             // Laser scan centerline for ISBN / spec tag
                             drawLine(
-                                color = Color(0xFFFFB74D),
+                                color = ScannerLaserAmber,
                                 start = Offset(left + 16f, top + rectH / 2f),
                                 end = Offset(left + rectW - 16f, top + rectH / 2f),
                                 strokeWidth = 3f
@@ -474,6 +487,7 @@ fun GuidedCameraScannerSheet(
 
                                         override fun onError(exception: ImageCaptureException) {
                                             isCapturing = false
+                                            runCatching { if (outputFile.exists()) outputFile.delete() }
                                             cameraError = exception.localizedMessage
                                                 ?: "Failed to capture photo. Try again or use Gallery."
                                         }

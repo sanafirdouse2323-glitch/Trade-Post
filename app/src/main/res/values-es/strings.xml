@@ -21,12 +21,30 @@
     <string name="hub_sponsor_ads">Patrocinados</string>
 
     <string name="action_close">Cerrar</string>
-    <string name="action_apply">Aplicar</string>
-    <string name="action_cancel">Cancelar</string>
-    <string name="action_find">Buscar</string>
     <string name="camera_sheet_title">Cámara guiada y Escáner</string>
+    <string name="campus_pass_title">Pase del Campus</string>
     <string name="campus_shortcut_wanted">Busco / ISO</string>
     <string name="campus_shortcut_wanted_sub">Solicitudes</string>
+    <string name="nearby_map_title">Mapa cercano</string>
+
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_appearance_title">Apariencia y Accesibilidad</string>
+    <string name="settings_notifications_title">Notificaciones y Silencio</string>
+    <string name="settings_browsing_title">Navegación y Ahorro de datos</string>
+    <string name="settings_privacy_title">Privacidad, Seguridad y Legal</string>
+    <string name="settings_storage_title">Almacenamiento y Cuenta</string>
+    <string name="settings_app_language">Idioma de la app</string>
+    <string name="settings_lang_system">Sistema</string>
     <string name="settings_launch_readiness_title">Preparación de lanzamiento</string>
     <string name="settings_launch_readiness_subtitle">Estado del backend y requisitos legales</string>
+
+    <string name="widget_description">Consulta guardados, mensajes sin leer y publica rápido.</string>
+    <string name="widget_count_zero">0</string>
+    <string name="widget_saved_label">Guardados</string>
+    <string name="widget_unread_label">Sin leer</string>
+    <string name="widget_action_post">Publicar</string>
+    <string name="widget_action_inbox">Mensajes</string>
+    <string name="widget_action_browse">Explorar</string>
+    <string name="messages_tablet_empty_title">Selecciona una conversación</string>
+    <string name="messages_tablet_empty_body">Elige un chat a la izquierda para leer mensajes, negociar ofertas o fijar un Punto Seguro.</string>
 </resources>

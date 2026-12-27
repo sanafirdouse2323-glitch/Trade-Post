@@ -15,6 +15,7 @@ import com.example.model.EuComplianceContent
 import com.example.model.NotificationPrefs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -188,7 +189,7 @@ class UserPreferencesStore(context: Context) {
                 cardDensityName = prefs[Keys.CARD_DENSITY]?.takeIf { it.isNotBlank() } ?: "COZY",
                 distanceUnitName = prefs[Keys.DISTANCE_UNIT]?.takeIf { it.isNotBlank() } ?: "AUTO",
                 defaultSortOptionName = prefs[Keys.DEFAULT_SORT_OPTION]?.takeIf { it.isNotBlank() } ?: "FEATURED_FIRST",
-                defaultRadiusKm = (prefs[Keys.DEFAULT_RADIUS_KM] ?: 0L).coerceIn(0L, 120L),
+                defaultRadiusKm = (prefs[Keys.DEFAULT_RADIUS_KM] ?: 0L).coerceIn(0L, 80L),
                 dataSaverEnabled = prefs[Keys.DATA_SAVER_ENABLED] ?: false,
                 notifications = NotificationPrefs(
                     messagesEnabled = prefs[Keys.NOTIF_MESSAGES] ?: true,
@@ -203,6 +204,7 @@ class UserPreferencesStore(context: Context) {
                 )
             )
         }
+        .distinctUntilChanged()
 
     suspend fun saveRegionFilter(
         countryCode: String?,
@@ -417,7 +419,7 @@ class UserPreferencesStore(context: Context) {
 
     suspend fun saveDefaultRadiusKm(radiusKm: Long) {
         dataStore.edit { prefs ->
-            prefs[Keys.DEFAULT_RADIUS_KM] = radiusKm.coerceIn(0L, 120L)
+            prefs[Keys.DEFAULT_RADIUS_KM] = radiusKm.coerceIn(0L, 80L)
         }
     }
 
@@ -494,8 +496,17 @@ class UserPreferencesStore(context: Context) {
         }.toString()
     }
 
-    private companion object {
-        const val MAX_DRAFT_INLINE_PHOTO_CHARS = 120_000
+    companion object {
+        private const val MAX_DRAFT_INLINE_PHOTO_CHARS = 120_000
+
+        @Volatile
+        private var INSTANCE: UserPreferencesStore? = null
+
+        fun getInstance(context: Context): UserPreferencesStore {
+            return INSTANCE ?: synchronized(this) {
+                INSTANCE ?: UserPreferencesStore(context.applicationContext).also { INSTANCE = it }
+            }
+        }
     }
 
     private fun decodeListingDraft(raw: String?): ListingDraft? {

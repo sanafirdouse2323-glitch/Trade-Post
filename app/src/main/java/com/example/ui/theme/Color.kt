@@ -85,3 +85,8 @@ val CrestGoldFoil = Color(0xFFE5C17B)
 val CrestParchmentText = Color(0xFFFBF6EB)
 val CrestMutedText = Color(0xFFD8D0C0)
 
+// Camera Scanner & SVG Preview Tokens
+val ScannerLaserAmber = Color(0xFFFFB74D)
+val SvgFallbackTeal = Color(0xFF0F766E)
+val SvgCanvasSlate = Color(0xFF1E293B)
+

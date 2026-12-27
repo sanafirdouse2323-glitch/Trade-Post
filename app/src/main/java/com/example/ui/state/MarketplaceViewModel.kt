@@ -82,6 +82,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -544,86 +545,92 @@ class MarketplaceViewModel(
 
     private val _debouncedQuery = MutableStateFlow("")
 
+    private val sharedPrefsFlow = preferencesStore?.preferencesFlow?.shareIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        replay = 1
+    )
+
     val savedSearches: StateFlow<List<String>> =
-        (preferencesStore?.preferencesFlow?.map { it.savedSearches } ?: flowOf(emptyList()))
+        (sharedPrefsFlow?.map { it.savedSearches }?.distinctUntilChanged() ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val customQuickReplies: StateFlow<List<String>> =
-        (preferencesStore?.preferencesFlow?.map { it.customQuickReplies } ?: flowOf(emptyList()))
+        (sharedPrefsFlow?.map { it.customQuickReplies }?.distinctUntilChanged() ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val recentlyViewedIds: StateFlow<List<String>> =
-        (preferencesStore?.preferencesFlow?.map { it.recentlyViewedIds } ?: flowOf(emptyList()))
+        (sharedPrefsFlow?.map { it.recentlyViewedIds }?.distinctUntilChanged() ?: flowOf(emptyList()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
 
     val savedListingDraft: StateFlow<ListingDraft?> =
-        (preferencesStore?.preferencesFlow?.map { it.listingDraft } ?: flowOf(null))
+        (sharedPrefsFlow?.map { it.listingDraft }?.distinctUntilChanged() ?: flowOf(null))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
     val euConsentPrefs: StateFlow<EuConsentPrefs> =
-        (preferencesStore?.preferencesFlow?.map { it.euConsent } ?: flowOf(EuConsentPrefs()))
+        (sharedPrefsFlow?.map { it.euConsent }?.distinctUntilChanged() ?: flowOf(EuConsentPrefs()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), EuConsentPrefs())
 
     val followedSellerIds: StateFlow<Set<String>> =
-        (preferencesStore?.preferencesFlow?.map { it.followedSellerIds } ?: flowOf(emptySet()))
+        (sharedPrefsFlow?.map { it.followedSellerIds }?.distinctUntilChanged() ?: flowOf(emptySet()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptySet())
 
     val hasSeenOnboarding: StateFlow<Boolean?> =
-        (preferencesStore?.preferencesFlow?.map<_, Boolean?> { it.hasSeenOnboarding } ?: flowOf(true))
+        (sharedPrefsFlow?.map<_, Boolean?> { it.hasSeenOnboarding }?.distinctUntilChanged() ?: flowOf(true))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
 
     val themeMode: StateFlow<ThemeMode> =
-        (preferencesStore?.preferencesFlow?.map { ThemeMode.fromStored(it.themeModeName) } ?: flowOf(ThemeMode.SYSTEM))
+        (sharedPrefsFlow?.map { ThemeMode.fromStored(it.themeModeName) }?.distinctUntilChanged() ?: flowOf(ThemeMode.SYSTEM))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ThemeMode.SYSTEM)
 
     val reducedMotion: StateFlow<Boolean> =
-        (preferencesStore?.preferencesFlow?.map { it.reducedMotion } ?: flowOf(false))
+        (sharedPrefsFlow?.map { it.reducedMotion }?.distinctUntilChanged() ?: flowOf(false))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val lastSeenNotificationsAtMillis: StateFlow<Long> =
-        (preferencesStore?.preferencesFlow?.map { it.lastSeenNotificationsAtMillis } ?: flowOf(0L))
+        (sharedPrefsFlow?.map { it.lastSeenNotificationsAtMillis }?.distinctUntilChanged() ?: flowOf(0L))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
 
     val dynamicColorEnabled: StateFlow<Boolean> =
-        (preferencesStore?.preferencesFlow?.map { it.dynamicColorEnabled } ?: flowOf(false))
+        (sharedPrefsFlow?.map { it.dynamicColorEnabled }?.distinctUntilChanged() ?: flowOf(false))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val hapticsEnabled: StateFlow<Boolean> =
-        (preferencesStore?.preferencesFlow?.map { it.hapticsEnabled } ?: flowOf(true))
+        (sharedPrefsFlow?.map { it.hapticsEnabled }?.distinctUntilChanged() ?: flowOf(true))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
 
     val discoverLayoutMode: StateFlow<DiscoverLayoutMode> =
-        (preferencesStore?.preferencesFlow?.map { DiscoverLayoutMode.fromStored(it.discoverLayoutModeName) }
+        (sharedPrefsFlow?.map { DiscoverLayoutMode.fromStored(it.discoverLayoutModeName) }?.distinctUntilChanged()
             ?: flowOf(DiscoverLayoutMode.LIST))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DiscoverLayoutMode.LIST)
 
     val cardDensity: StateFlow<CardDensity> =
-        (preferencesStore?.preferencesFlow?.map { CardDensity.fromStored(it.cardDensityName) }
+        (sharedPrefsFlow?.map { CardDensity.fromStored(it.cardDensityName) }?.distinctUntilChanged()
             ?: flowOf(CardDensity.COZY))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CardDensity.COZY)
 
     val distanceUnit: StateFlow<DistanceUnit> =
-        (preferencesStore?.preferencesFlow?.map { DistanceUnit.fromStored(it.distanceUnitName) }
+        (sharedPrefsFlow?.map { DistanceUnit.fromStored(it.distanceUnitName) }?.distinctUntilChanged()
             ?: flowOf(DistanceUnit.AUTO))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), DistanceUnit.AUTO)
 
     val defaultSortOption: StateFlow<SortOption> =
-        (preferencesStore?.preferencesFlow?.map { prefs ->
+        (sharedPrefsFlow?.map { prefs ->
             SortOption.entries.firstOrNull { it.name.equals(prefs.defaultSortOptionName, ignoreCase = true) }
                 ?: SortOption.FEATURED_FIRST
-        } ?: flowOf(SortOption.FEATURED_FIRST))
+        }?.distinctUntilChanged() ?: flowOf(SortOption.FEATURED_FIRST))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), SortOption.FEATURED_FIRST)
 
     val defaultRadiusKm: StateFlow<Long> =
-        (preferencesStore?.preferencesFlow?.map { it.defaultRadiusKm } ?: flowOf(0L))
+        (sharedPrefsFlow?.map { it.defaultRadiusKm }?.distinctUntilChanged() ?: flowOf(0L))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0L)
 
     val dataSaverEnabled: StateFlow<Boolean> =
-        (preferencesStore?.preferencesFlow?.map { it.dataSaverEnabled } ?: flowOf(false))
+        (sharedPrefsFlow?.map { it.dataSaverEnabled }?.distinctUntilChanged() ?: flowOf(false))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     val notificationPrefs: StateFlow<NotificationPrefs> =
-        (preferencesStore?.preferencesFlow?.map { it.notifications } ?: flowOf(NotificationPrefs()))
+        (sharedPrefsFlow?.map { it.notifications }?.distinctUntilChanged() ?: flowOf(NotificationPrefs()))
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), NotificationPrefs())
 
     private val _isRefreshing = MutableStateFlow(false)
@@ -1062,8 +1069,8 @@ class MarketplaceViewModel(
     }
 
     private suspend fun applySavedRegionFallback() {
-        val store = preferencesStore ?: return
-        val prefs = runCatching { store.preferencesFlow.first() }.getOrNull() ?: return
+        val prefsSource = sharedPrefsFlow ?: preferencesStore?.preferencesFlow ?: return
+        val prefs = runCatching { prefsSource.first() }.getOrNull() ?: return
         if (!regionInitializedFromPrefs && !userChangedCountryThisSession && !_filterState.value.hasLocationFilter) {
             regionInitializedFromPrefs = true
             val r = prefs.region
@@ -1442,7 +1449,7 @@ class MarketplaceViewModel(
     }
 
     fun setDefaultRadiusKm(radiusKm: Long) {
-        val safe = radiusKm.coerceIn(0L, 120L)
+        val safe = radiusKm.coerceIn(0L, 80L)
         val store = preferencesStore ?: return
         viewModelScope.launch {
             store.saveDefaultRadiusKm(safe)
@@ -1700,6 +1707,48 @@ class MarketplaceViewModel(
                 attributeFilters = if (state.selectedCategory != resolvedLegacy) emptyMap() else state.attributeFilters
             )
         }
+    }
+
+    /**
+     * Jumps from a listing's category breadcrumb into Discover while resetting transient
+     * search/facet filters and preserving the user's saved region, GPS location, and sort.
+     */
+    fun jumpToCategoryPath(
+        level1: String?,
+        level2: String?,
+        level3: String?,
+        level4: String?
+    ) {
+        val normalized = MarketplaceCategories.normalizeSelection(
+            level1 = level1,
+            level2 = level2,
+            level3 = level3,
+            level4 = level4,
+            countryCode = _filterState.value.selectedCountryCode
+        )
+        if (normalized.isEmpty) {
+            clearCategoryHierarchy()
+            return
+        }
+        _filterState.update { state ->
+            DiscoverFilterState(
+                selectedCategory = normalized.resolvedListingCategory,
+                selectedCategoryL1 = normalized.level1,
+                selectedCategoryL2 = normalized.level2.takeIf { it.isNotBlank() },
+                selectedCategoryL3 = normalized.level3.takeIf { it.isNotBlank() },
+                selectedCategoryL4 = normalized.level4.takeIf { it.isNotBlank() },
+                sortOption = state.sortOption,
+                userLatitude = state.userLatitude,
+                userLongitude = state.userLongitude,
+                gpsLocationLabel = state.gpsLocationLabel,
+                maxDistanceKm = state.maxDistanceKm,
+                selectedCountryCode = state.selectedCountryCode,
+                selectedState = state.selectedState,
+                selectedCity = state.selectedCity,
+                selectedLocality = state.selectedLocality
+            )
+        }
+        _debouncedQuery.value = ""
     }
 
     fun clearCategoryHierarchy() {

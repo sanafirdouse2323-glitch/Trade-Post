@@ -108,7 +108,6 @@ import com.example.ui.components.PostListingAiDescriptionCard
 import com.example.ui.components.PostListingAiValuationCard
 import com.example.ui.components.RegionFormSelector
 import com.example.ui.components.GuidedCameraScannerSheet
-import com.example.ui.components.GuidedCameraScannerSheet
 import com.example.ui.components.RegionSelection
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.AiTaskState
@@ -587,7 +586,6 @@ fun PostListingScreen(
     }
     var isEncodingPhotos by remember { mutableStateOf(false) }
     var photoPickerError by remember { mutableStateOf<String?>(null) }
-    var showGuidedCamera by remember { mutableStateOf(false) }
     var showGuidedCamera by remember { mutableStateOf(false) }
 
     val recommendedSafeZones = remember(
@@ -2321,6 +2319,15 @@ fun PostListingScreen(
                         }
                     } finally {
                         isEncodingPhotos = false
+                        // Clean up raw camera temp file from cacheDir after WebP compression & EXIF stripping.
+                        if (capturedUri.scheme == "file") {
+                            capturedUri.path?.let { path ->
+                                val f = java.io.File(path)
+                                if (f.name.startsWith("guided_capture_") && f.exists()) {
+                                    runCatching { f.delete() }
+                                }
+                            }
+                        }
                     }
                 }
             },
