@@ -129,4 +129,28 @@ class GlobalTaxonomyTest {
         val petSuppliesSel = CategorySelection("Pets", "Pet Food & Accessories", "Pet Supplies & Accessories")
         assertTrue(CategoryAttributeRegistry.supportsProductCondition(petSuppliesSel.resolvedListingCategory, petSuppliesSel))
     }
+
+    @Test
+    fun firestoreRules_adCampaignCategoryTargets_matchesMarketplaceCategories() {
+        val candidatePaths = listOf(
+            java.io.File("firestore.rules"),
+            java.io.File("../firestore.rules")
+        )
+        val rulesFile = candidatePaths.firstOrNull { it.isFile }
+        assertTrue("Expected firestore.rules to exist relative to test cwd", rulesFile != null)
+        val rulesText = rulesFile!!.readText()
+        val match = Regex("""categoryTargets\.hasOnly\(\[([^\]]+)\]\)""").find(rulesText)
+        assertTrue("Expected categoryTargets.hasOnly([...]) rule in firestore.rules", match != null)
+        val ruleIds = match!!.groupValues[1]
+            .split(',')
+            .map { it.trim().trim('\'', '"') }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val appIds = MarketplaceCategories.categories.map { it.id }.toSet()
+        assertEquals(
+            "firestore.rules adCampaigns.categoryTargets must stay in sync with MarketplaceCategories.categories",
+            appIds,
+            ruleIds
+        )
+    }
 }

@@ -2667,4 +2667,49 @@ class ExampleRobolectricTest {
         helper.close()
         dbFile.delete()
     }
+
+    @Test
+    fun migration15To16_createsConversationAndSafetyReportIndexes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_15_16_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(15) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `conversations` (`id` TEXT NOT NULL PRIMARY KEY, `updatedAtMillis` INTEGER NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS `safety_reports` (`id` TEXT NOT NULL PRIMARY KEY, `status` TEXT NOT NULL, `createdAtMillis` INTEGER NOT NULL)")
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val supportDb = helper.writableDatabase
+        TradePostDatabase.MIGRATION_15_16.migrate(supportDb)
+
+        val expectedByTable = mapOf(
+            "conversations" to listOf("idx_conversations_updated_at"),
+            "safety_reports" to listOf("idx_safety_reports_status", "idx_safety_reports_created_at")
+        )
+
+        expectedByTable.forEach { (table, expectedIndices) ->
+            val found = mutableSetOf<String>()
+            supportDb.query("PRAGMA index_list(`$table`)").use { cursor ->
+                val nameCol = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameCol >= 0) found.add(cursor.getString(nameCol))
+                }
+            }
+            expectedIndices.forEach { idxName ->
+                assertTrue("Expected index $idxName on $table (found: $found)", found.contains(idxName))
+            }
+        }
+
+        helper.close()
+        dbFile.delete()
+    }
 }

@@ -458,7 +458,10 @@ data class SavedListingEntity(
     )
 }
 
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [Index(value = ["updatedAtMillis"], name = "idx_conversations_updated_at")]
+)
 data class ConversationEntity(
     @PrimaryKey val id: String,
     val listingId: String,
@@ -527,7 +530,13 @@ data class ChatMessageEntity(
     )
 }
 
-@Entity(tableName = "safety_reports")
+@Entity(
+    tableName = "safety_reports",
+    indices = [
+        Index(value = ["status"], name = "idx_safety_reports_status"),
+        Index(value = ["createdAtMillis"], name = "idx_safety_reports_created_at")
+    ]
+)
 data class SafetyReportEntity(
     @PrimaryKey val id: String,
     val reporterId: String,
@@ -1037,7 +1046,7 @@ interface TradePostDao {
         CheckoutReceiptEntity::class,
         EscrowOrderEntity::class
     ],
-    version = 15,
+    version = 16,
     exportSchema = false
 )
 @TypeConverters(RoomTypeConverters::class)
@@ -1274,6 +1283,14 @@ abstract class TradePostDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_15_16: Migration = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_conversations_updated_at` ON `conversations` (`updatedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_safety_reports_status` ON `safety_reports` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_safety_reports_created_at` ON `safety_reports` (`createdAtMillis`)")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
             MIGRATION_2_3,
@@ -1288,7 +1305,8 @@ abstract class TradePostDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
-            MIGRATION_14_15
+            MIGRATION_14_15,
+            MIGRATION_15_16
         )
 
         fun getInstance(context: Context): TradePostDatabase {

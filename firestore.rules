@@ -511,6 +511,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(listingId) &&
                        incoming().sellerId == request.auth.uid &&
+                       incoming().status in ['ACTIVE', 'PAUSED', 'PENDING'] &&
                        isListingUnexpired(incoming()) &&
                        incoming().inquiriesCount == 0 &&
                        (!('verifiedInquiryCount' in incoming()) || incoming().verifiedInquiryCount == 0) &&
@@ -970,7 +971,7 @@ service cloud.firestore {
         incoming().placements is list && incoming().placements.size() >= 1 && incoming().placements.size() <= 4 &&
         incoming().placements.hasOnly(['HOMEPAGE_HERO', 'HOMEPAGE_SPONSORED', 'CATEGORY_BANNER', 'CATEGORY_FEED']) &&
         incoming().categoryTargets is list && incoming().categoryTargets.size() <= 8 &&
-        incoming().categoryTargets.hasOnly(['autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies', 'jobs_services', 'business_to_business', 'pets', 'travel', 'everything_else']) &&
+        incoming().categoryTargets.hasOnly(['autos', 'property', 'electronics', 'home_personal', 'leisure_sports_hobbies', 'jobs_services', 'business_to_business', 'pets', 'travel', 'community', 'boats', 'everything_else']) &&
         incoming().countryCode is string && incoming().countryCode.size() <= 8 &&
         incoming().state is string && incoming().state.size() <= 80 &&
         incoming().city is string && incoming().city.size() <= 80 &&

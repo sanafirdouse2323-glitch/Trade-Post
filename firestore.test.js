@@ -2576,6 +2576,49 @@ test("Advertising campaigns: advertisers cannot self-quote or publish; only admi
     reviewedBy: ADMIN_UID,
     updatedAt: pastDate(900),
   }));
+
+  // All 12 live categories including community and boats are accepted; unknown IDs fail.
+  await assertSucceeds(aliceDb.collection("adCampaigns").doc("campaign_ads_comm_boats").set({
+    ...submittedCampaign,
+    categoryTargets: ["community", "boats"],
+    createdAt: pastDate(800),
+    updatedAt: pastDate(800),
+  }));
+  await assertFails(aliceDb.collection("adCampaigns").doc("campaign_ads_bad_cat").set({
+    ...submittedCampaign,
+    categoryTargets: ["nonexistent_category"],
+    createdAt: pastDate(700),
+    updatedAt: pastDate(700),
+  }));
+
+  // Brand-new listings cannot be created directly in terminal or reserved states.
+  const baseListing = {
+    sellerId: ALICE_UID,
+    sellerName: "Alice",
+    sellerAccountType: "PERSONAL",
+    title: "Status Check Bike",
+    description: "Clean city commuter bike ready to ride.",
+    category: "PRODUCTS",
+    price: 120,
+    priceType: "FIXED",
+    locationName: "North Loop",
+    attributes: {},
+    tags: ["bike"],
+    seoSlug: "status-check-bike",
+    promotionTier: "NONE",
+    promoted: false,
+    inquiriesCount: 0,
+    createdAt: pastDate(600),
+    updatedAt: pastDate(600),
+  };
+  for (const badStatus of ["RESERVED", "SOLD", "EXPIRED"]) {
+    await assertFails(
+      aliceDb.collection("listings").doc(`listing_bad_init_${badStatus.toLowerCase()}`).set({
+        ...baseListing,
+        status: badStatus,
+      })
+    );
+  }
 });
 
 test("Expired ACTIVE listings cannot start buyer inquiries or escrow orders", async () => {

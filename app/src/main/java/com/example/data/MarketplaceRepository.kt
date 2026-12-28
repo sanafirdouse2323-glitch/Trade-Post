@@ -1055,6 +1055,12 @@ class MarketplaceRepository(
             require(cleanNeighborhood.isNotEmpty()) { "Locality / Neighborhood is required" }
 
             ensureSellerDocExists(uid, cleanName)
+            val sellerRef = db.collection("sellers").document(uid)
+            val previousSellerSnap = sellerRef.get().await()
+            val prevDisplayName = previousSellerSnap.getString("displayName").orEmpty().trim()
+            val prevShowLastSeen = previousSellerSnap.getBoolean("showLastSeen") ?: true
+            val prevAccountType = previousSellerSnap.getString("accountType").orEmpty()
+
             val updates = mutableMapOf<String, Any>(
                 "displayName" to cleanName,
                 "bio" to bio.trim().take(300),
@@ -1076,29 +1082,42 @@ class MarketplaceRepository(
                 updates["latitude"] = pubLat
                 updates["longitude"] = pubLon
             }
-            db.collection("sellers").document(uid).update(updates).await()
+            sellerRef.update(updates).await()
             savePrivateExactLocation(uid, latitude, longitude)
-            val sellerSnap = db.collection("sellers").document(uid).get().await()
-            val bizSnap = db.collection("businesses").document(uid).get().await()
-            val isActiveBiz = sellerSnap.getString("accountType") == AccountType.BUSINESS.name &&
-                (bizSnap.exists() && bizSnap.getBoolean("active") == true)
-            val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
-            val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
-            if (nonSold.isNotEmpty()) {
-                for (chunk in nonSold.chunked(400)) {
-                    val batch = db.batch()
-                    chunk.forEach { doc ->
-                        val syncMap = mutableMapOf<String, Any>(
-                            "sellerShowLastSeen" to showLastSeen,
-                            "sellerLastSeenAt" to if (showLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        if (!isActiveBiz) {
-                            syncMap["sellerName"] = cleanName
+
+            val isActiveBiz = if (prevAccountType == AccountType.BUSINESS.name) {
+                val bizSnap = db.collection("businesses").document(uid).get().await()
+                bizSnap.exists() && bizSnap.getBoolean("active") == true
+            } else {
+                false
+            }
+            val displayNameChanged = !isActiveBiz && prevDisplayName != cleanName
+            val showLastSeenChanged = prevShowLastSeen != showLastSeen
+            if (displayNameChanged || showLastSeenChanged) {
+                val ownListings = db.collection("listings").whereEqualTo("sellerId", uid).get().await()
+                val nonSold = ownListings.documents.filter { it.getString("status") != ListingStatus.SOLD.name }
+                if (nonSold.isNotEmpty()) {
+                    for (chunk in nonSold.chunked(400)) {
+                        val batch = db.batch()
+                        chunk.forEach { doc ->
+                            val syncMap = mutableMapOf<String, Any>(
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            if (showLastSeenChanged) {
+                                syncMap["sellerShowLastSeen"] = showLastSeen
+                                syncMap["sellerLastSeenAt"] = if (showLastSeen) {
+                                    FieldValue.serverTimestamp()
+                                } else {
+                                    FieldValue.delete()
+                                }
+                            }
+                            if (displayNameChanged) {
+                                syncMap["sellerName"] = cleanName
+                            }
+                            batch.update(doc.reference, syncMap)
                         }
-                        batch.update(doc.reference, syncMap)
+                        batch.commit().await()
                     }
-                    batch.commit().await()
                 }
             }
             Result.success(Unit)
