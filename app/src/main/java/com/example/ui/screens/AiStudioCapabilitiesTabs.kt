@@ -1,9 +1,15 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,14 +40,17 @@ import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -71,7 +80,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.ai.DeepResearchDepth
 import com.example.ai.DeepResearchFocus
+import com.example.ai.DeepResearchPlan
+import com.example.ai.DeepResearchProgress
 import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
 import com.example.ai.MediaPickerUtils
@@ -88,13 +100,24 @@ import kotlinx.coroutines.launch
 internal fun AiDeepResearchTab(
     deepResearchState: AiTaskState<DeepResearchReport>,
     deepResearchProgress: String,
-    onRunDeepResearch: (question: String, focus: DeepResearchFocus) -> Unit,
+    deepResearchDetailedProgress: DeepResearchProgress = DeepResearchProgress(),
+    deepResearchPlanState: AiTaskState<DeepResearchPlan> = AiTaskState.Idle,
+    initialQuestion: String = "",
+    onPlanDeepResearch: (question: String, focus: DeepResearchFocus, depth: DeepResearchDepth) -> Unit = { _, _, _ -> },
+    onUpdateResearchPlanAngles: (List<String>) -> Unit = {},
+    onClearResearchPlan: () -> Unit = {},
+    onRunDeepResearch: (question: String, focus: DeepResearchFocus, depth: DeepResearchDepth, approvedAngles: List<String>?) -> Unit,
+    onCancelDeepResearch: () -> Unit = {},
     onClearDeepResearch: () -> Unit
 ) {
     val context = LocalContext.current
-    var question by remember { mutableStateOf("") }
+    var question by remember(initialQuestion) { mutableStateOf(initialQuestion) }
     var selectedFocus by remember { mutableStateOf(DeepResearchFocus.GENERAL) }
+    var selectedDepth by remember { mutableStateOf(DeepResearchDepth.STANDARD) }
+    var newAngleText by remember { mutableStateOf("") }
     val isLoading = deepResearchState is AiTaskState.Loading
+    val isPlanning = deepResearchPlanState is AiTaskState.Loading
+    val isBusy = isLoading || isPlanning
 
     val sampleTopics = listOf(
         "Compare refurbished OLED TVs vs Mini-LED resale reliability in 2025-2026",
@@ -123,21 +146,48 @@ internal fun AiDeepResearchTab(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ManageSearch, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(
+                        Icons.AutoMirrored.Filled.ManageSearch,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                     Text("Autonomous Deep Research", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    text = "Breaks complex questions into targeted web investigations, gathers grounded Search evidence across sources, and compiles a structured, cited report.",
+                    text = "Plan your angles or launch straight into multi-step Google Search research. Runs securely with Firebase AI Logic & live web grounding — no API key needed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                Text("Research Depth", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DeepResearchDepth.entries.forEach { depth ->
+                        FilterChip(
+                            selected = selectedDepth == depth,
+                            onClick = { if (!isBusy) selectedDepth = depth },
+                            label = {
+                                Text(
+                                    "${depth.label} · ${depth.subtitle}",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            },
+                            modifier = Modifier.testTag("deep_research_depth_${depth.name.lowercase()}")
+                        )
+                    }
+                }
+
                 Text("Research Focus", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     DeepResearchFocus.entries.forEach { focus ->
                         FilterChip(
                             selected = selectedFocus == focus,
-                            onClick = { selectedFocus = focus },
+                            onClick = { if (!isBusy) selectedFocus = focus },
                             label = { Text(focus.label, style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier.testTag("deep_research_focus_${focus.name.lowercase()}")
                         )
@@ -156,8 +206,12 @@ internal fun AiDeepResearchTab(
                         .testTag("ai_deep_research_input")
                 )
 
-                if (deepResearchState is AiTaskState.Idle) {
-                    Text("Try a sample investigation", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (deepResearchState is AiTaskState.Idle && deepResearchPlanState is AiTaskState.Idle) {
+                    Text(
+                        "Try a sample investigation",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     sampleTopics.forEach { sample ->
                         SuggestionChip(
                             onClick = { question = sample },
@@ -167,11 +221,24 @@ internal fun AiDeepResearchTab(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { onRunDeepResearch(question, selectedFocus) },
-                        enabled = !isLoading,
+                    OutlinedButton(
+                        onClick = { onPlanDeepResearch(question, selectedFocus, selectedDepth) },
+                        enabled = !isBusy,
                         modifier = Modifier
                             .weight(1f)
+                            .testTag("ai_deep_research_plan_button")
+                    ) {
+                        if (isPlanning) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(if (isPlanning) "Planning..." else "Plan First")
+                    }
+                    Button(
+                        onClick = { onRunDeepResearch(question, selectedFocus, selectedDepth, null) },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .weight(1.25f)
                             .testTag("ai_deep_research_button")
                     ) {
                         if (isLoading) {
@@ -180,36 +247,29 @@ internal fun AiDeepResearchTab(
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                         }
-                        Text(if (isLoading) "Investigating..." else "Run Deep Research")
-                    }
-                    if (deepResearchState is AiTaskState.Success || deepResearchState is AiTaskState.Error) {
-                        OutlinedButton(onClick = onClearDeepResearch) {
-                            Text("Reset")
-                        }
+                        Text(if (isLoading) "Researching..." else "Run Research")
                     }
                 }
 
-                if (isLoading) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                if (deepResearchState is AiTaskState.Success || deepResearchState is AiTaskState.Error) {
+                    TextButton(
+                        onClick = onClearDeepResearch,
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .testTag("ai_deep_research_reset_button")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(12.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = deepResearchProgress.ifBlank { "Investigating web sources..." },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
+                        Text("Reset report")
                     }
+                }
+
+                if (deepResearchPlanState is AiTaskState.Error) {
+                    Text(
+                        text = deepResearchPlanState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 if (deepResearchState is AiTaskState.Error) {
@@ -218,6 +278,209 @@ internal fun AiDeepResearchTab(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = deepResearchPlanState is AiTaskState.Success && !isLoading) {
+            val plan = (deepResearchPlanState as? AiTaskState.Success)?.data ?: return@AnimatedVisibility
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                    .testTag("ai_deep_research_plan_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Editable Research Plan",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "${plan.subQuestions.size}/${plan.depth.maxAngles} angles",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = plan.researchObjective,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    plan.subQuestions.forEachIndexed { idx, angle ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. $angle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        if (plan.subQuestions.size > 1) {
+                                            onUpdateResearchPlanAngles(plan.subQuestions.filterIndexed { i, _ -> i != idx })
+                                        }
+                                    },
+                                    enabled = plan.subQuestions.size > 1
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Remove research angle ${idx + 1}",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (plan.subQuestions.size < plan.depth.maxAngles) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = newAngleText,
+                                onValueChange = { newAngleText = it },
+                                label = { Text("Add custom angle") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("ai_deep_research_add_angle_input")
+                            )
+                            IconButton(
+                                onClick = {
+                                    val cleaned = newAngleText.trim()
+                                    if (cleaned.isNotBlank()) {
+                                        onUpdateResearchPlanAngles(plan.subQuestions + cleaned)
+                                        newAngleText = ""
+                                    }
+                                },
+                                modifier = Modifier.testTag("ai_deep_research_add_angle_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Add research angle",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = onClearResearchPlan,
+                            modifier = Modifier.weight(0.8f)
+                        ) {
+                            Text("Dismiss")
+                        }
+                        Button(
+                            onClick = {
+                                onRunDeepResearch(
+                                    plan.question,
+                                    plan.focus,
+                                    plan.depth,
+                                    plan.subQuestions
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .testTag("ai_deep_research_start_planned_button")
+                        ) {
+                            Text("Start Investigation")
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(visible = isLoading) {
+            val activeStatus = deepResearchDetailedProgress.statusMessage
+                .ifBlank { deepResearchProgress.ifBlank { "Investigating web sources..." } }
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ai_deep_research_progress_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = activeStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        TextButton(
+                            onClick = onCancelDeepResearch,
+                            modifier = Modifier.testTag("ai_deep_research_cancel_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { deepResearchDetailedProgress.fraction.coerceAtLeast(0.08f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (deepResearchDetailedProgress.stepLog.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            deepResearchDetailedProgress.stepLog.forEach { entry ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = entry,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -238,21 +501,55 @@ internal fun AiDeepResearchTab(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Cited Research Report",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${report.sources.size} sources",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                text = "Cited Research Report",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "${report.depthLabel} · ${report.passesExecuted}-pass · ${report.sources.size} sources",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val markdown = report.toShareableMarkdown()
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Deep Research Report", markdown))
+                                    Toast.makeText(context, "Report copied as Markdown", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.testTag("ai_deep_research_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = "Copy report as Markdown",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Deep Research: ${report.topic}")
+                                        putExtra(Intent.EXTRA_TEXT, report.toShareableMarkdown())
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share research report"))
+                                    }.onFailure {
+                                        Toast.makeText(context, "No share app available", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.testTag("ai_deep_research_share_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = "Share research report",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
 
@@ -379,7 +676,7 @@ internal fun AiDeepResearchTab(
                                 SuggestionChip(
                                     onClick = {
                                         question = nextQ
-                                        onRunDeepResearch(nextQ, selectedFocus)
+                                        onRunDeepResearch(nextQ, selectedFocus, selectedDepth, null)
                                     },
                                     label = { Text(nextQ, style = MaterialTheme.typography.labelSmall) }
                                 )

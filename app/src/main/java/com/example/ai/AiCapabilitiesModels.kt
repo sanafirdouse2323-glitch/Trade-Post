@@ -14,6 +14,44 @@ enum class DeepResearchFocus(val label: String, val guidance: String) {
     CURRENT_TRENDS("News & Trends", "Prioritize recent developments, timelines, and verified reporting.")
 }
 
+enum class DeepResearchDepth(
+    val label: String,
+    val subtitle: String,
+    val maxAngles: Int,
+    val enableGapFillPass: Boolean
+) {
+    STANDARD(
+        label = "Standard",
+        subtitle = "2–3 angles · 1 search pass",
+        maxAngles = 3,
+        enableGapFillPass = false
+    ),
+    DEEP(
+        label = "Deep (2-Pass)",
+        subtitle = "Up to 5 angles + gap-fill pass",
+        maxAngles = 5,
+        enableGapFillPass = true
+    )
+}
+
+data class DeepResearchPlan(
+    val question: String,
+    val researchObjective: String,
+    val subQuestions: List<String>,
+    val focus: DeepResearchFocus,
+    val depth: DeepResearchDepth
+)
+
+data class DeepResearchProgress(
+    val completedSteps: Int = 0,
+    val totalSteps: Int = 1,
+    val statusMessage: String = "",
+    val stepLog: List<String> = emptyList()
+) {
+    val fraction: Float
+        get() = if (totalSteps <= 0) 0f else (completedSteps.toFloat() / totalSteps.toFloat()).coerceIn(0f, 1f)
+}
+
 data class ResearchReportSection(
     val heading: String,
     val summary: String,
@@ -30,8 +68,54 @@ data class DeepResearchReport(
     val keyTakeaways: List<String>,
     val limitations: String,
     val followUpQuestions: List<String>,
-    val sources: List<GroundingSource>
-)
+    val sources: List<GroundingSource>,
+    val depthLabel: String = DeepResearchDepth.STANDARD.label,
+    val passesExecuted: Int = 1
+) {
+    fun toShareableMarkdown(): String = buildString {
+        appendLine("# Deep Research Report")
+        appendLine("**Topic:** $topic")
+        appendLine("**Focus:** $focusArea · **Mode:** $depthLabel ($passesExecuted-pass)")
+        appendLine()
+        appendLine("## Executive Summary")
+        appendLine(executiveSummary)
+        if (investigatedSubQuestions.isNotEmpty()) {
+            appendLine()
+            appendLine("## Angles Investigated")
+            investigatedSubQuestions.forEachIndexed { idx, q ->
+                appendLine("${idx + 1}. $q")
+            }
+        }
+        sections.forEach { sec ->
+            appendLine()
+            appendLine("## ${sec.heading}")
+            if (sec.summary.isNotBlank()) appendLine("**${sec.summary}**")
+            if (sec.details.isNotBlank()) appendLine(sec.details)
+            if (sec.confidenceNote.isNotBlank()) appendLine("*Evidence note:* ${sec.confidenceNote}")
+        }
+        if (keyTakeaways.isNotEmpty()) {
+            appendLine()
+            appendLine("## Key Takeaways")
+            keyTakeaways.forEach { appendLine("- $it") }
+        }
+        if (limitations.isNotBlank()) {
+            appendLine()
+            appendLine("## Caveats & Limitations")
+            appendLine(limitations)
+        }
+        val safeSources = sources.filter {
+            val u = it.uri.trim().lowercase(Locale.ROOT)
+            u.startsWith("https://") || u.startsWith("http://")
+        }.distinctBy { it.uri }
+        if (safeSources.isNotEmpty()) {
+            appendLine()
+            appendLine("## Cited Web Sources")
+            safeSources.forEachIndexed { idx, src ->
+                appendLine("${idx + 1}. [${src.title.ifBlank { src.uri }}](${src.uri})")
+            }
+        }
+    }.trim()
+}
 
 enum class SearchAgentMode(val label: String, val promptHint: String) {
     CURRENT_EVENTS(
@@ -177,15 +261,49 @@ internal object AiCapabilitiesJsonParser {
         return if (endIndex >= 0) withoutStart.substring(0, endIndex).trim() else withoutStart.trim()
     }
 
-    fun parseSubQuestions(rawJson: String, fallbackQuestion: String): List<String> {
+    fun parseSubQuestions(
+        rawJson: String,
+        fallbackQuestion: String,
+        maxAngles: Int = 3
+    ): List<String> {
         val cleaned = stripMarkdownFences(rawJson)
         val obj = runCatching { MiniJsonReader(cleaned).parseObject() }.getOrNull()
             ?: return listOf(fallbackQuestion)
         val arr = obj.array("subQuestions") ?: return listOf(fallbackQuestion)
+        val limit = maxAngles.coerceIn(1, 6)
         val parsed = arr.mapNotNull { entry ->
             (entry as? String)?.trim()?.takeIf { it.isNotBlank() }
-        }.distinct().take(3)
+        }.distinct().take(limit)
         return parsed.ifEmpty { listOf(fallbackQuestion) }
+    }
+
+    fun parseResearchPlan(
+        rawJson: String,
+        question: String,
+        focus: DeepResearchFocus,
+        depth: DeepResearchDepth
+    ): DeepResearchPlan {
+        val cleaned = stripMarkdownFences(rawJson)
+        val obj = runCatching { MiniJsonReader(cleaned).parseObject() }.getOrNull()
+        val objective = obj?.string("researchObjective").orEmpty().trim()
+            .ifBlank { "Investigate key facts, trade-offs, and verified sources for: $question" }
+        val subQuestions = parseSubQuestions(rawJson, question, maxAngles = depth.maxAngles)
+        return DeepResearchPlan(
+            question = question,
+            researchObjective = objective,
+            subQuestions = subQuestions,
+            focus = focus,
+            depth = depth
+        )
+    }
+
+    fun parseGapFollowUpQuestions(rawJson: String, maxQueries: Int = 2): List<String> {
+        val cleaned = stripMarkdownFences(rawJson)
+        val obj = runCatching { MiniJsonReader(cleaned).parseObject() }.getOrNull() ?: return emptyList()
+        val arr = obj.array("followUpSearchQueries") ?: return emptyList()
+        return arr.mapNotNull { entry ->
+            (entry as? String)?.trim()?.takeIf { it.length >= 6 }
+        }.distinct().take(maxQueries.coerceIn(1, 3))
     }
 
     fun parseDeepResearchReport(
@@ -193,7 +311,9 @@ internal object AiCapabilitiesJsonParser {
         topic: String,
         focusArea: String,
         investigatedSubQuestions: List<String>,
-        sources: List<GroundingSource>
+        sources: List<GroundingSource>,
+        depthLabel: String = DeepResearchDepth.STANDARD.label,
+        passesExecuted: Int = 1
     ): DeepResearchReport {
         val cleaned = stripMarkdownFences(rawJson)
         val obj = MiniJsonReader(cleaned).parseObject()
@@ -238,7 +358,9 @@ internal object AiCapabilitiesJsonParser {
             limitations = obj.string("limitations")
                 .ifBlank { "Findings reflect publicly indexed web sources retrieved at the time of research." },
             followUpQuestions = followUps,
-            sources = sources.distinctBy { it.uri }
+            sources = sources.distinctBy { it.uri },
+            depthLabel = depthLabel,
+            passesExecuted = passesExecuted
         )
     }
 

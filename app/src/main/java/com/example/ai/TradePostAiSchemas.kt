@@ -204,12 +204,25 @@ internal object TradePostAiSchemas {
             "researchObjective" to Schema.string(description = "Refined core objective for the investigation"),
             "subQuestions" to Schema.array(
                 items = Schema.string(),
-                description = "2 to 3 focused, non-overlapping web search questions needed to thoroughly answer the main question"
+                description = "Focused, non-overlapping web search questions (2-3 for Standard, 4-5 for Deep) needed to thoroughly answer the main question"
             )
         )
     )
 
-    fun researchPlanConfig(level: ThinkingLevel) = jsonConfig(researchPlanSchema, 1024, level)
+    fun researchPlanConfig(level: ThinkingLevel) = jsonConfig(researchPlanSchema, 1536, level)
+
+    val researchGapSchema = Schema.obj(
+        properties = mapOf(
+            "gapsSummary" to Schema.string(description = "Brief note on missing evidence, conflicting numbers, or outdated points"),
+            "followUpSearchQueries" to Schema.array(
+                items = Schema.string(),
+                description = "0 to 2 targeted follow-up web search questions to verify missing facts or resolve conflicts"
+            )
+        ),
+        optionalProperties = listOf("gapsSummary")
+    )
+
+    fun researchGapConfig(level: ThinkingLevel) = jsonConfig(researchGapSchema, 1024, level)
 
     val deepResearchReportSchema = Schema.obj(
         properties = mapOf(
@@ -223,11 +236,11 @@ internal object TradePostAiSchemas {
                         "confidenceNote" to Schema.string(description = "Source consensus or confidence note for this section")
                     )
                 ),
-                description = "3 to 4 structured analytical report sections"
+                description = "3 to 5 structured analytical report sections"
             ),
             "keyTakeaways" to Schema.array(
                 items = Schema.string(),
-                description = "3 to 5 concise, actionable bullet takeaways"
+                description = "3 to 6 concise, actionable bullet takeaways"
             ),
             "limitations" to Schema.string(description = "Any conflicting evidence, recency caveats, or gaps discovered"),
             "followUpQuestions" to Schema.array(
@@ -239,6 +252,8 @@ internal object TradePostAiSchemas {
     )
 
     fun deepResearchCompilerConfig(level: ThinkingLevel) = jsonConfig(deepResearchReportSchema, 4096, level)
+
+    fun deepResearchDeepCompilerConfig(level: ThinkingLevel) = jsonConfig(deepResearchReportSchema, 8192, level)
 
     val sortScoreDecisionSchema = Schema.obj(
         properties = mapOf(

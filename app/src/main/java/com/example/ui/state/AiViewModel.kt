@@ -6,7 +6,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
+import com.example.ai.DeepResearchDepth
 import com.example.ai.DeepResearchFocus
+import com.example.ai.DeepResearchPlan
+import com.example.ai.DeepResearchProgress
 import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
 import com.example.ai.ItemValuationEstimate
@@ -35,6 +38,7 @@ import com.example.util.ParsedSvgDocument
 import com.example.util.SvgStudioUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,8 +153,16 @@ class AiViewModel : ViewModel() {
     private val _deepResearchState = MutableStateFlow<AiTaskState<DeepResearchReport>>(AiTaskState.Idle)
     val deepResearchState: StateFlow<AiTaskState<DeepResearchReport>> = _deepResearchState.asStateFlow()
 
+    private val _deepResearchPlanState = MutableStateFlow<AiTaskState<DeepResearchPlan>>(AiTaskState.Idle)
+    val deepResearchPlanState: StateFlow<AiTaskState<DeepResearchPlan>> = _deepResearchPlanState.asStateFlow()
+
     private val _deepResearchProgress = MutableStateFlow("")
     val deepResearchProgress: StateFlow<String> = _deepResearchProgress.asStateFlow()
+
+    private val _deepResearchDetailedProgress = MutableStateFlow(DeepResearchProgress())
+    val deepResearchDetailedProgress: StateFlow<DeepResearchProgress> = _deepResearchDetailedProgress.asStateFlow()
+
+    private var deepResearchJob: Job? = null
 
     private val _searchAgentMessages = MutableStateFlow<List<SearchAgentTurn>>(emptyList())
     val searchAgentMessages: StateFlow<List<SearchAgentTurn>> = _searchAgentMessages.asStateFlow()
@@ -1161,9 +1173,59 @@ class AiViewModel : ViewModel() {
         _chatFraudState.value = AiTaskState.Idle
     }
 
+    fun planDeepResearch(
+        question: String,
+        focus: DeepResearchFocus = DeepResearchFocus.GENERAL,
+        depth: DeepResearchDepth = DeepResearchDepth.STANDARD
+    ) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) {
+            _deepResearchPlanState.value = AiTaskState.Error("Enter a research question before generating a plan.")
+            return
+        }
+        if (!TradePostAiService.isFirebaseAiConfigured()) {
+            _deepResearchPlanState.value = AiTaskState.Error(aiUnavailableMessage)
+            return
+        }
+        if (_deepResearchPlanState.value is AiTaskState.Loading || _deepResearchState.value is AiTaskState.Loading) return
+        deepResearchJob?.cancel()
+        deepResearchJob = viewModelScope.launch {
+            _deepResearchPlanState.value = AiTaskState.Loading
+            try {
+                val plan = aiService.planDeepResearch(question = trimmed, focus = focus, depth = depth)
+                _deepResearchPlanState.value = AiTaskState.Success(plan)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Deep research planning timed out", e)
+                _deepResearchPlanState.value = AiTaskState.Error("Research planning timed out. Please try again.")
+            } catch (e: CancellationException) {
+                _deepResearchPlanState.value = AiTaskState.Idle
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Deep research planning failed", e)
+                _deepResearchPlanState.value = AiTaskState.Error(e.localizedMessage ?: "Failed to build research plan.")
+            }
+        }
+    }
+
+    fun updateResearchPlanAngles(angles: List<String>) {
+        val current = (_deepResearchPlanState.value as? AiTaskState.Success)?.data ?: return
+        val cleaned = angles.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(current.depth.maxAngles)
+        if (cleaned.isEmpty()) return
+        _deepResearchPlanState.value = AiTaskState.Success(current.copy(subQuestions = cleaned))
+    }
+
+    fun clearResearchPlan() {
+        if (_deepResearchPlanState.value is AiTaskState.Loading) {
+            deepResearchJob?.cancel()
+        }
+        _deepResearchPlanState.value = AiTaskState.Idle
+    }
+
     fun runAutonomousDeepResearch(
         question: String,
-        focus: DeepResearchFocus = DeepResearchFocus.GENERAL
+        focus: DeepResearchFocus = DeepResearchFocus.GENERAL,
+        depth: DeepResearchDepth = DeepResearchDepth.STANDARD,
+        approvedSubQuestions: List<String>? = null
     ) {
         val trimmed = question.trim()
         if (trimmed.isEmpty()) {
@@ -1175,36 +1237,74 @@ class AiViewModel : ViewModel() {
             return
         }
         if (_deepResearchState.value is AiTaskState.Loading) return
-        viewModelScope.launch {
-            _deepResearchProgress.value = "Starting autonomous investigation..."
+        deepResearchJob?.cancel()
+        deepResearchJob = viewModelScope.launch {
+            val initialMessage = "Starting ${depth.label.lowercase()} investigation..."
+            val initialTotal = if (depth.enableGapFillPass) 5 else 3
+            _deepResearchProgress.value = initialMessage
+            _deepResearchDetailedProgress.value = DeepResearchProgress(
+                completedSteps = 0,
+                totalSteps = initialTotal,
+                statusMessage = initialMessage
+            )
             _deepResearchState.value = AiTaskState.Loading
             try {
                 val report = aiService.runAutonomousDeepResearch(
                     question = trimmed,
                     focus = focus,
+                    depth = depth,
+                    approvedSubQuestions = approvedSubQuestions,
                     onProgress = { step ->
                         _deepResearchProgress.value = step
+                    },
+                    onDetailedProgress = { detailed ->
+                        _deepResearchDetailedProgress.value = detailed
                     }
                 )
                 _deepResearchProgress.value = ""
+                _deepResearchDetailedProgress.value = DeepResearchProgress()
+                _deepResearchPlanState.value = AiTaskState.Idle
                 _deepResearchState.value = AiTaskState.Success(report)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Deep research timed out", e)
                 _deepResearchProgress.value = ""
-                _deepResearchState.value = AiTaskState.Error("Deep research timed out. Try a more focused question.")
+                _deepResearchDetailedProgress.value = DeepResearchProgress()
+                _deepResearchState.value = AiTaskState.Error("Deep research timed out. Try Standard mode or a more focused question.")
             } catch (e: CancellationException) {
                 _deepResearchProgress.value = ""
+                _deepResearchDetailedProgress.value = DeepResearchProgress()
+                if (_deepResearchState.value is AiTaskState.Loading) {
+                    _deepResearchState.value = AiTaskState.Idle
+                }
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Deep research failed", e)
                 _deepResearchProgress.value = ""
+                _deepResearchDetailedProgress.value = DeepResearchProgress()
                 _deepResearchState.value = AiTaskState.Error(e.localizedMessage ?: "Deep research failed.")
             }
         }
     }
 
-    fun clearDeepResearch() {
+    fun cancelDeepResearch() {
+        deepResearchJob?.cancel()
+        deepResearchJob = null
         _deepResearchProgress.value = ""
+        _deepResearchDetailedProgress.value = DeepResearchProgress()
+        if (_deepResearchState.value is AiTaskState.Loading) {
+            _deepResearchState.value = AiTaskState.Idle
+        }
+        if (_deepResearchPlanState.value is AiTaskState.Loading) {
+            _deepResearchPlanState.value = AiTaskState.Idle
+        }
+    }
+
+    fun clearDeepResearch() {
+        deepResearchJob?.cancel()
+        deepResearchJob = null
+        _deepResearchProgress.value = ""
+        _deepResearchDetailedProgress.value = DeepResearchProgress()
+        _deepResearchPlanState.value = AiTaskState.Idle
         _deepResearchState.value = AiTaskState.Idle
     }
 

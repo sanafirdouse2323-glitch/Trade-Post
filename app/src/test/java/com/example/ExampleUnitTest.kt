@@ -1295,6 +1295,85 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun deepResearch_planGapAndMarkdownExportWorkCorrectly() {
+        val planJson = """
+            {
+              "researchObjective": "Compare durability, battery replacement cost, and resale value.",
+              "subQuestions": [
+                "Angle 1",
+                "Angle 2",
+                "Angle 3",
+                "Angle 4",
+                "Angle 5",
+                "Angle 6"
+              ]
+            }
+        """.trimIndent()
+        val deepPlan = AiCapabilitiesJsonParser.parseResearchPlan(
+            rawJson = planJson,
+            question = "Used e-scooter comparison",
+            focus = DeepResearchFocus.MARKET_CONSUMER,
+            depth = com.example.ai.DeepResearchDepth.DEEP
+        )
+        assertEquals(5, deepPlan.subQuestions.size)
+        assertEquals("Compare durability, battery replacement cost, and resale value.", deepPlan.researchObjective)
+
+        val stdPlan = AiCapabilitiesJsonParser.parseResearchPlan(
+            rawJson = planJson,
+            question = "Used e-scooter comparison",
+            focus = DeepResearchFocus.MARKET_CONSUMER,
+            depth = com.example.ai.DeepResearchDepth.STANDARD
+        )
+        assertEquals(3, stdPlan.subQuestions.size)
+
+        val gapJson = """
+            {
+              "followUpSearchQueries": [
+                "hi",
+                "Battery cycle warranty terms in 2026",
+                "Battery cycle warranty terms in 2026",
+                "Average replacement motor price EUR",
+                "Third query should be dropped"
+              ]
+            }
+        """.trimIndent()
+        val gaps = AiCapabilitiesJsonParser.parseGapFollowUpQuestions(gapJson, maxQueries = 2)
+        assertEquals(
+            listOf("Battery cycle warranty terms in 2026", "Average replacement motor price EUR"),
+            gaps
+        )
+
+        val report = com.example.ai.DeepResearchReport(
+            topic = "Used e-scooters",
+            focusArea = "Market & Value",
+            executiveSummary = "Focus on battery health cycles.",
+            investigatedSubQuestions = listOf("Q1", "Q2"),
+            sections = listOf(
+                com.example.ai.ResearchReportSection("Battery", "Degrades after 500 cycles", "Check voltage sag.", "Strong consensus")
+            ),
+            keyTakeaways = listOf("Check charger wattage"),
+            limitations = "Varies by climate.",
+            followUpQuestions = emptyList(),
+            sources = listOf(
+                GroundingSource("Safe Source", "https://example.com/scooter", isMaps = false),
+                GroundingSource("Bad Scheme", "javascript:alert(1)", isMaps = false)
+            ),
+            depthLabel = com.example.ai.DeepResearchDepth.DEEP.label,
+            passesExecuted = 2
+        )
+        val md = report.toShareableMarkdown()
+        assertTrue(md.contains("Deep (2-Pass) (2-pass)"))
+        assertTrue(md.contains("[Safe Source](https://example.com/scooter)"))
+        assertTrue(!md.contains("javascript:"))
+
+        val vm = AiViewModel()
+        vm.planDeepResearch("   ", DeepResearchFocus.GENERAL, com.example.ai.DeepResearchDepth.DEEP)
+        assertTrue(vm.deepResearchPlanState.value is AiTaskState.Error)
+        vm.cancelDeepResearch()
+        assertEquals(AiTaskState.Idle, vm.deepResearchState.value)
+    }
+
+    @Test
     fun aiCapabilitiesJsonParser_clampsScoresAndParsesSortScoreDecision() {
         val raw = """
             {

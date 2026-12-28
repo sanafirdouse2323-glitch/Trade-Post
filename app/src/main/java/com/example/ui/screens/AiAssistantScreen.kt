@@ -94,7 +94,10 @@ import com.example.model.toSeoSlug
 import androidx.core.content.ContextCompat
 import com.example.ai.AiListingAnalysis
 import com.example.ai.AiSearchMatch
+import com.example.ai.DeepResearchDepth
 import com.example.ai.DeepResearchFocus
+import com.example.ai.DeepResearchPlan
+import com.example.ai.DeepResearchProgress
 import com.example.ai.DeepResearchReport
 import com.example.ai.GroundedAnswer
 import com.example.ai.ItemValuationEstimate
@@ -177,7 +180,13 @@ fun AiAssistantScreen(
     onUpdateSvgLayer: (layerId: String, newText: String?, newFillHex: String?) -> Unit = { _, _, _ -> },
     deepResearchState: AiTaskState<DeepResearchReport> = AiTaskState.Idle,
     deepResearchProgress: String = "",
-    onRunDeepResearch: (question: String, focus: DeepResearchFocus) -> Unit = { _, _ -> },
+    deepResearchDetailedProgress: DeepResearchProgress = DeepResearchProgress(),
+    deepResearchPlanState: AiTaskState<DeepResearchPlan> = AiTaskState.Idle,
+    onPlanDeepResearch: (question: String, focus: DeepResearchFocus, depth: DeepResearchDepth) -> Unit = { _, _, _ -> },
+    onUpdateResearchPlanAngles: (List<String>) -> Unit = {},
+    onClearResearchPlan: () -> Unit = {},
+    onRunDeepResearch: (question: String, focus: DeepResearchFocus, depth: DeepResearchDepth, approvedAngles: List<String>?) -> Unit = { _, _, _, _ -> },
+    onCancelDeepResearch: () -> Unit = {},
     onClearDeepResearch: () -> Unit = {},
     searchAgentMessages: List<SearchAgentTurn> = emptyList(),
     searchAgentState: AiTaskState<GroundedAnswer> = AiTaskState.Idle,
@@ -343,7 +352,14 @@ fun AiAssistantScreen(
                 AiStudioTab.DEEP_RESEARCH -> AiDeepResearchTab(
                     deepResearchState = deepResearchState,
                     deepResearchProgress = deepResearchProgress,
+                    deepResearchDetailedProgress = deepResearchDetailedProgress,
+                    deepResearchPlanState = deepResearchPlanState,
+                    initialQuestion = initialQuery,
+                    onPlanDeepResearch = onPlanDeepResearch,
+                    onUpdateResearchPlanAngles = onUpdateResearchPlanAngles,
+                    onClearResearchPlan = onClearResearchPlan,
                     onRunDeepResearch = onRunDeepResearch,
+                    onCancelDeepResearch = onCancelDeepResearch,
                     onClearDeepResearch = onClearDeepResearch
                 )
                 AiStudioTab.SEARCH_AGENT -> AiSearchAgentTab(

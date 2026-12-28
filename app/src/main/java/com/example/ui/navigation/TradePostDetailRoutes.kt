@@ -1469,6 +1469,8 @@ internal fun AiStudioRoute(
     val aiSvgFlyerState by aiViewModel.svgFlyerState.collectAsStateWithLifecycle()
     val deepResearchState by aiViewModel.deepResearchState.collectAsStateWithLifecycle()
     val deepResearchProgress by aiViewModel.deepResearchProgress.collectAsStateWithLifecycle()
+    val deepResearchDetailedProgress by aiViewModel.deepResearchDetailedProgress.collectAsStateWithLifecycle()
+    val deepResearchPlanState by aiViewModel.deepResearchPlanState.collectAsStateWithLifecycle()
     val searchAgentMessages by aiViewModel.searchAgentMessages.collectAsStateWithLifecycle()
     val searchAgentState by aiViewModel.searchAgentState.collectAsStateWithLifecycle()
     val sortScoreDecideState by aiViewModel.sortScoreDecideState.collectAsStateWithLifecycle()
@@ -1560,7 +1562,13 @@ internal fun AiStudioRoute(
         onUpdateSvgLayer = { id, newText, newFill -> aiViewModel.updateSvgLayer(id, newText, newFill) },
         deepResearchState = deepResearchState,
         deepResearchProgress = deepResearchProgress,
+        deepResearchDetailedProgress = deepResearchDetailedProgress,
+        deepResearchPlanState = deepResearchPlanState,
+        onPlanDeepResearch = aiViewModel::planDeepResearch,
+        onUpdateResearchPlanAngles = aiViewModel::updateResearchPlanAngles,
+        onClearResearchPlan = aiViewModel::clearResearchPlan,
         onRunDeepResearch = aiViewModel::runAutonomousDeepResearch,
+        onCancelDeepResearch = aiViewModel::cancelDeepResearch,
         onClearDeepResearch = aiViewModel::clearDeepResearch,
         searchAgentMessages = searchAgentMessages,
         searchAgentState = searchAgentState,
