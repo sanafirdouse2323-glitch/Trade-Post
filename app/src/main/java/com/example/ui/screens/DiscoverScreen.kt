@@ -3,6 +3,9 @@ package com.example.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.MyLocation
@@ -60,6 +64,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -93,6 +98,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -141,6 +147,7 @@ import com.example.ui.state.DiscoverFilterState
 import com.example.ui.state.MarketplaceFeedPolicy
 import com.example.ui.state.PostedWithin
 import com.example.ui.theme.LocalAiAccentColors
+import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.MediaScrimPill
 import com.example.ui.state.SortOption
 import com.example.ui.state.UiState
@@ -419,12 +426,16 @@ fun DiscoverScreen(
                 else -> "Near me"
             }
         }
+        val reducedMotion = LocalReducedMotion.current
+        val isHeaderScrolled by remember(feedListState) {
+            derivedStateOf { feedListState.canScrollBackward }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -535,7 +546,7 @@ fun DiscoverScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -547,7 +558,7 @@ fun DiscoverScreen(
                     onValueChange = onSearchChange,
                     placeholder = {
                         Text(
-                            text = "Search bikes, plumbers, studios, tags...",
+                            text = "Search bikes, services, studios...",
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -571,16 +582,36 @@ fun DiscoverScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.background,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.background
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                        unfocusedBorderColor = Color.Transparent
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("search_input")
                 )
 
+                val filterBtnBg by animateColorAsState(
+                    targetValue = if (activeFilterCount > 0) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    label = "discover_filter_btn_bg"
+                )
+                val filterBtnTint by animateColorAsState(
+                    targetValue = if (activeFilterCount > 0) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    label = "discover_filter_btn_tint"
+                )
                 BadgedBox(
                     badge = {
                         if (activeFilterCount > 0) {
@@ -595,9 +626,12 @@ fun DiscoverScreen(
                     }
                 ) {
                     Surface(
-                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(14.dp),
-                        onClick = { showFilterSheet = true },
+                        color = filterBtnBg,
+                        shape = RoundedCornerShape(16.dp),
+                        onClick = {
+                            haptics.tick()
+                            showFilterSheet = true
+                        },
                         modifier = Modifier
                             .size(52.dp)
                             .testTag("open_filters_button")
@@ -610,7 +644,7 @@ fun DiscoverScreen(
                                 } else {
                                     "Filter listings"
                                 },
-                                tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                tint = filterBtnTint
                             )
                         }
                     }
@@ -688,20 +722,12 @@ fun DiscoverScreen(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(50),
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                            },
-                            border = androidx.compose.foundation.BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            }
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(
@@ -743,6 +769,13 @@ fun DiscoverScreen(
                 }
             }
 
+        }
+
+        AnimatedVisibility(visible = isHeaderScrolled) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+            )
         }
 
         val rawSuccessListings = (listingsState as? UiState.Success)?.data
@@ -1132,9 +1165,18 @@ fun DiscoverScreen(
                                         }
                                     }
                                     if (displayedListings.size >= 2) {
+                                        val compareBg by animateColorAsState(
+                                            targetValue = if (compareModeActive) {
+                                                aiColors.container
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerLow
+                                            },
+                                            animationSpec = tween(if (reducedMotion) 0 else 180),
+                                            label = "compare_chip_bg"
+                                        )
                                         Surface(
-                                            color = if (compareModeActive) aiColors.container else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                            shape = RoundedCornerShape(10.dp),
+                                            color = compareBg,
+                                            shape = RoundedCornerShape(50),
                                             onClick = {
                                                 haptics.tick()
                                                 if (compareModeActive) {
@@ -1146,17 +1188,12 @@ fun DiscoverScreen(
                                             },
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
-                                                .border(
-                                                    width = 1.dp,
-                                                    color = if (compareModeActive) aiColors.accent else MaterialTheme.colorScheme.outlineVariant,
-                                                    shape = RoundedCornerShape(10.dp)
-                                                )
                                                 .testTag("toggle_compare_mode_button")
                                         ) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.AutoMirrored.Filled.CompareArrows,
@@ -1480,10 +1517,10 @@ fun DiscoverScreen(
     if (showFilterSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var minPriceText by remember(showFilterSheet) {
-            mutableStateOf(filterState.minPrice?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
+            mutableStateOf(filterState.minPrice?.let(::formatEditablePriceFilter).orEmpty())
         }
         var maxPriceText by remember(showFilterSheet) {
-            mutableStateOf(filterState.maxPrice?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
+            mutableStateOf(filterState.maxPrice?.let(::formatEditablePriceFilter).orEmpty())
         }
         var selectedCondition by remember(showFilterSheet) {
             mutableStateOf(filterState.conditionFilter)
@@ -1896,17 +1933,27 @@ private fun DiscoverFilterBars(
             (if (filterState.carryabilityFilter != null) 1 else 0)
         var showQuickFilterChips by rememberSaveable { mutableStateOf(false) }
         val expandQuickChips = showQuickFilterChips || activeQuickChipCount > 0
+        val reducedMotionQuick = LocalReducedMotion.current
+        val hapticsQuick = rememberAppHaptics()
+        val quickChevronRotation by animateFloatAsState(
+            targetValue = if (expandQuickChips) 180f else 0f,
+            animationSpec = tween(if (reducedMotionQuick) 0 else 180),
+            label = "quick_filters_chevron"
+        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp)
+                .padding(top = 2.dp)
         ) {
             FilterChip(
                 selected = expandQuickChips,
-                onClick = { showQuickFilterChips = !showQuickFilterChips },
+                onClick = {
+                    hapticsQuick.tick()
+                    showQuickFilterChips = !showQuickFilterChips
+                },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Filled.Tune,
@@ -1914,32 +1961,34 @@ private fun DiscoverFilterBars(
                         modifier = Modifier.size(16.dp)
                     )
                 },
+                trailingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(quickChevronRotation)
+                    )
+                },
                 label = {
                     Text(
-                        text = when {
-                            activeQuickChipCount > 0 -> "Quick filters ($activeQuickChipCount)"
-                            expandQuickChips -> "Hide quick filters"
-                            else -> "Quick filters"
-                        },
+                        text = if (activeQuickChipCount > 0) "Quick filters ($activeQuickChipCount)" else "Quick filters",
                         style = MaterialTheme.typography.labelSmall
                     )
                 },
+                shape = RoundedCornerShape(50),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
                     selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = expandQuickChips,
+                    borderColor = Color.Transparent,
+                    selectedBorderColor = Color.Transparent
+                ),
                 modifier = Modifier.testTag("toggle_quick_filters_chip")
             )
-            if (!expandQuickChips) {
-                Text(
-                    text = "Sales · Free/≤20 · Swap · Campus",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
 
         // Collapsible Pickup Size (Carryability) & Weekend Neighborhood Sales Quick Filter Strip
@@ -2270,9 +2319,8 @@ private fun EmptyDiscoverState(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                .height(140.dp)
+                .clip(RoundedCornerShape(22.dp))
         ) {
             AsyncImage(
                 model = R.drawable.img_hero_marketplace,
@@ -2301,11 +2349,10 @@ private fun EmptyDiscoverState(
         }
 
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(22.dp),
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -2365,5 +2412,14 @@ private fun EmptyDiscoverState(
                 }
             }
         }
+    }
+}
+
+internal fun formatEditablePriceFilter(value: Double): String {
+    if (!value.isFinite() || value < 0.0) return ""
+    return if (value % 1.0 == 0.0 && value <= 1e15) {
+        value.toLong().toString()
+    } else {
+        value.toString()
     }
 }

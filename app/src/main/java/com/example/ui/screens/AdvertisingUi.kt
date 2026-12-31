@@ -206,82 +206,93 @@ internal fun EmptySponsoredAdSlot(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier.fillMaxWidth()
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("empty_sponsored_ad_slot"),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        SponsoredAdHeaderBar(
-            isAdmin = isAdmin,
-            caption = "Empty ad slot",
-            onOpenAdminAds = onOpenAdminAds,
-            onOpenAdvertise = onOpenAdvertise
-        )
-        Card(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("empty_sponsored_ad_slot"),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-            ),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(50)
             ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(48.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Campaign,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(
-                        text = "Reserved for local sponsors",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "No active campaign right now.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = "AD SLOT",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
-                OutlinedButton(
-                    onClick = onOpenAdvertise,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("empty_ad_book_button")
-                ) {
-                    Text("Book", style = MaterialTheme.typography.labelMedium)
-                }
-                IconButton(
-                    onClick = onDismiss,
+            }
+            Text(
+                text = "Local sponsor space",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (isAdmin) {
+                TextButton(
+                    onClick = onOpenAdminAds,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("empty_ad_dismiss_button")
+                        .testTag("discover_ad_admin_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Dismiss sponsored slot",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Text("Admin", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
+                TextButton(
+                    onClick = onOpenAdvertise,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("empty_ad_book_button")
+                ) {
+                    Text("Book", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            } else {
+                TextButton(
+                    onClick = onOpenAdvertise,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("discover_ad_advertise_top_button")
+                ) {
+                    Text("Advertise", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("empty_ad_dismiss_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Dismiss sponsored slot",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

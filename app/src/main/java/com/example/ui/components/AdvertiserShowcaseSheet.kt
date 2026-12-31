@@ -78,7 +78,8 @@ fun AdvertiserShowcaseSheet(
     onOpenTransparency: () -> Unit,
     onOpenCampaign: (AdvertisingCampaign) -> Unit,
     onDismiss: () -> Unit,
-    activeListingsInAreaCount: Int = 0
+    activeListingsInAreaCount: Int = 0,
+    onPreviewPopupAd: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberAppHaptics()
@@ -487,7 +488,7 @@ fun AdvertiserShowcaseSheet(
                 }
             }
 
-            // Booking / Admin actions
+            // Booking / Preview / Admin actions
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -506,7 +507,20 @@ fun AdvertiserShowcaseSheet(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Book Sponsored Ad")
                 }
-                if (isAdmin) {
+                if (onPreviewPopupAd != null) {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.tick()
+                            onDismiss()
+                            onPreviewPopupAd()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("showcase_preview_popup_ad_button")
+                    ) {
+                        Text("Preview Pop-Up Ad")
+                    }
+                } else if (isAdmin) {
                     OutlinedButton(
                         onClick = {
                             haptics.tick()
@@ -517,6 +531,18 @@ fun AdvertiserShowcaseSheet(
                     ) {
                         Text("Admin Queue")
                     }
+                }
+            }
+            if (isAdmin && onPreviewPopupAd != null) {
+                OutlinedButton(
+                    onClick = {
+                        haptics.tick()
+                        onDismiss()
+                        onOpenAdminAds()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Admin Queue")
                 }
             }
         }

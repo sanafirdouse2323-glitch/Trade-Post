@@ -193,9 +193,20 @@ fun isSafeAdImageRef(rawRef: String): Boolean {
     return validPrefix && trimmed.length in 30..140_000
 }
 
+private val adminTimestampFormatter = ThreadLocal<Pair<Locale, SimpleDateFormat>>()
+
 fun formatAdminTimestamp(timestamp: Timestamp?): String {
     val date = timestamp?.toDate() ?: return ""
-    return SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(date)
+    val locale = Locale.getDefault()
+    val cached = adminTimestampFormatter.get()
+    val formatter = if (cached != null && cached.first == locale) {
+        cached.second
+    } else {
+        SimpleDateFormat("dd MMM yyyy, HH:mm", locale).also {
+            adminTimestampFormatter.set(locale to it)
+        }
+    }
+    return formatter.format(date)
 }
 
 fun formatAdminWaitingAge(

@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,7 +41,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.FactCheck
+import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Rule
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AudioFile
@@ -60,6 +65,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -116,6 +123,7 @@ import com.example.model.Listing
 import com.example.model.ListingCategory
 import com.example.model.MarketplaceRegions
 import com.example.ui.components.ItemValuationEstimatePanel
+import com.example.ui.components.rememberAppHaptics
 import com.example.ui.state.AiChatBubble
 import com.example.ui.state.AiTaskState
 import com.example.ui.theme.LocalAiAccentColors
@@ -207,20 +215,35 @@ fun AiAssistantScreen(
     onClearItemValuation: () -> Unit = {}
 ) {
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    val haptics = rememberAppHaptics()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("LocalTrust AI Studio", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "Uses Gemini AI · Avoid sensitive IDs or bank details",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "LocalTrust AI Studio",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                         )
+                        Surface(
+                            color = LocalAiAccentColors.current.container,
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "Gemini",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LocalAiAccentColors.current.onContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 },
                 navigationIcon = {
@@ -247,88 +270,144 @@ fun AiAssistantScreen(
             val aiColors = LocalAiAccentColors.current
             val reducedMotion = LocalReducedMotion.current
             val activeGroup = selectedTab.group
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 14.dp)
             ) {
-                AiStudioGroup.entries.forEach { group ->
-                    val isGroupSelected = activeGroup == group
-                    Surface(
-                        color = if (isGroupSelected) aiColors.container else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(10.dp),
-                        onClick = {
-                            val firstTab = AiStudioTab.entries.first { it.group == group }
-                            selectedTab = firstTab
-                        },
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
-                            .weight(1f)
-                            .border(
-                                width = 1.dp,
-                                color = if (isGroupSelected) aiColors.accent else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .testTag("ai_group_${group.name.lowercase()}")
+                            .fillMaxWidth()
+                            .padding(4.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = group.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isGroupSelected) aiColors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        AiStudioGroup.entries.forEach { group ->
+                            val isGroupSelected = activeGroup == group
+                            val segBg by animateColorAsState(
+                                targetValue = if (isGroupSelected) aiColors.container else Color.Transparent,
+                                animationSpec = tween(if (reducedMotion) 0 else 180),
+                                label = "ai_group_bg_${group.name}"
                             )
+                            val segTint by animateColorAsState(
+                                targetValue = if (isGroupSelected) aiColors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                animationSpec = tween(if (reducedMotion) 0 else 180),
+                                label = "ai_group_tint_${group.name}"
+                            )
+                            val groupIcon = when (group) {
+                                AiStudioGroup.ASK_FIND -> Icons.Filled.AutoAwesome
+                                AiStudioGroup.CREATE_PRICE -> Icons.Filled.Image
+                                AiStudioGroup.CHECK_DECIDE -> Icons.AutoMirrored.Filled.FactCheck
+                            }
+                            Surface(
+                                color = segBg,
+                                tonalElevation = if (isGroupSelected) 1.dp else 0.dp,
+                                shape = RoundedCornerShape(12.dp),
+                                onClick = {
+                                    haptics.tick()
+                                    val firstTab = AiStudioTab.entries.first { it.group == group }
+                                    selectedTab = firstTab
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("ai_group_${group.name.lowercase()}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = groupIcon,
+                                        contentDescription = null,
+                                        tint = segTint,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = group.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = segTint,
+                                        fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
 
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-            ) {
-                items(AiStudioTab.entries) { tab ->
-                    val inActiveGroup = tab.group == activeGroup
-                    FilterChip(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        label = {
-                            Text(
-                                text = tab.label,
-                                fontWeight = if (selectedTab == tab) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        },
-                        colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = aiColors.container,
-                            selectedLabelColor = aiColors.onContainer,
-                            containerColor = if (inActiveGroup) {
-                                aiColors.container.copy(alpha = 0.28f)
-                            } else {
-                                Color.Transparent
-                            }
-                        ),
-                        border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selectedTab == tab,
-                            selectedBorderColor = aiColors.accent,
-                            borderColor = if (inActiveGroup) {
-                                aiColors.accent.copy(alpha = 0.4f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            }
-                        ),
-                        modifier = Modifier.testTag("ai_tab_${tab.name.lowercase()}")
-                    )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(AiStudioTab.entries, key = { it.name }) { tab ->
+                        val isSelected = selectedTab == tab
+                        val inActiveGroup = tab.group == activeGroup
+                        val tabIcon = when (tab) {
+                            AiStudioTab.CHAT -> Icons.AutoMirrored.Filled.Chat
+                            AiStudioTab.MATCH_GROUND -> Icons.Filled.Layers
+                            AiStudioTab.DOCS_PHOTO -> Icons.Filled.Description
+                            AiStudioTab.AUDIO_TRANSLATE -> Icons.Filled.Translate
+                            AiStudioTab.DEEP_RESEARCH -> Icons.AutoMirrored.Filled.ManageSearch
+                            AiStudioTab.SEARCH_AGENT -> Icons.Filled.Public
+                            AiStudioTab.DECIDE_SCORE -> Icons.AutoMirrored.Filled.Rule
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                if (!isSelected) haptics.tick()
+                                selectedTab = tab
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = tabIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = aiColors.container,
+                                selectedLabelColor = aiColors.onContainer,
+                                selectedLeadingIconColor = aiColors.accent,
+                                containerColor = if (inActiveGroup) {
+                                    aiColors.container.copy(alpha = 0.24f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                iconColor = if (inActiveGroup) aiColors.onContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                selectedBorderColor = aiColors.accent.copy(alpha = 0.6f),
+                                borderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.testTag("ai_tab_${tab.name.lowercase()}")
+                        )
+                    }
                 }
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                )
             }
 
             AnimatedContent(

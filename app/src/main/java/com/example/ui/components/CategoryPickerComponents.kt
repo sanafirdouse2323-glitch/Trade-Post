@@ -516,9 +516,9 @@ fun CategoryFilterBar(
                 breadcrumbScroll.animateScrollTo(breadcrumbScroll.maxValue)
             }
             Surface(
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("active_category_breadcrumb_bar")

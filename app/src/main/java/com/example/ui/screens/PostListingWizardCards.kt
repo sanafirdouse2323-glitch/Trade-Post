@@ -263,7 +263,7 @@ internal fun PostListingStepBar(
             contentPadding = PaddingValues(vertical = 2.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            itemsIndexed(POST_LISTING_WIZARD_STEPS) { idx, label ->
+            itemsIndexed(POST_LISTING_WIZARD_STEPS, key = { idx, _ -> idx }) { idx, label ->
                 val selected = currentStep == idx
                 val done = stepCompleted.getOrElse(idx) { false }
                 Surface(

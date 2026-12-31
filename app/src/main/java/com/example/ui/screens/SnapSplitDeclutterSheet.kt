@@ -651,7 +651,10 @@ fun SnapSplitDeclutterDialog(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 modifier = Modifier.weight(1f)
                                             ) {
-                                                itemsIndexed(draft.photoUrls) { pIdx, ref ->
+                                                itemsIndexed(
+                                                    items = draft.photoUrls,
+                                                    key = { pIdx, ref -> "${pIdx}_${ref.length}_${ref.hashCode()}" }
+                                                ) { pIdx, ref ->
                                                     AsyncImage(
                                                         model = MediaPickerUtils.decodeDisplayModel(ref),
                                                         contentDescription = "Draft ${idx + 1} photo ${pIdx + 1}",

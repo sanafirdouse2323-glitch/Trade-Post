@@ -16,6 +16,7 @@ import androidx.core.location.LocationManagerCompat
 import com.example.model.LocationPrivacyHelper
 import com.example.model.MarketplaceRegions
 import com.example.model.OriginConfidence
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -275,6 +276,8 @@ object LocationHelper {
                 cityName = city,
                 localityName = subLoc ?: city
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             GpsLocationResult(latitude, longitude, "")
         }

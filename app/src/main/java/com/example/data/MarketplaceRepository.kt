@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.model.AccountType
 import com.example.model.AdCampaignDraft
@@ -63,8 +64,10 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Date
+import java.util.LinkedHashMap
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+
+private const val MAX_LISTING_SNAPSHOT_CACHE = 400
 
 class MarketplaceRepository(
     private val db: FirebaseFirestore,
@@ -76,7 +79,23 @@ class MarketplaceRepository(
         )
     )
 
-    private val listingSnapshotCache = ConcurrentHashMap<String, DocumentSnapshot>()
+    private val listingSnapshotCache = object : LinkedHashMap<String, DocumentSnapshot>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DocumentSnapshot>?): Boolean =
+            size > MAX_LISTING_SNAPSHOT_CACHE
+    }
+
+    private fun cacheListingSnapshot(doc: DocumentSnapshot) {
+        synchronized(listingSnapshotCache) {
+            listingSnapshotCache[doc.id] = doc
+        }
+    }
+
+    private fun getCachedListingSnapshot(id: String): DocumentSnapshot? =
+        synchronized(listingSnapshotCache) { listingSnapshotCache[id] }
+
+    private fun removeCachedListingSnapshot(id: String) {
+        synchronized(listingSnapshotCache) { listingSnapshotCache.remove(id) }
+    }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -115,7 +134,7 @@ class MarketplaceRepository(
                 .limit(boundedLimit)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.forEach { doc -> listingSnapshotCache[doc.id] = doc }
+                    snapshot.documents.forEach { doc -> cacheListingSnapshot(doc) }
                     snapshot.toObjects(
                         Listing::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -137,14 +156,14 @@ class MarketplaceRepository(
                 .whereIn("status", listOf(ListingStatus.ACTIVE.name, ListingStatus.RESERVED.name))
                 .orderBy("createdAt", Query.Direction.DESCENDING)
             if (!afterCursor.isNullOrBlank()) {
-                val cursorDoc = listingSnapshotCache[afterCursor]
+                val cursorDoc = getCachedListingSnapshot(afterCursor)
                     ?: db.collection(path).document(afterCursor).get().await()
                 if (cursorDoc.exists()) {
                     query = query.startAfter(cursorDoc)
                 }
             }
             val snap = query.limit(bounded.toLong() + 1L).get().await()
-            snap.documents.forEach { doc -> listingSnapshotCache[doc.id] = doc }
+            snap.documents.forEach { doc -> cacheListingSnapshot(doc) }
             val all = snap.toObjects(
                 Listing::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -1327,9 +1346,11 @@ class MarketplaceRepository(
                     "sellerLastSeenAt" to if (sellerShowLastSeen) FieldValue.serverTimestamp() else FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                val batch = db.batch()
-                nonSold.forEach { doc -> batch.update(doc.reference, listingSync) }
-                batch.commit().await()
+                for (chunk in nonSold.chunked(400)) {
+                    val batch = db.batch()
+                    chunk.forEach { doc -> batch.update(doc.reference, listingSync) }
+                    batch.commit().await()
+                }
             }
 
             Result.success(Unit)
@@ -1640,7 +1661,12 @@ class MarketplaceRepository(
 
             val uid = auth.currentUser?.uid
             val showLastSeen = uid?.let {
-                runCatching { db.collection("sellers").document(it).get().await().getBoolean("showLastSeen") }.getOrNull()
+                runCatching { db.collection("sellers").document(it).get().await().getBoolean("showLastSeen") }
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        Log.w("MarketplaceRepository", "Failed to read showLastSeen for listing update", err)
+                    }
+                    .getOrNull()
             } ?: true
 
             val updates = mutableMapOf<String, Any>(
@@ -2141,16 +2167,26 @@ class MarketplaceRepository(
                 val commentsSnap = listingRef.collection("comments").get().await()
                 commentsSnap.documents.forEach { doc ->
                     runCatching { doc.reference.delete().await() }
+                        .onFailure { err ->
+                            if (err is CancellationException) throw err
+                            Log.w("MarketplaceRepository", "Failed to delete comment ${doc.id} for listing $listingId", err)
+                        }
                 }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("MarketplaceRepository", "Failed to query comments during deleteListing($listingId)", err)
             }
             runCatching {
                 db.collection("users").document(uid).collection("saved").document(listingId).delete().await()
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("MarketplaceRepository", "Failed to remove saved entry during deleteListing($listingId)", err)
             }
             val deleteBatch = db.batch()
             deleteBatch.delete(listingRef.collection("media").document("gallery"))
             deleteBatch.delete(listingRef)
             deleteBatch.commit().await()
-            listingSnapshotCache.remove(listingId)
+            removeCachedListingSnapshot(listingId)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -3387,7 +3423,13 @@ class MarketplaceRepository(
             }
             for (doc in ownListings.documents) {
                 val galleryRef = doc.reference.collection("media").document("gallery")
-                if (runCatching { galleryRef.get().await().exists() }.getOrDefault(false)) {
+                val hasGallery = runCatching { galleryRef.get().await().exists() }
+                    .onFailure { err ->
+                        if (err is CancellationException) throw err
+                        Log.w("MarketplaceRepository", "Failed to check gallery doc for listing ${doc.id} during account deletion", err)
+                    }
+                    .getOrDefault(false)
+                if (hasGallery) {
                     mediaRefs += galleryRef
                 }
                 runCatching {
@@ -3396,6 +3438,9 @@ class MarketplaceRepository(
                             mediaRefs += cDoc.reference
                         }
                     }
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w("MarketplaceRepository", "Failed to scan listing comments for ${doc.id} during account deletion", err)
                 }
                 otherRefs += doc.reference
             }
@@ -3404,10 +3449,16 @@ class MarketplaceRepository(
             runCatching {
                 db.collectionGroup("comments").whereEqualTo("authorId", uid).get().await()
                     .documents.forEach { otherRefs += it.reference }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("MarketplaceRepository", "Failed to clean up authored comments during account deletion", err)
             }
             runCatching {
                 db.collectionGroup("reviews").whereEqualTo("reviewerId", uid).get().await()
                     .documents.forEach { otherRefs += it.reference }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("MarketplaceRepository", "Failed to clean up authored reviews during account deletion", err)
             }
 
             listOf("saved", "blocked", "private", "privatePins").forEach { subCol ->
@@ -3430,6 +3481,9 @@ class MarketplaceRepository(
                             otherRefs += adDoc.reference
                         }
                     }
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                Log.w("MarketplaceRepository", "Failed to clean up draft/rejected ad campaigns during account deletion", err)
             }
 
             val bizRef = db.collection("businesses").document(uid)

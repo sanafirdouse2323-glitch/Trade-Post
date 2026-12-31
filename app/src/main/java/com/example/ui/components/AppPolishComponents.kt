@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -70,11 +74,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.R
 import com.example.model.InAppNotificationItem
 import com.example.model.NotificationKind
 import com.example.ui.theme.ThemeMode
@@ -126,57 +135,59 @@ fun OnboardingTourDialog(
     onDismiss: () -> Unit,
     reducedMotion: Boolean = false,
     onOpenStudentPass: (() -> Unit)? = null,
-    onOpenAdvertiserShowcase: (() -> Unit)? = null
+    onOpenAdvertiserShowcase: (() -> Unit)? = null,
+    onOpenPromoPopup: (() -> Unit)? = null,
+    onOpenPhoneSignIn: (() -> Unit)? = null
 ) {
     val pages = remember {
         listOf(
             OnboardingPage(
                 icon = Icons.Filled.Explore,
                 roleLabel = "Buyers",
-                title = "Welcome & Browse Nearby",
-                whyUseful = "Find verified neighborhood deals without endless scrolling",
-                body = "Explore local listings by category, search, saved searches, distance radius, and Quick filters — switch smoothly between list and grid views or compare up to 3 listings side by side.",
-                highlights = listOf("Discover", "Compare 2–3", "Quick Filters")
+                title = "How LocalTrust Works",
+                whyUseful = "1. Browse nearby · 2. Chat & verify · 3. Pay on pickup",
+                body = "Explore 12 categories and nested subcategories with smart filters, nearby map pins, saved searches, and side-by-side comparison for up to 3 listings.",
+                highlights = listOf("12 Categories", "Nearby Map", "Compare 2–3")
             ),
             OnboardingPage(
                 icon = Icons.Filled.AddCircleOutline,
                 roleLabel = "Sellers",
-                title = "Post in Seconds",
+                title = "Post Fast & Declutter",
                 whyUseful = "Turn clutter or dorm move-outs into cash in one flow",
-                body = "Start with Quick Listing for a fast one-screen post, or jump into Full Wizard for specs, safe-zone, carryability, drafts, Quality Score ring, and batch Snap & Split.",
-                highlights = listOf("Quick Listing", "Quality Ring", "Snap & Split")
+                body = "Use Quick Listing for a one-screen post, or the 5-step Wizard for specs, safe-meetup zones, expiry options (30/60/90d), Quality Score ring, and batch Snap & Split.",
+                highlights = listOf("Quick Post", "Quality Ring", "Snap & Split")
             ),
             OnboardingPage(
                 icon = Icons.Filled.AutoAwesome,
                 roleLabel = "AI Studio",
-                title = "Quiet Smart Helpers",
-                whyUseful = "Price fairly, check photos, and translate chats with one tap",
-                body = "Helpful Gemini AI sits inside your tools when you need it — photo auto-fill, condition checks, fair-price hints, and inline message translation — never interrupting your flow.",
-                highlights = listOf("Photo Auto-Fill", "Price Hints", "Translation")
+                title = "AI Studio & Deep Research",
+                whyUseful = "Price fairly, generate SVG flyers & run 2-pass web research",
+                body = "7 built-in AI tools help you draft listings, check photos, translate chats, run live fact-checked searches, score rules, and compile cited Deep Research reports.",
+                highlights = listOf("Deep Research", "SVG Flyers", "Live Translate")
             ),
             OnboardingPage(
                 icon = Icons.AutoMirrored.Filled.Chat,
                 roleLabel = "Students",
                 title = "Campus Pass & Safe-Meetup",
-                whyUseful = "Built for university dorm moves, textbook swaps & safe handovers",
-                body = "Use the classic Campus Marketplace Pass to filter by university, request .edu email review, send offers or swaps, and confirm in-person pickups with a 4-digit PIN at Safe-Meetup Zones.",
+                whyUseful = "Built for university dorm moves, swaps & safe handovers",
+                body = "Filter by university, request .edu email review, negotiate offers or swaps, and confirm in-person pickups with a 4-digit PIN at Safe-Meetup Zones.",
                 highlights = listOf("Campus Pass", "Swap & Free", "4-Digit PIN")
             ),
             OnboardingPage(
                 icon = Icons.Filled.Storefront,
                 roleLabel = "Sponsors",
-                title = "Storefronts & Local Ads",
-                whyUseful = "Give local shops and external sponsors transparent reach",
-                body = "Manage your Business Page, Reviews, and Boost Credits in Studio. External advertisers can book separate, clearly labeled Sponsored placements with DSA / FTC transparency.",
-                highlights = listOf("Business Page", "Sponsored Ads", "Ad Preview")
+                title = "Storefronts & Promo Ads",
+                whyUseful = "Reach nearby shoppers with transparent, reviewed promotions",
+                body = "Launch a Business Page with boosts and an inquiry guarantee. Local advertisers can preview and book clearly labeled Sponsored cards and spotlight pop-up ads.",
+                highlights = listOf("Business Page", "Pop-Up Ad", "Boost Guarantee")
             ),
             OnboardingPage(
                 icon = Icons.Filled.Shield,
                 roleLabel = "Safety",
-                title = "Privacy, Safety & Controls",
-                whyUseful = "Exact addresses stay private and scams get flagged early",
-                body = "Automatic scam alerts protect chats, ads stay transparently labeled, and Settings lets you adjust region, currency, theme, data export, and replay this guide anytime.",
-                highlights = listOf("Scam Shield", "Privacy", "Regional Controls")
+                title = "Sign In, Privacy & Safety",
+                whyUseful = "Google Sign-In, optional SMS OTP, Scam Shield & 6 languages",
+                body = "Browse locally or sync with Google Sign-In and optional SMS phone verification. Exact GPS stays private (~1.1 km public), chats get scam alerts, and Settings supports 6 languages & RTL.",
+                highlights = listOf("Google + SMS OTP", "Scam Shield", "6 Languages")
             )
         )
     }
@@ -228,26 +239,50 @@ fun OnboardingTourDialog(
                         Spacer(modifier = Modifier.height(48.dp))
                     }
                 }
+                val haptics = rememberAppHaptics()
                 // Role quick-jump pills for instant exploration
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     quickJumpRoles.forEach { (label, targetIdx) ->
                         val active = pageIndex == targetIdx
+                        val pillBg by animateColorAsState(
+                            targetValue = if (active) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            animationSpec = tween(if (reducedMotion) 0 else 180),
+                            label = "onboarding_role_bg_$label"
+                        )
+                        val pillFg by animateColorAsState(
+                            targetValue = if (active) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = tween(if (reducedMotion) 0 else 180),
+                            label = "onboarding_role_fg_$label"
+                        )
                         Surface(
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            color = pillBg,
                             shape = RoundedCornerShape(50),
-                            onClick = { pageIndex = targetIdx },
-                            modifier = Modifier.testTag("onboarding_role_${label.lowercase()}")
+                            onClick = {
+                                if (!active) haptics.tick()
+                                pageIndex = targetIdx
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("onboarding_role_${label.lowercase()}")
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = pillFg,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -271,19 +306,36 @@ fun OnboardingTourDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer)
-                        ) {
-                            Icon(
-                                imageVector = current.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(28.dp)
+                        if (idx == 0 || idx == 4) {
+                            val artRes = if (idx == 4) R.drawable.img_promo_popup_ad else R.drawable.img_feature_spotlight
+                            val artPreview = if (LocalInspectionMode.current) painterResource(artRes) else null
+                            AsyncImage(
+                                model = artRes,
+                                contentDescription = if (idx == 4) "LocalTrust promotional ad preview" else "LocalTrust feature highlights",
+                                placeholder = artPreview,
+                                error = artPreview,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .heightIn(max = 136.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                             )
+                        } else {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                            ) {
+                                Icon(
+                                    imageVector = current.icon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         }
                         Text(
                             text = current.title,
@@ -373,15 +425,42 @@ fun OnboardingTourDialog(
                             ) {
                                 Text("Preview Campus Pass")
                             }
-                        } else if (idx == 4 && onOpenAdvertiserShowcase != null) {
+                        } else if (idx == 4 && (onOpenAdvertiserShowcase != null || onOpenPromoPopup != null)) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                            ) {
+                                if (onOpenPromoPopup != null) {
+                                    TextButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenPromoPopup()
+                                        },
+                                        modifier = Modifier.testTag("onboarding_open_promo_popup_button")
+                                    ) {
+                                        Text("Open Promo Ad Pop-Up")
+                                    }
+                                }
+                                if (onOpenAdvertiserShowcase != null) {
+                                    TextButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onOpenAdvertiserShowcase()
+                                        },
+                                        modifier = Modifier.testTag("onboarding_open_ads_showcase_button")
+                                    ) {
+                                        Text("Preview Sponsor Ads")
+                                    }
+                                }
+                            }
+                        } else if (idx == 5 && onOpenPhoneSignIn != null) {
                             TextButton(
                                 onClick = {
                                     onDismiss()
-                                    onOpenAdvertiserShowcase()
+                                    onOpenPhoneSignIn()
                                 },
-                                modifier = Modifier.testTag("onboarding_open_ads_showcase_button")
+                                modifier = Modifier.testTag("onboarding_open_phone_signin_button")
                             ) {
-                                Text("Preview Sponsor Ads")
+                                Text("Sign In / Verify via SMS")
                             }
                         }
                     }

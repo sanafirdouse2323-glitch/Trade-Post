@@ -350,11 +350,11 @@ class UxSmoothnessRobolectricTest {
         composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("2 of 6")
         composeRule.onNodeWithTag("onboarding_back_button").assertIsDisplayed()
 
-        // Step to Quiet Smart Helpers page (page 3) and verify subtle copy
+        // Step to AI Studio & Deep Research page (page 3) and verify updated copy
         composeRule.onNodeWithTag("onboarding_next_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("onboarding_step_label").assertTextContains("3 of 6")
-        composeRule.onNodeWithText("Quiet Smart Helpers").assertIsDisplayed()
+        composeRule.onNodeWithText("AI Studio & Deep Research").assertIsDisplayed()
 
         composeRule.onNodeWithTag("onboarding_back_button").performClick()
         composeRule.waitForIdle()

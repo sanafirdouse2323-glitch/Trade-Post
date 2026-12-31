@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +66,9 @@ import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,11 +77,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ai.DeepResearchDepth
 import com.example.ai.DeepResearchFocus
@@ -119,6 +124,23 @@ internal fun AiDeepResearchTab(
     val isPlanning = deepResearchPlanState is AiTaskState.Loading
     val isBusy = isLoading || isPlanning
 
+    LaunchedEffect(deepResearchPlanState is AiTaskState.Success) {
+        if (deepResearchPlanState !is AiTaskState.Success) {
+            newAngleText = ""
+        }
+    }
+
+    fun invalidatePlanIfStale(nextQuestion: String, nextFocus: DeepResearchFocus, nextDepth: DeepResearchDepth) {
+        val activePlan = (deepResearchPlanState as? AiTaskState.Success)?.data ?: return
+        val changed = nextQuestion.trim() != activePlan.question.trim() ||
+            nextFocus != activePlan.focus ||
+            nextDepth != activePlan.depth
+        if (changed) {
+            onClearResearchPlan()
+            newAngleText = ""
+        }
+    }
+
     val sampleTopics = listOf(
         "Compare refurbished OLED TVs vs Mini-LED resale reliability in 2025-2026",
         "Consumer protection rules & safe-meetup best practices for peer-to-peer bike sales",
@@ -134,14 +156,14 @@ internal fun AiDeepResearchTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 1.dp,
+            shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
                 .testTag("ai_deep_research_card")
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -151,10 +173,10 @@ internal fun AiDeepResearchTab(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
-                    Text("Autonomous Deep Research", style = MaterialTheme.typography.titleMedium)
+                    Text("Autonomous Deep Research", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 }
                 Text(
-                    text = "Plan your angles or launch straight into multi-step Google Search research. Runs securely with Firebase AI Logic & live web grounding — no API key needed.",
+                    text = "Multi-step Google Search research grounded in live web sources.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -167,13 +189,25 @@ internal fun AiDeepResearchTab(
                     DeepResearchDepth.entries.forEach { depth ->
                         FilterChip(
                             selected = selectedDepth == depth,
-                            onClick = { if (!isBusy) selectedDepth = depth },
+                            onClick = {
+                                if (!isBusy && selectedDepth != depth) {
+                                    selectedDepth = depth
+                                    invalidatePlanIfStale(question, selectedFocus, depth)
+                                }
+                            },
                             label = {
                                 Text(
                                     "${depth.label} · ${depth.subtitle}",
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             },
+                            shape = RoundedCornerShape(50),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selectedDepth == depth,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = Color.Transparent
+                            ),
                             modifier = Modifier.testTag("deep_research_depth_${depth.name.lowercase()}")
                         )
                     }
@@ -187,8 +221,20 @@ internal fun AiDeepResearchTab(
                     DeepResearchFocus.entries.forEach { focus ->
                         FilterChip(
                             selected = selectedFocus == focus,
-                            onClick = { if (!isBusy) selectedFocus = focus },
+                            onClick = {
+                                if (!isBusy && selectedFocus != focus) {
+                                    selectedFocus = focus
+                                    invalidatePlanIfStale(question, focus, selectedDepth)
+                                }
+                            },
                             label = { Text(focus.label, style = MaterialTheme.typography.labelSmall) },
+                            shape = RoundedCornerShape(50),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selectedFocus == focus,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = Color.Transparent
+                            ),
                             modifier = Modifier.testTag("deep_research_focus_${focus.name.lowercase()}")
                         )
                     }
@@ -196,11 +242,15 @@ internal fun AiDeepResearchTab(
 
                 OutlinedTextField(
                     value = question,
-                    onValueChange = { question = it },
+                    onValueChange = {
+                        question = it
+                        invalidatePlanIfStale(it, selectedFocus, selectedDepth)
+                    },
                     label = { Text("Complex research question") },
                     placeholder = { Text("Ask a multi-part question to investigate across the web...") },
                     minLines = 2,
                     maxLines = 4,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("ai_deep_research_input")
@@ -208,15 +258,42 @@ internal fun AiDeepResearchTab(
 
                 if (deepResearchState is AiTaskState.Idle && deepResearchPlanState is AiTaskState.Idle) {
                     Text(
-                        "Try a sample investigation",
+                        "Try an example",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    sampleTopics.forEach { sample ->
-                        SuggestionChip(
-                            onClick = { question = sample },
-                            label = { Text(sample, style = MaterialTheme.typography.labelSmall) }
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sampleTopics.forEach { sample ->
+                            Surface(
+                                onClick = { question = sample },
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = sample,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -235,7 +312,10 @@ internal fun AiDeepResearchTab(
                         Text(if (isPlanning) "Planning..." else "Plan First")
                     }
                     Button(
-                        onClick = { onRunDeepResearch(question, selectedFocus, selectedDepth, null) },
+                        onClick = {
+                            newAngleText = ""
+                            onRunDeepResearch(question, selectedFocus, selectedDepth, null)
+                        },
                         enabled = !isBusy,
                         modifier = Modifier
                             .weight(1.25f)
@@ -392,13 +472,17 @@ internal fun AiDeepResearchTab(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
-                            onClick = onClearResearchPlan,
+                            onClick = {
+                                newAngleText = ""
+                                onClearResearchPlan()
+                            },
                             modifier = Modifier.weight(0.8f)
                         ) {
                             Text("Dismiss")
                         }
                         Button(
                             onClick = {
+                                newAngleText = ""
                                 onRunDeepResearch(
                                     plan.question,
                                     plan.focus,

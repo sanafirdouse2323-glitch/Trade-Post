@@ -1735,7 +1735,9 @@ internal fun SettingsRoute(
     onSignInWithGoogleClick: () -> Unit,
     onBack: () -> Unit,
     onNavigateSingleTop: (String) -> Unit,
-    onPopToDiscover: () -> Unit
+    onPopToDiscover: () -> Unit,
+    onOpenPhoneSignIn: (() -> Unit)? = null,
+    isPhoneLinked: Boolean = false
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val dynamicColorEnabled by viewModel.dynamicColorEnabled.collectAsStateWithLifecycle()
@@ -1787,6 +1789,8 @@ internal fun SettingsRoute(
         onOpenPrivacyNotice = {},
         onSignInWithGoogleClick = onSignInWithGoogleClick,
         onSignOutClick = { signOut(credentialManager, scope) },
+        onOpenPhoneSignIn = onOpenPhoneSignIn,
+        isPhoneLinked = isPhoneLinked,
         onDeleteAccountConfirmed = {
             if (isCloudSignedIn) {
                 scope.launch {

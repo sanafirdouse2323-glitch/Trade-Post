@@ -41,6 +41,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +95,10 @@ private enum class InboxFilter(val label: String) {
     OFFERS("Offers")
 }
 
+private val conversationDateFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("MMM d", Locale.US)
+}
+
 private fun formatConversationTimestamp(
     ts: Timestamp?,
     nowMillis: Long = System.currentTimeMillis()
@@ -107,7 +113,7 @@ private fun formatConversationTimestamp(
         mins < 60L -> "${mins}m"
         hours < 24L -> "${hours}h"
         days < 7L -> "${days}d"
-        else -> SimpleDateFormat("MMM d", Locale.US).format(Date(millis))
+        else -> conversationDateFormatter.get()?.format(Date(millis)).orEmpty()
     }
 }
 
@@ -243,10 +249,12 @@ fun MessagesInboxScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.background,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.background
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                            unfocusedBorderColor = Color.Transparent
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -256,10 +264,26 @@ fun MessagesInboxScreen(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(InboxFilter.entries, key = { it.name }) { filter ->
                             val count = filterCounts[filter] ?: 0
+                            val isSelected = selectedFilter == filter
                             FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { selectedFilter = filter },
+                                selected = isSelected,
+                                onClick = {
+                                    if (!isSelected) haptics.tick()
+                                    selectedFilter = filter
+                                },
                                 label = { Text("${filter.label} ($count)") },
+                                shape = RoundedCornerShape(50),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = Color.Transparent,
+                                    selectedBorderColor = Color.Transparent
+                                ),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                ),
                                 modifier = Modifier.testTag("messages_filter_${filter.name.lowercase()}")
                             )
                         }

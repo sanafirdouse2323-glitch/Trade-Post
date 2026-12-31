@@ -100,9 +100,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val bubbleTimeFormatter = ThreadLocal.withInitial {
+    SimpleDateFormat("h:mm a", Locale.US)
+}
+
 private fun formatBubbleTimestamp(ts: Timestamp?): String {
     val millis = ts?.let { it.seconds * 1000L + it.nanoseconds / 1_000_000L } ?: return "Sending..."
-    return SimpleDateFormat("h:mm a", Locale.US).format(Date(millis))
+    return bubbleTimeFormatter.get()?.format(Date(millis)).orEmpty()
 }
 
 @OptIn(ExperimentalLayoutApi::class)

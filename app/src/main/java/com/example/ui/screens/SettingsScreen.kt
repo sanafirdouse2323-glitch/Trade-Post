@@ -129,7 +129,9 @@ fun SettingsScreen(
     onSignOutClick: () -> Unit,
     onDeleteAccountConfirmed: () -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenPhoneSignIn: (() -> Unit)? = null,
+    isPhoneLinked: Boolean = false
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -782,6 +784,27 @@ fun SettingsScreen(
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text(if (isCloudSignedIn) "Sign Out" else "Sign In")
+                        }
+                    }
+
+                    if (onOpenPhoneSignIn != null) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics.tick()
+                                onOpenPhoneSignIn()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_phone_signin_button")
+                        ) {
+                            Text(
+                                when {
+                                    isPhoneLinked -> "Phone Verified (SMS Linked)"
+                                    isCloudSignedIn -> "Verify Phone with SMS Code"
+                                    else -> "Sign In with SMS Code (OTP)"
+                                }
+                            )
                         }
                     }
 

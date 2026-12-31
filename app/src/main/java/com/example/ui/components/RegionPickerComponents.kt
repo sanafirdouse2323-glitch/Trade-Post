@@ -453,22 +453,18 @@ fun RegionFilterBar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Single Compact Location Selector Bar
+        // Single Compact Tonal Location Selector Pill
         Surface(
             onClick = { showRegionSheet = true },
             color = if (activeCountry != null) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                MaterialTheme.colorScheme.surfaceContainerLow
             },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = if (activeCountry != null) 1.dp else 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = if (activeCountry != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant,
-                    shape = RoundedCornerShape(14.dp)
-                )
                 .testTag("region_picker_button")
         ) {
             Row(

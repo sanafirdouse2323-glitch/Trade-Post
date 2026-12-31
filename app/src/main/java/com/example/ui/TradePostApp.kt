@@ -61,6 +61,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -111,6 +112,8 @@ import com.example.ui.components.InAppNotificationCenterSheet
 import com.example.ui.components.NearbyExplorerMapSheet
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.components.OnboardingTourDialog
+import com.example.ui.components.PhoneSignInDialog
+import com.example.ui.components.PromoSpotlightPopupDialog
 import com.example.ui.components.StudentCampusPassSheet
 import com.example.ui.components.rememberAppHaptics
 import com.example.ui.navigation.AdminConsoleRoute
@@ -229,6 +232,8 @@ fun TradePostApp(
     var showGuidePopup by remember { mutableStateOf(false) }
     var showStudentPassSheet by remember { mutableStateOf(false) }
     var showAdvertiserShowcaseSheet by remember { mutableStateOf(false) }
+    var showPromoAdPopup by remember { mutableStateOf(false) }
+    var showPhoneSignInDialog by remember { mutableStateOf(false) }
     var showNearbyMapSheet by remember { mutableStateOf(false) }
     var forwardedSharedPhotoUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var isFloatingHubExpanded by remember { mutableStateOf(false) }
@@ -979,7 +984,13 @@ fun TradePostApp(
                             onSignInWithGoogleClick = ::triggerGoogleSignIn,
                             onBack = { navController.popBackStack() },
                             onNavigateSingleTop = ::navigateSingleTop,
-                            onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) }
+                            onPopToDiscover = { navController.popBackStack(TradePostDestinations.DISCOVER, false) },
+                            onOpenPhoneSignIn = { showPhoneSignInDialog = true },
+                            isPhoneLinked = isCloudSignedIn &&
+                                runCatching {
+                                    com.google.firebase.FirebaseApp.getApps(context).isNotEmpty() &&
+                                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.phoneNumber?.isNotBlank() == true
+                                }.getOrDefault(false)
                         )
                     }
                 }
@@ -996,7 +1007,9 @@ fun TradePostApp(
             },
             reducedMotion = reducedMotion,
             onOpenStudentPass = { showStudentPassSheet = true },
-            onOpenAdvertiserShowcase = { showAdvertiserShowcaseSheet = true }
+            onOpenAdvertiserShowcase = { showAdvertiserShowcaseSheet = true },
+            onOpenPromoPopup = { showPromoAdPopup = true },
+            onOpenPhoneSignIn = { showPhoneSignInDialog = true }
         )
     }
 
@@ -1084,7 +1097,49 @@ fun TradePostApp(
                 }
             },
             onDismiss = { showAdvertiserShowcaseSheet = false },
-            activeListingsInAreaCount = activeCount
+            activeListingsInAreaCount = activeCount,
+            onPreviewPopupAd = { showPromoAdPopup = true }
+        )
+    }
+
+    if (showPromoAdPopup) {
+        val liveAds = (liveAdvertisingState as? UiState.Success)?.data.orEmpty()
+        val firstLiveAd = liveAds.firstOrNull { it.isCurrentlyLive() }
+        val areaLabel = filterState.selectedCity?.takeIf { it.isNotBlank() }
+            ?: mySellerProfile?.city?.takeIf { it.isNotBlank() }
+            ?: "your neighborhood"
+        PromoSpotlightPopupDialog(
+            liveCampaign = firstLiveAd,
+            activeAreaLabel = areaLabel,
+            onDismiss = { showPromoAdPopup = false },
+            onPrimaryAction = {
+                if (firstLiveAd != null) {
+                    MapsLauncher.openUrl(context, firstLiveAd.destinationUrl) { err ->
+                        viewModel.showStatusMessage(err)
+                    }
+                } else {
+                    showAdvertiserShowcaseSheet = true
+                }
+            },
+            onOpenHowItWorks = { showGuidePopup = true },
+            onOpenTransparency = {
+                navigateSingleTop(TradePostDestinations.euCompliance(EuPolicySection.DSA_CENTER))
+            }
+        )
+    }
+
+    if (showPhoneSignInDialog) {
+        PhoneSignInDialog(
+            isAlreadySignedIn = isCloudSignedIn,
+            onDismiss = { showPhoneSignInDialog = false },
+            onPhoneAuthSuccess = { phone, linked ->
+                cloudAuthError = null
+                viewModel.showStatusMessage(
+                    if (linked) "Verified phone $phone linked to your account."
+                    else "Signed in with SMS ($phone)."
+                )
+            },
+            onSwitchToGoogle = ::triggerGoogleSignIn
         )
     }
 
@@ -1149,10 +1204,9 @@ private fun FloatingSpeedDialPill(
         onClick = onClick,
         color = containerColor,
         shape = RoundedCornerShape(50),
-        shadowElevation = 4.dp,
+        shadowElevation = 6.dp,
         tonalElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = modifier
+        modifier = modifier.minimumInteractiveComponentSize()
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
